@@ -14,6 +14,7 @@ import {
   orderStatuses,
   orders,
   returnShipments,
+  writeEndpoints,
 } from "./db/schema.ts";
 import { parseRequest, timestamp } from "./errors.ts";
 
@@ -64,6 +65,7 @@ const configPatchSchema = z
     idempotencyMode: z.enum(idempotencyModes),
     checkFee: z.boolean(),
     processingDelayMs: z.int().nonnegative(),
+    dropConnectionAfterCommit: z.array(z.enum(writeEndpoints)),
   })
   .partial()
   .strict();
@@ -113,6 +115,9 @@ export function registerAdminRoutes(app: FastifyInstance, db: BusinessDb): void 
         idempotencyMode: patch.idempotencyMode ?? current.idempotencyMode,
         checkFee: patch.checkFee ?? current.checkFee,
         processingDelayMs: patch.processingDelayMs ?? current.processingDelayMs,
+        dropConnectionAfterCommit: [
+          ...new Set(patch.dropConnectionAfterCommit ?? current.dropConnectionAfterCommit),
+        ],
       };
       await writeMockConfig(tx, config);
       return config;

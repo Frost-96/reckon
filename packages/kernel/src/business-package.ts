@@ -44,7 +44,24 @@ export type WriteOutcome =
   // Committed, by this request or by an earlier one with the same operation ID.
   | { status: "done"; result: unknown }
   // A business rule refused it; nothing was committed.
-  | { status: "rejected"; error: ToolError };
+  | { status: "rejected"; error: ToolError }
+  // No answer came, e.g. the connection dropped: the write may or may not have taken effect.
+  | { status: "unknown" };
+
+export interface VerificationRequest<Parameters = unknown> {
+  // The operation's parameters as its write intent records them.
+  parameters: Parameters;
+  operationId: string;
+  signal: AbortSignal;
+}
+
+export type VerificationOutcome =
+  // It took effect. The result is what the write returned, or would have returned.
+  | { status: "done"; result: unknown }
+  // It did not, and as its deadline has passed it never will.
+  | { status: "absent" }
+  // The business service could not tell, e.g. it did not answer.
+  | { status: "inconclusive" };
 
 export interface WriteOperationContext {
   customerId: string;
@@ -58,6 +75,9 @@ export interface WriteOperationDeclaration<ToolParameters = unknown, Parameters 
   // This operation's own parameters, a JSON value: recorded in its intent and sent as recorded.
   parameters(tool: ToolParameters, context: WriteOperationContext): Parameters;
   send(request: WriteRequest<Parameters>): Promise<WriteOutcome>;
+  // Whether the write with this operation ID took effect. Asked only once the business service
+  // can no longer commit it (past its deadline and a margin), so that "absent" is final.
+  verify(request: VerificationRequest<Parameters>): Promise<VerificationOutcome>;
 }
 
 // One call writes through its operations in order, under one confirmation (ADR 0003).

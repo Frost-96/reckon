@@ -91,6 +91,7 @@ test("reset restores the default idempotency mode and switches", async () => {
     idempotencyMode: "key",
     checkFee: true,
     processingDelayMs: 0,
+    dropConnectionAfterCommit: [],
   });
 });
 

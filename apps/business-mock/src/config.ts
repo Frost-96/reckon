@@ -1,5 +1,7 @@
 import type { BusinessQueries } from "./db/database.ts";
-import { type idempotencyModes, mockConfig } from "./db/schema.ts";
+import { type idempotencyModes, mockConfig, type writeEndpoints } from "./db/schema.ts";
+
+export type WriteEndpoint = (typeof writeEndpoints)[number];
 
 export interface MockConfig {
   scenarioSeed: string;
@@ -8,6 +10,9 @@ export interface MockConfig {
   checkFee: boolean;
   // Non-atomic processing time during which the idempotency key is in flight.
   processingDelayMs: number;
+  // Fault mode "response lost": each endpoint listed commits its next write and then drops the
+  // connection without answering. Taken off the list by that commit.
+  dropConnectionAfterCommit: WriteEndpoint[];
 }
 
 export const defaultMockConfig: MockConfig = {
@@ -15,6 +20,7 @@ export const defaultMockConfig: MockConfig = {
   idempotencyMode: "key",
   checkFee: true,
   processingDelayMs: 0,
+  dropConnectionAfterCommit: [],
 };
 
 export async function readMockConfig(db: BusinessQueries): Promise<MockConfig> {

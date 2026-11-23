@@ -3,13 +3,15 @@ import type {
   ToolError,
   ToolOutcome,
   WriteOperationDeclaration,
+  WriteOutcome,
+  WriteRequest,
   WriteToolDeclaration,
 } from "./business-package.ts";
 import { hasValidConfirmation } from "./confirmations.ts";
-import type { ExecutionDb } from "./db/database.ts";
 import type { FaultPointHook } from "./fault-points.ts";
-import { checkpoint, type Lease } from "./lease.ts";
+import { checkpoint } from "./lease.ts";
 import { asStoredJson } from "./stored-json.ts";
+import { type VerificationContext, verifyWriteIntent } from "./verification.ts";
 import {
   listWriteIntents,
   prepareWriteIntent,
@@ -18,14 +20,11 @@ import {
   type WriteIntent,
 } from "./write-intents.ts";
 
-export interface WriteContext {
-  db: ExecutionDb;
-  lease: Lease;
-  signal: AbortSignal;
-  // Business (logical) time, which write deadlines are set in (ADR 0002).
-  now: () => Date;
+export interface WriteContext extends VerificationContext {
   // Δ: how long the business service has to commit a write before it must refuse it.
   writeDeadlineMs: number;
+  // How long to wait for a write's response before its outcome counts as unknown.
+  writeTimeoutMs: number;
   onFaultPoint: FaultPointHook;
 }
 
@@ -82,28 +81,6 @@ const alreadyDone: ToolError = {
   message: "这个写操作已按此前确认的参数生效，不能再用另一组参数提交",
 };
 
-// What the intent an earlier attempt left behind settles for this one; undefined when the
-// operation still has to be sent.
-function settledOutcome(intent: WriteIntent, parameters: unknown): OperationOutcome | undefined {
-  switch (intent.state) {
-    case "PREPARED":
-      return undefined;
-    case "CONFIRMED":
-      return sameParameters(intent.parameters, parameters)
-        ? { ok: true, result: intent.result }
-        : { ok: false, error: alreadyDone };
-    case "REJECTED":
-      if (intent.error === null) {
-        throw new Error(`Rejected write intent ${intent.operationId} has no rejection recorded`);
-      }
-      return { ok: false, error: intent.error };
-    default:
-      throw new Error(
-        `Write intent ${intent.operationId} is ${intent.state}; resuming it is not supported yet`,
-      );
-  }
-}
-
 interface PendingWrite {
   tool: string;
   operation: WriteOperationDeclaration;
@@ -117,11 +94,14 @@ function sameParameters(a: unknown, b: unknown): boolean {
   return canonicalHash(a) === canonicalHash(b);
 }
 
+// Moves the operation's intent along the state machine, one persisted transition at a time,
+// until its outcome is settled.
 async function write(context: WriteContext, pending: PendingWrite): Promise<OperationOutcome> {
   const { db, lease } = context;
-  const { operation, operationId, parameters, intent } = pending;
+  const { operation, operationId, parameters } = pending;
+  let intent = pending.intent;
   if (intent === undefined) {
-    await checkpoint(db, lease, (tx) =>
+    intent = await checkpoint(db, lease, (tx) =>
       prepareWriteIntent(tx, {
         operationId,
         taskId: lease.taskId,
@@ -136,31 +116,64 @@ async function write(context: WriteContext, pending: PendingWrite): Promise<Oper
       operation: operation.name,
       operationId,
     });
-  } else {
-    const settled = settledOutcome(intent, parameters);
-    if (settled !== undefined) {
-      return settled;
-    }
-    // Never sent, so nothing under this operation ID exists yet: the newly confirmed
-    // parameters take the place of the old ones.
-    if (!sameParameters(intent.parameters, parameters)) {
-      await checkpoint(db, lease, (tx) => replacePreparedParameters(tx, operationId, parameters));
+  }
+  for (;;) {
+    switch (intent.state) {
+      case "PREPARED":
+        // Nothing under this operation ID exists yet, so the newly confirmed parameters take
+        // the place of the old ones.
+        if (!sameParameters(intent.parameters, parameters)) {
+          await checkpoint(db, lease, (tx) =>
+            replacePreparedParameters(tx, operationId, parameters),
+          );
+        }
+        intent = await send(context, pending);
+        break;
+      case "SENT":
+      case "UNKNOWN":
+        intent = await verifyWriteIntent(context, operation, intent);
+        break;
+      case "VERIFIED_ABSENT":
+        // It never took effect, so it goes out again under its original operation ID.
+        intent = await checkpoint(db, lease, (tx) =>
+          transitionWriteIntent(tx, operationId, {
+            from: "VERIFIED_ABSENT",
+            to: "PREPARED",
+            parameters,
+          }),
+        );
+        break;
+      case "CONFIRMED":
+      case "VERIFIED_DONE":
+        return sameParameters(intent.parameters, parameters)
+          ? { ok: true, result: intent.result }
+          : { ok: false, error: alreadyDone };
+      case "REJECTED":
+        if (intent.error === null) {
+          throw new Error(`Rejected write intent ${operationId} has no rejection recorded`);
+        }
+        return { ok: false, error: intent.error };
+      default:
+        throw new Error(
+          `Write intent ${operationId} is ${intent.state}; resuming it is not supported yet`,
+        );
     }
   }
+}
+
+// Sends a PREPARED intent's write with a fresh deadline and records what came of it.
+async function send(context: WriteContext, pending: PendingWrite): Promise<WriteIntent> {
+  const { db, lease } = context;
+  const { operation, operationId, parameters } = pending;
   const deadline = new Date(context.now().getTime() + context.writeDeadlineMs);
   await checkpoint(db, lease, (tx) =>
     transitionWriteIntent(tx, operationId, { from: "PREPARED", to: "SENT", deadline }),
   );
-  const outcome = await operation.send({
-    parameters,
-    operationId,
-    deadline,
-    signal: context.signal,
-  });
+  const outcome = await sendWithTimeout(context, operation, { parameters, operationId, deadline });
   switch (outcome.status) {
     case "done": {
       const result = asStoredJson(outcome.result);
-      await checkpoint(db, lease, (tx) =>
+      const confirmed = await checkpoint(db, lease, (tx) =>
         transitionWriteIntent(tx, operationId, { from: "SENT", to: "CONFIRMED", result }),
       );
       await context.onFaultPoint({
@@ -169,14 +182,34 @@ async function write(context: WriteContext, pending: PendingWrite): Promise<Oper
         operation: operation.name,
         operationId,
       });
-      return { ok: true, result };
+      return confirmed;
     }
     case "rejected": {
       const { error } = outcome;
-      await checkpoint(db, lease, (tx) =>
+      return checkpoint(db, lease, (tx) =>
         transitionWriteIntent(tx, operationId, { from: "SENT", to: "REJECTED", error }),
       );
-      return { ok: false, error };
     }
+    case "unknown":
+      return checkpoint(db, lease, (tx) =>
+        transitionWriteIntent(tx, operationId, { from: "SENT", to: "UNKNOWN" }),
+      );
+  }
+}
+
+// A response that does not come within the timeout counts as lost.
+async function sendWithTimeout(
+  context: WriteContext,
+  operation: WriteOperationDeclaration,
+  request: Omit<WriteRequest, "signal">,
+): Promise<WriteOutcome> {
+  const timeout = AbortSignal.timeout(context.writeTimeoutMs);
+  try {
+    return await operation.send({ ...request, signal: AbortSignal.any([context.signal, timeout]) });
+  } catch (error) {
+    if (context.signal.aborted || !timeout.aborted) {
+      throw error;
+    }
+    return { status: "unknown" };
   }
 }

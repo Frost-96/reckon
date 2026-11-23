@@ -19,6 +19,8 @@ const timestamptz = () => timestamp({ withTimezone: true, mode: "date" });
 export const orderStatuses = ["delivered", "refunded"] as const;
 export const aftersalesStatuses = ["in_progress", "completed", "closed"] as const;
 export const idempotencyModes = ["key"] as const;
+// The write endpoints, each with its own idempotency key space.
+export const writeEndpoints = ["create_aftersales", "create_return_shipment"] as const;
 
 // Settings of the mock itself, not business data. Single row; absent until the first reset.
 export const mockConfig = pgTable(
@@ -29,6 +31,9 @@ export const mockConfig = pgTable(
     idempotencyMode: text({ enum: idempotencyModes }).notNull(),
     checkFee: boolean().notNull(),
     processingDelayMs: integer().notNull(),
+    // Fault mode: each of these endpoints drops the connection after its next committed write,
+    // instead of answering it.
+    dropConnectionAfterCommit: text({ enum: writeEndpoints }).array().notNull().default([]),
   },
   (t) => [
     check("mock_config_single_row", sql`${t.id} = 1`),

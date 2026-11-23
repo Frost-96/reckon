@@ -179,6 +179,7 @@ test("the customer reads a confirmation request and confirms it", async () => {
             name: "hold_room",
             parameters: (booking) => booking,
             send: async () => ({ status: "done", result: {} }),
+            verify: async () => ({ status: "done", result: {} }),
           },
         ],
       }),

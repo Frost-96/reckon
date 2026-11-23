@@ -25,6 +25,10 @@ export interface ExecutorOptions {
   now?: () => Date;
   // Δ, the deadline a write request carries, counted from when it is sent.
   writeDeadlineMs?: number;
+  // How long a write waits for its response before its outcome counts as unknown.
+  writeTimeoutMs?: number;
+  // How long past a write's deadline verification waits before asking the business service.
+  verificationMarginMs?: number;
   // Called at each named fault point; throwing there drops the turn like a crash.
   onFaultPoint?: FaultPointHook;
   // How long `start` waits before claiming again when nothing was READY.
@@ -77,6 +81,8 @@ export function createExecutor(options: ExecutorOptions): Executor {
         signal: controller.signal,
         now: options.now ?? (() => new Date()),
         writeDeadlineMs: options.writeDeadlineMs ?? 5000,
+        writeTimeoutMs: options.writeTimeoutMs ?? 3000,
+        verificationMarginMs: options.verificationMarginMs ?? 2000,
         onFaultPoint: options.onFaultPoint ?? (() => {}),
       });
       return { taskId: lease.taskId, result: "waiting_user" };

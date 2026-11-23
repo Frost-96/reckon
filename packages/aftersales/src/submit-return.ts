@@ -1,4 +1,9 @@
-import { defineWriteOperation, defineWriteTool, type ToolDeclaration } from "@reckon/kernel";
+import {
+  defineWriteOperation,
+  defineWriteTool,
+  type ToolDeclaration,
+  type VerificationOutcome,
+} from "@reckon/kernel";
 import { z } from "zod";
 import { type BusinessService, pathOf } from "./business-service.ts";
 
@@ -13,6 +18,34 @@ const returnRequest = z.object({
 type ReturnRequest = z.output<typeof returnRequest>;
 
 const createdAftersales = z.object({ id: z.string() });
+
+// The customer's aftersales records as the business service lists them, each with the client ref
+// it was written with (ADR 0005). Records are kept whole: a found one is the write's result.
+const listedAftersales = z.array(
+  z.looseObject({
+    clientRef: z.string().nullable(),
+    returnShipment: z.looseObject({ clientRef: z.string() }).nullable(),
+  }),
+);
+type ListedAftersales = z.output<typeof listedAftersales>;
+
+// Lists the customer's aftersales records (of one order, if given) and looks for a write's
+// result among them; without an answer from the service, verification cannot tell.
+async function findWritten(
+  business: BusinessService,
+  query: { customerId: string; orderId?: string; signal: AbortSignal },
+  find: (records: ListedAftersales) => unknown,
+): Promise<VerificationOutcome> {
+  const { customerId, orderId, signal } = query;
+  const path = pathOf("customers", customerId, "aftersales");
+  const search = orderId === undefined ? "" : `?${new URLSearchParams({ orderId })}`;
+  const listed = await business.lookUp(`${path}${search}`, signal);
+  if (!listed.answered) {
+    return { status: "inconclusive" };
+  }
+  const result = find(listedAftersales.parse(listed.body));
+  return result === undefined ? { status: "absent" } : { status: "done", result };
+}
 
 // One write tool, two ordered write operations, one confirmation (ADR 0003).
 export function submitReturnTool(business: BusinessService): ToolDeclaration {
@@ -33,6 +66,11 @@ export function submitReturnTool(business: BusinessService): ToolDeclaration {
             { ...parameters, clientRef: operationId, deadline: deadline.toISOString() },
             { idempotencyKey: operationId, signal },
           ),
+        // The aftersales order this operation ID created, as the write would have returned it.
+        verify: ({ parameters: { customerId, orderId }, operationId, signal }) =>
+          findWritten(business, { customerId, orderId, signal }, (records) =>
+            records.find((record) => record.clientRef === operationId),
+          ),
       }),
       defineWriteOperation({
         name: "create_return_shipment",
@@ -46,6 +84,15 @@ export function submitReturnTool(business: BusinessService): ToolDeclaration {
             pathOf("aftersales", aftersalesId, "return-shipments"),
             { customerId, clientRef: operationId, deadline: deadline.toISOString() },
             { idempotencyKey: operationId, signal },
+          ),
+        // The return shipment this operation ID created, as the write would have returned it.
+        verify: ({ parameters: { customerId }, operationId, signal }) =>
+          findWritten(
+            business,
+            { customerId, signal },
+            (records) =>
+              records.find((record) => record.returnShipment?.clientRef === operationId)
+                ?.returnShipment,
           ),
       }),
     ],

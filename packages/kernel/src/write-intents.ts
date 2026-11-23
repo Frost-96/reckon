@@ -14,6 +14,7 @@ export interface WriteIntent {
   parameters: unknown;
   deadline: Date | null;
   result: unknown;
+  // The business rejection once REJECTED; why it was handed off once HANDOFF.
   error: ToolError | null;
   createdAt: Date;
   updatedAt: Date;
@@ -24,44 +25,65 @@ export type WriteIntentTransition =
   // Persisted before the request goes out, with the deadline the request carries.
   | { from: "PREPARED"; to: "SENT"; deadline: Date }
   | { from: "SENT"; to: "CONFIRMED"; result: unknown }
-  | { from: "SENT"; to: "REJECTED"; error: ToolError };
+  | { from: "SENT"; to: "REJECTED"; error: ToolError }
+  // The response was lost or did not come in time.
+  | { from: "SENT"; to: "UNKNOWN" }
+  // Verification, only once the deadline and the margin have passed.
+  | { from: "SENT" | "UNKNOWN"; to: "VERIFIED_DONE"; result: unknown }
+  | { from: "SENT" | "UNKNOWN"; to: "VERIFIED_ABSENT" }
+  | { from: "SENT" | "UNKNOWN"; to: "HANDOFF"; error: ToolError }
+  // Sent again under its original operation ID, with the newly confirmed parameters if any.
+  | { from: "VERIFIED_ABSENT"; to: "PREPARED"; parameters: unknown };
+
+function toWriteIntent(row: typeof writeIntents.$inferSelect): WriteIntent {
+  return { ...row, error: row.error as ToolError | null };
+}
 
 export async function prepareWriteIntent(
   db: ExecutionQueries,
   intent: Pick<WriteIntent, "operationId" | "taskId" | "tool" | "operation" | "parameters">,
-): Promise<void> {
-  await db.insert(writeIntents).values({ ...intent, state: "PREPARED" });
+): Promise<WriteIntent> {
+  const [prepared] = await db
+    .insert(writeIntents)
+    .values({ ...intent, state: "PREPARED" })
+    .returning();
+  if (prepared === undefined) {
+    throw new Error(`Write intent ${intent.operationId} insert returned no row`);
+  }
+  return toWriteIntent(prepared);
 }
 
 export async function transitionWriteIntent(
   db: ExecutionQueries,
   operationId: string,
   transition: WriteIntentTransition,
-): Promise<void> {
+): Promise<WriteIntent> {
   const { from, to, ...changes } = transition;
-  const moved = await db
+  const [moved] = await db
     .update(writeIntents)
     .set({ ...changes, state: to, updatedAt: sql`now()` })
     .where(and(eq(writeIntents.operationId, operationId), eq(writeIntents.state, from)))
-    .returning({ operationId: writeIntents.operationId });
-  if (moved.length === 0) {
+    .returning();
+  if (moved === undefined) {
     throw new Error(`Write intent ${operationId} is not ${from}; cannot move it to ${to}`);
   }
+  return toWriteIntent(moved);
 }
 
 export async function replacePreparedParameters(
   db: ExecutionQueries,
   operationId: string,
   parameters: unknown,
-): Promise<void> {
-  const replaced = await db
+): Promise<WriteIntent> {
+  const [replaced] = await db
     .update(writeIntents)
     .set({ parameters, updatedAt: sql`now()` })
     .where(and(eq(writeIntents.operationId, operationId), eq(writeIntents.state, "PREPARED")))
-    .returning({ operationId: writeIntents.operationId });
-  if (replaced.length === 0) {
+    .returning();
+  if (replaced === undefined) {
     throw new Error(`Write intent ${operationId} is no longer PREPARED; its parameters stay`);
   }
+  return toWriteIntent(replaced);
 }
 
 export async function listWriteIntents(
@@ -73,5 +95,5 @@ export async function listWriteIntents(
     .from(writeIntents)
     .where(eq(writeIntents.taskId, taskId))
     .orderBy(asc(writeIntents.createdAt), asc(writeIntents.operationId));
-  return rows.map((row) => ({ ...row, error: row.error as ToolError | null }));
+  return rows.map(toWriteIntent);
 }
