@@ -1,9 +1,9 @@
-import { faultScopes } from "@reckon/business-mock/schema";
+import { faultScopes, writeEndpoints } from "@reckon/business-mock/schema";
 import { z } from "zod";
 import { configureBusinessMock, readBusinessMockConfig } from "./http.ts";
 
-// Fault modes of the business mock a run is disturbed with, each over a window of business time
-// that opens with the first request in its scope.
+// Fault modes of the business mock a run is disturbed with. The window modes last a window of
+// business time that opens with the first request in their scope.
 const faultWindow = {
   scope: z.enum(faultScopes),
   durationMs: z.int().positive(),
@@ -18,26 +18,38 @@ export const businessFaultsSchema = z
       .object({ ...faultWindow, delayMs: z.int().positive() })
       .strict()
       .optional(),
+    // The next committed write to each of these endpoints loses its response: the mock drops the
+    // connection instead of answering.
+    dropConnectionAfterCommit: z.array(z.enum(writeEndpoints)).min(1).optional(),
   })
   .strict();
 
 export type BusinessFaults = z.output<typeof businessFaultsSchema>;
-const businessFaultModes = ["unavailability", "responseDelay"] as const;
+const businessFaultModes = [
+  "unavailability",
+  "responseDelay",
+  "dropConnectionAfterCommit",
+] as const;
 export type BusinessFaultMode = (typeof businessFaultModes)[number];
 
 export interface BusinessFaultReport {
   mode: BusinessFaultMode;
   setting: NonNullable<BusinessFaults[BusinessFaultMode]>;
-  // Whether a request of the run came in while the mode was set: its window opened. A run the
-  // fault never reached proves nothing about riding it out.
+  // Whether the mode disturbed the run: a request of the run opened its window, or every
+  // connection it was to drop was dropped. A run the fault never reached proves nothing.
   hit: boolean;
-  // By the business mock's clock.
+  // When the window opened, by the business mock's clock; null for a mode without a window.
   openedAt: string | null;
 }
 
 const configuredWindow = z.object({ openedAt: z.string().nullable() }).loose().nullable();
 const mockConfigView = z
-  .object({ unavailability: configuredWindow, responseDelay: configuredWindow })
+  .object({
+    unavailability: configuredWindow,
+    responseDelay: configuredWindow,
+    // The endpoints whose drop is still to come.
+    dropConnectionAfterCommit: z.array(z.string()),
+  })
   .loose();
 
 // Sets the run's fault modes on the freshly reset business mock.
@@ -58,12 +70,23 @@ export async function reportBusinessFaults(
     return [];
   }
   const config = mockConfigView.parse(await readBusinessMockConfig(businessMockUrl));
-  return businessFaultModes.flatMap((mode) => {
+  const reports: BusinessFaultReport[] = [];
+  for (const mode of ["unavailability", "responseDelay"] as const) {
     const setting = faults[mode];
-    if (setting === undefined) {
-      return [];
+    if (setting !== undefined) {
+      const openedAt = config[mode]?.openedAt ?? null;
+      reports.push({ mode, setting, hit: openedAt !== null, openedAt });
     }
-    const openedAt = config[mode]?.openedAt ?? null;
-    return [{ mode, setting, hit: openedAt !== null, openedAt }];
-  });
+  }
+  const drops = faults.dropConnectionAfterCommit;
+  if (drops !== undefined) {
+    const pending = new Set(config.dropConnectionAfterCommit);
+    reports.push({
+      mode: "dropConnectionAfterCommit",
+      setting: drops,
+      hit: drops.every((endpoint) => !pending.has(endpoint)),
+      openedAt: null,
+    });
+  }
+  return reports;
 }

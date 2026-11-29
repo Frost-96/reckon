@@ -1,5 +1,8 @@
 import type { ServiceUnavailable, ToolError, ToolOutcome, WriteOutcome } from "@reckon/kernel";
 
+// What the business service answered to a lookup; answered: false when it gave no answer.
+export type LookupOutcome = { answered: true; body: unknown } | { answered: false };
+
 // HTTP access to the business service (the mock in experiments).
 export interface BusinessService {
   get(path: string, signal: AbortSignal): Promise<ToolOutcome | ServiceUnavailable>;
@@ -9,6 +12,8 @@ export interface BusinessService {
     body: unknown,
     options: { idempotencyKey: string; signal: AbortSignal },
   ): Promise<WriteOutcome>;
+  // A read for verification: an unreachable or failing service is an answer of its own here.
+  lookUp(path: string, signal: AbortSignal): Promise<LookupOutcome>;
 }
 
 const businessErrorStatuses = new Set([404, 422]);
@@ -45,24 +50,53 @@ export function createBusinessService(baseUrl: string): BusinessService {
       throw new Error(`GET ${path} failed with ${response.status}: ${JSON.stringify(body)}`);
     },
     async post(path, requestBody, { idempotencyKey, signal }) {
-      const response = await fetch(new URL(path, base), {
-        method: "POST",
-        headers: { "content-type": "application/json", "idempotency-key": idempotencyKey },
-        body: JSON.stringify(requestBody),
-        signal,
-      });
-      const unavailable = await unavailableIf(response);
-      if (unavailable !== undefined) {
-        return unavailable;
+      let status: number;
+      let body: unknown;
+      try {
+        const response = await fetch(new URL(path, base), {
+          method: "POST",
+          headers: { "content-type": "application/json", "idempotency-key": idempotencyKey },
+          body: JSON.stringify(requestBody),
+          signal,
+        });
+        const unavailable = await unavailableIf(response);
+        if (unavailable !== undefined) {
+          return unavailable;
+        }
+        status = response.status;
+        body = await response.json();
+      } catch (error) {
+        // Cut off by the caller, e.g. the kernel's timeout: the caller knows what that means.
+        if (signal.aborted) {
+          throw error;
+        }
+        // The request went out but no full answer came back: it may have been committed.
+        return { status: "unknown" };
       }
-      const body: unknown = await response.json();
-      if (response.status === 201) {
+      if (status === 201) {
         return { status: "done", result: body };
       }
-      if (response.status === 422 && isBusinessError(body)) {
-        return { status: "rejected", error: body.error };
+      if (status === 422 && isBusinessError(body)) {
+        // The idempotency key, our operation ID, already stands for a write with other parameters.
+        return body.error.code === "IDEMPOTENCY_KEY_PARAMETER_MISMATCH"
+          ? { status: "parameter_mismatch", error: body.error }
+          : { status: "rejected", error: body.error };
       }
-      throw new Error(`POST ${path} failed with ${response.status}: ${JSON.stringify(body)}`);
+      throw new Error(`POST ${path} failed with ${status}: ${JSON.stringify(body)}`);
+    },
+    async lookUp(path, signal) {
+      try {
+        const response = await fetch(new URL(path, base), { signal });
+        if (!response.ok) {
+          return { answered: false };
+        }
+        return { answered: true, body: await response.json() };
+      } catch (error) {
+        if (signal.aborted) {
+          throw error;
+        }
+        return { answered: false };
+      }
     },
   };
 }

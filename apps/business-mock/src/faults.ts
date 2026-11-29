@@ -1,9 +1,16 @@
 import { setTimeout as sleep } from "node:timers/promises";
+import { and, eq, sql } from "drizzle-orm";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
-import { type FaultMode, type FaultWindow, openFaultWindow, readMockConfig } from "./config.ts";
-import type { BusinessDb } from "./db/database.ts";
-import { faultScopes } from "./db/schema.ts";
+import {
+  type FaultMode,
+  type FaultWindow,
+  openFaultWindow,
+  readMockConfig,
+  type WriteEndpoint,
+} from "./config.ts";
+import type { BusinessDb, BusinessTx } from "./db/database.ts";
+import { faultScopes, mockConfig } from "./db/schema.ts";
 
 // Fault modes the admin interface sets, each its own field of the mock config.
 const faultWindowFields = {
@@ -76,4 +83,23 @@ export function registerFaults(app: FastifyInstance, db: BusinessDb, now: () => 
     }
     return payload;
   });
+}
+
+// Fault mode "response lost", inside the committing transaction: whether this write's connection
+// is to be dropped instead of answered. Taking the endpoint off the list in the same transaction
+// makes the drop happen once, and only after a write that really committed.
+export async function takeConnectionDrop(
+  tx: BusinessTx,
+  endpoint: WriteEndpoint,
+): Promise<boolean> {
+  const taken = await tx
+    .update(mockConfig)
+    .set({
+      dropConnectionAfterCommit: sql`array_remove(${mockConfig.dropConnectionAfterCommit}, ${endpoint})`,
+    })
+    .where(
+      and(eq(mockConfig.id, 1), sql`${endpoint} = any(${mockConfig.dropConnectionAfterCommit})`),
+    )
+    .returning({ id: mockConfig.id });
+  return taken.length > 0;
 }

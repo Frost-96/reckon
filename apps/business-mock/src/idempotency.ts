@@ -1,13 +1,14 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import { canonicalHash, canonicalJson } from "@reckon/shared";
 import { and, eq, sql } from "drizzle-orm";
-import { type MockConfig, readMockConfig } from "./config.ts";
+import { type MockConfig, readMockConfig, type WriteEndpoint } from "./config.ts";
 import type { BusinessDb, BusinessTx } from "./db/database.ts";
 import { idempotencyKeys } from "./db/schema.ts";
 import { Rejection } from "./errors.ts";
+import { takeConnectionDrop } from "./faults.ts";
 
 export interface WriteRequest {
-  endpoint: string;
+  endpoint: WriteEndpoint;
   key: string | undefined;
   // Path parameters and body of the request, minus fields a retry may legitimately change.
   parameters: unknown;
@@ -20,6 +21,8 @@ export interface WriteResult {
 
 export interface WriteOutcome extends WriteResult {
   replayed: boolean;
+  // Fault mode: the write committed, but its connection is to be dropped instead of answered.
+  dropConnection: boolean;
 }
 
 // Idempotency key mode. The key is registered in the same transaction as the write, so only a
@@ -59,7 +62,12 @@ export async function runIdempotentWrite(
           "This idempotency key was used with different parameters",
         );
       }
-      return { statusCode: registered.statusCode, body: registered.response, replayed: true };
+      return {
+        statusCode: registered.statusCode,
+        body: registered.response,
+        replayed: true,
+        dropConnection: false,
+      };
     }
     if (config.processingDelayMs > 0) {
       await sleep(config.processingDelayMs);
@@ -72,6 +80,6 @@ export async function runIdempotentWrite(
       statusCode: result.statusCode,
       response: result.body,
     });
-    return { ...result, replayed: false };
+    return { ...result, replayed: false, dropConnection: await takeConnectionDrop(tx, endpoint) };
   });
 }

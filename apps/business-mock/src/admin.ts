@@ -14,6 +14,7 @@ import {
   orderStatuses,
   orders,
   returnShipments,
+  writeEndpoints,
 } from "./db/schema.ts";
 import { parseRequest, timestamp } from "./errors.ts";
 import { responseDelaySchema, unavailabilitySchema } from "./faults.ts";
@@ -68,6 +69,8 @@ const configPatchSchema = z
     // Fault modes: null switches one off; setting one again starts a fresh window.
     unavailability: unavailabilitySchema.nullable(),
     responseDelay: responseDelaySchema.nullable(),
+    // Fault mode: these endpoints drop the connection after their next committed write.
+    dropConnectionAfterCommit: z.array(z.enum(writeEndpoints)),
   })
   .partial()
   .strict();
@@ -117,6 +120,9 @@ export function registerAdminRoutes(app: FastifyInstance, db: BusinessDb): void 
         idempotencyMode: patch.idempotencyMode ?? current.idempotencyMode,
         checkFee: patch.checkFee ?? current.checkFee,
         processingDelayMs: patch.processingDelayMs ?? current.processingDelayMs,
+        dropConnectionAfterCommit: [
+          ...new Set(patch.dropConnectionAfterCommit ?? current.dropConnectionAfterCommit),
+        ],
         unavailability:
           patch.unavailability === undefined
             ? current.unavailability

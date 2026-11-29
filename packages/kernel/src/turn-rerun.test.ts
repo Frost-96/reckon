@@ -70,6 +70,11 @@ function stockPackage(stock: Record<string, number>) {
   return { lookups, businessPackage };
 }
 
+// Every write here is answered, so none ever needs verifying.
+async function notVerified(): Promise<never> {
+  throw new Error("No write in these tests has an unknown outcome");
+}
+
 // A write service the test controls: holding a room, then issuing a voucher for the hold. It
 // records every request it receives.
 function bookingPackage() {
@@ -91,6 +96,7 @@ function bookingPackage() {
               sent.push({ operation: "hold_room", operationId });
               return { status: "done", result: { holdId: `H-${operationId.slice(0, 8)}` } };
             },
+            verify: notVerified,
           },
           {
             name: "issue_voucher",
@@ -99,6 +105,7 @@ function bookingPackage() {
               sent.push({ operation: "issue_voucher", operationId });
               return { status: "done", result: { voucherId: `V-${operationId.slice(0, 8)}` } };
             },
+            verify: notVerified,
           },
         ],
       }),

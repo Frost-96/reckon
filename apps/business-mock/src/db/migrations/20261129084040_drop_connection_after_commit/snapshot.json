@@ -1,0 +1,37 @@
+{
+  "type": "diff",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "ff3ebbc6-6132-4fe5-acab-bc5dfb4f2900",
+  "prevIds": ["fa1bf450-198b-4480-a64e-e59d6b93176c"],
+  "footprints": [
+    {
+      "statementType": "add_column",
+      "statementTarget": ["column", "public", "mock_config", "drop_connection_after_commit"],
+      "writes": [
+        "s|col|public.mock_config.drop_connection_after_commit",
+        "n|col|public.mock_config.drop_connection_after_commit",
+        "e|col|public.mock_config.drop_connection_after_commit"
+      ],
+      "reads": ["n|tbl|public.mock_config", "n|sch|public"]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "mock_config",
+        "name": "drop_connection_after_commit",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 1,
+        "default": "'{}'",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    }
+  ]
+}

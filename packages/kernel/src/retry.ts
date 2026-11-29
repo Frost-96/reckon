@@ -10,7 +10,8 @@ export const retryPolicySchema = z
     // The wait before the second attempt; each later wait is `backoffMultiplier` times longer.
     initialBackoffMs: z.int().nonnegative().default(1000),
     backoffMultiplier: z.number().min(1).default(2),
-    // A read that has not answered by then is abandoned and retried.
+    // A read that has not answered by then is abandoned and retried; a write that has not is
+    // left with an unknown outcome (verified, or sent again by the no_verify arm).
     requestTimeoutMs: z.int().positive().default(3000),
   })
   .strict();

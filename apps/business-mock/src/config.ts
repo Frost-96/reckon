@@ -5,7 +5,10 @@ import {
   type idempotencyModes,
   mockConfig,
   type ResponseDelaySetting,
+  type writeEndpoints,
 } from "./db/schema.ts";
+
+export type WriteEndpoint = (typeof writeEndpoints)[number];
 
 // A fault mode that lasts a window of business time. The window opens with the first request in
 // its scope after the mode is set, so it hits the run wherever that request comes in it.
@@ -21,6 +24,9 @@ export interface MockConfig {
   checkFee: boolean;
   // Non-atomic processing time during which the idempotency key is in flight.
   processingDelayMs: number;
+  // Fault mode "response lost": each endpoint listed commits its next write and then drops the
+  // connection without answering. Taken off the list by that commit.
+  dropConnectionAfterCommit: WriteEndpoint[];
   // Requests in scope are refused with 503 before any processing while the window is open.
   unavailability: FaultWindow | null;
   // Responses to requests in scope arriving while the window is open go out `delayMs` late.
@@ -34,6 +40,7 @@ export const defaultMockConfig: MockConfig = {
   idempotencyMode: "key",
   checkFee: true,
   processingDelayMs: 0,
+  dropConnectionAfterCommit: [],
   unavailability: null,
   responseDelay: null,
 };

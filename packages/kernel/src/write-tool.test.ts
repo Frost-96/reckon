@@ -54,6 +54,11 @@ interface BookingServiceOptions {
   onSend?: (operation: string) => Promise<void>;
 }
 
+// Every write here is answered, so none ever needs verifying.
+async function notVerified(): Promise<never> {
+  throw new Error("No write in these tests has an unknown outcome");
+}
+
 const serviceUnavailable: ToolError = {
   code: "SERVICE_UNAVAILABLE",
   message: "The service is temporarily unavailable; retry later",
@@ -94,6 +99,7 @@ function bookingService({ rejections = {}, unavailable = {}, onSend }: BookingSe
                 ? { status: "done", result: { holdId: `H-${operationId.slice(0, 8)}` } }
                 : { status: "rejected", error: rejection };
             },
+            verify: notVerified,
           },
           {
             name: "issue_voucher",
@@ -111,6 +117,7 @@ function bookingService({ rejections = {}, unavailable = {}, onSend }: BookingSe
                 ? { status: "done", result: { voucherId: `V-${operationId.slice(0, 8)}` } }
                 : { status: "rejected", error: rejection };
             },
+            verify: notVerified,
           },
         ],
       }),

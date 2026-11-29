@@ -34,6 +34,11 @@ afterAll(async () => {
   await database.close();
 });
 
+// Every write here is answered, so none ever needs verifying.
+async function notVerified(): Promise<never> {
+  throw new Error("No write in these tests has an unknown outcome");
+}
+
 // Holding a room, then issuing a voucher for the hold; records every request it receives.
 function bookingService() {
   const sent: string[] = [];
@@ -54,6 +59,7 @@ function bookingService() {
               sent.push("hold_room");
               return { status: "done", result: { holdId: "H1" } };
             },
+            verify: notVerified,
           },
           {
             name: "issue_voucher",
@@ -62,6 +68,7 @@ function bookingService() {
               sent.push("issue_voucher");
               return { status: "done", result: { voucherId: "V1" } };
             },
+            verify: notVerified,
           },
         ],
       }),

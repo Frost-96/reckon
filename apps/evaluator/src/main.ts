@@ -1,4 +1,5 @@
 import { parseArgs } from "node:util";
+import { writeEndpoints } from "@reckon/business-mock/schema";
 import {
   arms,
   connectExecutionDb,
@@ -22,17 +23,20 @@ import { InvalidScenarioError, loadScenario } from "./scenario.ts";
 // --fault after_write_confirmed:create_aftersales (point, then optionally the tool or operation).
 // --unavailable and --response-delay set the business mock's fault modes for the run, e.g.
 // --unavailable writes:2000 (503 for 2 s from the first write) or --response-delay reads:5000:2000
-// (reads arriving within 2 s of the first one are answered 5 s late).
+// (reads arriving within 2 s of the first one are answered 5 s late). Each
+// --drop-connection-after-commit <endpoint> makes the next committed write to that endpoint lose
+// its response, e.g. create_aftersales.
 // --watch-stream follows the task's event stream as the customer's client would and reports the
 // drafts it showed; the run then passes only if the view ended as the written conversation.
 // --arm picks how the run recovers (default call_checkpoint).
 
 const usage = `Usage: pnpm scenario <scenario.json> [--arm <arm>] [--fault <point>[:<target>]]...
   [--unavailable <scope>:<durationMs>] [--response-delay <scope>:<delayMs>:<durationMs>]
-  [--watch-stream]
+  [--drop-connection-after-commit <endpoint>]... [--watch-stream]
 Arms: ${arms.join(", ")}
 Fault points: ${faultPointNames.join(", ")}
-Scopes: reads, writes, all`;
+Scopes: reads, writes, all
+Endpoints: ${writeEndpoints.join(", ")}`;
 
 function fail(message: string): never {
   console.error(`${message}\n${usage}`);
@@ -47,6 +51,7 @@ function parseCommandLine() {
       fault: { type: "string", multiple: true, default: [] },
       unavailable: { type: "string" },
       "response-delay": { type: "string" },
+      "drop-connection-after-commit": { type: "string", multiple: true, default: [] },
       "watch-stream": { type: "boolean", default: false },
     },
   });
@@ -73,7 +78,11 @@ const parsedArm = z.enum(arms).optional().safeParse(args.values.arm);
 const arm = parsedArm.success ? parsedArm.data : fail(`Unknown arm ${args.values.arm}.`);
 
 // Each flag is colon-separated numbers after the scope.
-function businessFaultsOf(unavailable?: string, responseDelay?: string): BusinessFaults {
+function businessFaultsOf(
+  unavailable: string | undefined,
+  responseDelay: string | undefined,
+  droppedEndpoints: string[],
+): BusinessFaults {
   const fields = (flag: string) => {
     const [scope, ...numbers] = flag.split(":");
     return { scope, numbers: numbers.map(Number) };
@@ -87,10 +96,17 @@ function businessFaultsOf(unavailable?: string, responseDelay?: string): Busines
     const { scope, numbers } = fields(responseDelay);
     faults.responseDelay = { scope, delayMs: numbers[0], durationMs: numbers[1] };
   }
+  if (droppedEndpoints.length > 0) {
+    faults.dropConnectionAfterCommit = droppedEndpoints;
+  }
   const parsed = businessFaultsSchema.safeParse(faults);
   return parsed.success ? parsed.data : fail(`Invalid business fault: ${parsed.error.message}`);
 }
-const businessFaults = businessFaultsOf(args.values.unavailable, args.values["response-delay"]);
+const businessFaults = businessFaultsOf(
+  args.values.unavailable,
+  args.values["response-delay"],
+  args.values["drop-connection-after-commit"],
+);
 
 const env = process.env;
 const postgres = `localhost:${env.POSTGRES_PORT ?? "5432"}`;

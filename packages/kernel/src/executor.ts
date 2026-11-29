@@ -1,4 +1,4 @@
-import { runTurn } from "./agent-loop.ts";
+import { runTurn, type TurnEnd } from "./agent-loop.ts";
 import type { BusinessPackage } from "./business-package.ts";
 import type { ExecutionDb } from "./db/database.ts";
 import type { FaultPointHook } from "./fault-points.ts";
@@ -27,6 +27,10 @@ export interface ExecutorOptions {
   now?: () => Date;
   // Δ, the deadline a write request carries, counted from when it is sent.
   writeDeadlineMs?: number;
+  // How long past a write's deadline verification waits before asking the business service.
+  verificationMarginMs?: number;
+  // Backoff while verification cannot tell; when it still cannot, the task is handed off.
+  verificationRetryDelaysMs?: readonly number[];
   // For requests the business service turns away or does not answer in time, for tasks outside
   // any run. A run's tasks follow the run's own policy, so every arm of an experiment shares it.
   retryPolicy?: RetryPolicy;
@@ -41,7 +45,7 @@ export interface ExecutorOptions {
 export interface TurnOutcome {
   taskId: string;
   // lease_lost: the turn was abandoned; nothing after the last accepted checkpoint was kept.
-  result: "waiting_user" | "lease_lost";
+  result: TurnEnd | "lease_lost";
 }
 
 export interface Executor {
@@ -74,19 +78,22 @@ export function createExecutor(options: ExecutorOptions): Executor {
           ? await options.model({ taskId: lease.taskId, runId: lease.runId })
           : options.model;
       const run = lease.runId === null ? undefined : await getRun(options.db, lease.runId);
-      await runTurn({
+      const result = await runTurn({
         db: options.db,
         lease,
+        arm: run?.config.arm ?? "call_checkpoint",
         systemPrompt: options.businessPackage.systemPrompt,
         tools,
         model,
         signal: controller.signal,
         now: options.now ?? (() => new Date()),
         writeDeadlineMs: options.writeDeadlineMs ?? 5000,
+        verificationMarginMs: options.verificationMarginMs ?? 2000,
+        verificationRetryDelaysMs: options.verificationRetryDelaysMs ?? [2000, 4000],
         retryPolicy: run?.config.retryPolicy ?? options.retryPolicy ?? defaultRetryPolicy,
         onFaultPoint: options.onFaultPoint ?? (() => {}),
       });
-      return { taskId: lease.taskId, result: "waiting_user" };
+      return { taskId: lease.taskId, result };
     } catch (error) {
       // The signal is aborted only on lease loss; a tool may surface that as its own abort error.
       if (error instanceof LeaseLostError || controller.signal.aborted) {

@@ -5,10 +5,10 @@ import {
   createScriptedModel,
   createTask,
   type ExecutionDb,
+  type ExecutorOptions,
   listUserVisibleMessages,
   type ModelRequest,
   postCustomerMessage,
-  type RetryPolicy,
   type ScriptedModel,
   type ScriptedStep,
 } from "@reckon/kernel";
@@ -18,6 +18,8 @@ import { createAftersalesPackage } from "./index.ts";
 // The aftersales package run by the real kernel against a business mock over HTTP.
 export interface AftersalesUnderTest {
   mock: BusinessMockUnderTest;
+  // Where the mock listens.
+  businessServiceUrl: string;
   db: ExecutionDb;
   // Runs the next ready turn with a fresh executor whose model answers from the script.
   runTurn(script: ScriptedStep[]): Promise<ScriptedModel>;
@@ -26,8 +28,15 @@ export interface AftersalesUnderTest {
   close(): Promise<void>;
 }
 
+export interface AftersalesTestOptions {
+  // The business mock's clock.
+  now?: () => Date;
+  // For every executor that runs a turn, e.g. a shorter write deadline.
+  executor?: Partial<Omit<ExecutorOptions, "db" | "businessPackage" | "model">>;
+}
+
 export async function startAftersalesUnderTest(
-  options: { now?: () => Date; retryPolicy?: RetryPolicy } = {},
+  options: AftersalesTestOptions = {},
 ): Promise<AftersalesUnderTest> {
   const mock = await startBusinessMock(options.now === undefined ? {} : { now: options.now });
   await mock.app.listen({ host: "127.0.0.1", port: 0 });
@@ -42,7 +51,7 @@ export async function startAftersalesUnderTest(
       owner: "executor-1",
       businessPackage: createAftersalesPackage({ businessServiceUrl }),
       model,
-      ...(options.retryPolicy === undefined ? {} : { retryPolicy: options.retryPolicy }),
+      ...options.executor,
     });
     await executor.runOnce();
     return model;
@@ -50,6 +59,7 @@ export async function startAftersalesUnderTest(
 
   return {
     mock,
+    businessServiceUrl,
     db,
     runTurn,
     async confirmedReturn(customerId, parameters) {

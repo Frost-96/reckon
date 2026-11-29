@@ -9,6 +9,8 @@ export {
   type ToolDeclaration,
   type ToolError,
   type ToolOutcome,
+  type VerificationOutcome,
+  type VerificationRequest,
   type Volatility,
   type WriteOperationContext,
   type WriteOperationDeclaration,

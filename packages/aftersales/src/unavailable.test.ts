@@ -12,11 +12,13 @@ let env: AftersalesUnderTest;
 
 beforeAll(async () => {
   env = await startAftersalesUnderTest({
-    retryPolicy: {
-      maxAttempts: 4,
-      initialBackoffMs: 100,
-      backoffMultiplier: 2,
-      requestTimeoutMs: 500,
+    executor: {
+      retryPolicy: {
+        maxAttempts: 4,
+        initialBackoffMs: 100,
+        backoffMultiplier: 2,
+        requestTimeoutMs: 500,
+      },
     },
   });
 });

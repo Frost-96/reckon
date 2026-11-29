@@ -4,6 +4,7 @@ export const faultPointNames = [
   "after_read_before_checkpoint",
   "after_prepared",
   "after_write_confirmed",
+  "after_unknown",
   "mid_model_stream",
 ] as const;
 
@@ -14,8 +15,9 @@ export type FaultPoint =
   | { name: "after_read_before_checkpoint"; taskId: string; tool: string }
   | {
       // after_write_confirmed: an operation took effect and its CONFIRMED is checkpointed, so for a
-      // first operation this is between the two writes.
-      name: "after_prepared" | "after_write_confirmed";
+      // first operation this is between the two writes. after_unknown: no answer came for an
+      // operation (response lost or timed out) and its UNKNOWN is checkpointed.
+      name: "after_prepared" | "after_write_confirmed" | "after_unknown";
       taskId: string;
       operation: string;
       operationId: string;
