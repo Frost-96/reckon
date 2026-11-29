@@ -58,15 +58,11 @@ export async function readTurnReruns(
   db: ExecutionQueries,
   taskId: string,
 ): Promise<(TurnRerunRecord & { at: Date })[]> {
-  const rows = await db
+  return db
     .select()
     .from(turnReruns)
     .where(eq(turnReruns.taskId, taskId))
     .orderBy(asc(turnReruns.version));
-  return rows.map((row) => ({
-    ...row,
-    inheritedVolatileReads: row.inheritedVolatileReads as InheritedRead[],
-  }));
 }
 
 type RerunBounds = Pick<TurnRerunRecord, "turn" | "version">;

@@ -67,7 +67,7 @@ test("a customer message to an unknown task is refused", async () => {
   );
 });
 
-test("a customer ends the session while it waits for them, and the closed task takes no more messages", async () => {
+test("a customer closes the task while it waits for them, and the closed task takes no more messages", async () => {
   const task = await createTask(db, { customerId: "C1" });
 
   expect(await closeTask(db, task.id)).toMatchObject({ id: task.id, state: "CLOSED" });
@@ -80,7 +80,7 @@ test("a customer ends the session while it waits for them, and the closed task t
   expect(await closeTask(db, task.id)).toMatchObject({ state: "CLOSED" });
 });
 
-test("a session cannot be ended while the agent is working on its turn", async () => {
+test("a task cannot be closed while the agent is working on its turn", async () => {
   const task = await createTask(db, { customerId: "C1" });
   await postCustomerMessage(db, task.id, "我想退货");
 

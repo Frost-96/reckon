@@ -66,7 +66,6 @@ export {
 } from "./retry.ts";
 export {
   type Arm,
-  armOfRun,
   arms,
   createRun,
   getRun,
@@ -94,7 +93,6 @@ export {
   type ToolStep,
 } from "./step-log.ts";
 export {
-  type DraftNotification,
   listenForTaskNotifications,
   type TaskNotification,
   type TaskNotificationHandlers,

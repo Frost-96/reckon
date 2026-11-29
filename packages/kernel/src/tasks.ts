@@ -133,7 +133,7 @@ export async function postCustomerMessage(
   });
 }
 
-// The customer ends the session; only between turns, so no executor holds the task.
+// The customer closes the task; only between turns, so no executor holds it.
 export async function closeTask(db: ExecutionDb, taskId: string): Promise<Task> {
   return db.transaction(async (tx) => {
     const [task] = await tx.select().from(tasks).where(eq(tasks.id, taskId)).for("update");
@@ -178,19 +178,18 @@ export async function listUserVisibleMessages(
   db: ExecutionQueries,
   taskId: string,
 ): Promise<UserVisibleMessage[]> {
-  const rows = await db
+  return db
     .select()
     .from(userVisibleMessages)
     .where(eq(userVisibleMessages.taskId, taskId))
     .orderBy(asc(userVisibleMessages.turn), asc(userVisibleMessages.seq));
-  return rows.map(asUserVisibleMessage);
 }
 
 export async function getUserVisibleMessage(
   db: ExecutionQueries,
   key: { taskId: string; turn: number; seq: number },
 ): Promise<UserVisibleMessage | undefined> {
-  const [row] = await db
+  const [message] = await db
     .select()
     .from(userVisibleMessages)
     .where(
@@ -200,9 +199,5 @@ export async function getUserVisibleMessage(
         eq(userVisibleMessages.seq, key.seq),
       ),
     );
-  return row === undefined ? undefined : asUserVisibleMessage(row);
-}
-
-function asUserVisibleMessage(row: typeof userVisibleMessages.$inferSelect): UserVisibleMessage {
-  return { ...row, payload: row.payload as MessagePayload | null };
+  return message;
 }

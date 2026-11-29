@@ -63,8 +63,13 @@ export async function readStepLog(db: ExecutionQueries, taskId: string): Promise
       inputHash: row.inputHash,
       createdAt: row.createdAt,
     };
-    return row.kind === "model"
-      ? { ...base, kind: "model", output: row.output as ModelResponse }
-      : { ...base, kind: "tool", input: row.input as ToolCallInput, output: row.output };
+    if (row.kind === "model") {
+      // One output column serves both kinds; a model step's holds its response.
+      return { ...base, kind: "model", output: row.output as ModelResponse };
+    }
+    if (row.input === null) {
+      throw new Error(`Tool step ${row.seq} of task ${row.taskId} has no tool call recorded`);
+    }
+    return { ...base, kind: "tool", input: row.input, output: row.output };
   });
 }

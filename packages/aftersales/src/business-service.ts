@@ -6,7 +6,8 @@ export type LookupOutcome = { answered: true; body: unknown } | { answered: fals
 // HTTP access to the business service (the mock in experiments).
 export interface BusinessService {
   get(path: string, signal: AbortSignal): Promise<ToolOutcome | ServiceUnavailable>;
-  // A write under the idempotency key; the operation ID serves as the key (ADR 0005).
+  // A write under the idempotency key; the operation ID serves as the key, so sending it again
+  // with the same parameters is answered with the first commit instead of writing twice.
   post(
     path: string,
     body: unknown,

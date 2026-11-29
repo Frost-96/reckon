@@ -90,12 +90,6 @@ export async function getRun(db: ExecutionQueries, runId: string): Promise<Run |
   return run === undefined ? undefined : { ...run, config: runConfigSchema.parse(run.config) };
 }
 
-// The arm a task recovers under. A task outside any run recovers from call checkpoints.
-export async function armOfRun(db: ExecutionQueries, runId: string | null): Promise<Arm> {
-  const run = runId === null ? undefined : await getRun(db, runId);
-  return run?.config.arm ?? "call_checkpoint";
-}
-
 // The model each task's run brings. A task outside any run has none, so it cannot be served.
 export function modelOfRun(db: ExecutionDb): ModelForTask {
   return async ({ taskId, runId }) => {

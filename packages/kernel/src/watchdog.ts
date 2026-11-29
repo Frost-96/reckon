@@ -1,6 +1,7 @@
-import { and, eq, inArray, lte, sql } from "drizzle-orm";
+import { and, eq, lte, sql } from "drizzle-orm";
 import type { ExecutionDb } from "./db/database.ts";
 import { tasks } from "./db/schema.ts";
+import { releaseLeases } from "./lease.ts";
 import { recordLeaseEvent } from "./lease-events.ts";
 
 export interface WatchdogOptions {
@@ -78,21 +79,11 @@ export async function expireLeases(db: ExecutionDb): Promise<ExpiredLease[]> {
       }
       return { taskId, owner, version };
     });
-    await tx
-      .update(tasks)
-      .set({
-        state: "READY",
-        owner: null,
-        leaseUntil: null,
-        needsRecovery: true,
-        updatedAt: sql`now()`,
-      })
-      .where(
-        inArray(
-          tasks.id,
-          expired.map((lease) => lease.taskId),
-        ),
-      );
+    await releaseLeases(
+      tx,
+      expired.map((lease) => lease.taskId),
+      { state: "READY", needsRecovery: true },
+    );
     for (const lease of expired) {
       await recordLeaseEvent(tx, { ...lease, kind: "expired" });
     }

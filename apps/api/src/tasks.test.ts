@@ -92,7 +92,7 @@ test("a message is refused while the task is not waiting for the customer", asyn
   expect(second.json()).toMatchObject({ error: { code: "TASK_NOT_WAITING_FOR_CUSTOMER" } });
 });
 
-test("a customer ends the session between turns, and the closed task takes no more messages", async () => {
+test("a customer closes the task between turns, and the closed task takes no more messages", async () => {
   const taskId = await startTask();
 
   const closed = await app.inject({ method: "POST", url: `/tasks/${taskId}/close` });
@@ -104,7 +104,7 @@ test("a customer ends the session between turns, and the closed task takes no mo
   expect(sent.json()).toMatchObject({ error: { code: "TASK_NOT_WAITING_FOR_CUSTOMER" } });
 });
 
-test("a session cannot be ended while its turn waits for an executor", async () => {
+test("a task cannot be closed while its turn waits for an executor", async () => {
   const taskId = await startTask();
   await sendMessage(taskId, "我想退货");
 

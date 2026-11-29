@@ -119,7 +119,7 @@ export function registerTaskRoutes(app: FastifyInstance, db: ExecutionDb): void 
     }
   });
 
-  // The customer ends the session.
+  // The customer closes the task.
   app.post("/tasks/:taskId/close", async (request) => {
     const taskId = taskIdOf(request.params);
     try {

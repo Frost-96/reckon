@@ -34,7 +34,6 @@ const taskNotificationSchema = z.discriminatedUnion("kind", [
 ]);
 
 export type TaskNotification = z.output<typeof taskNotificationSchema>;
-export type DraftNotification = Extract<TaskNotification, { kind: "draft" }>;
 
 // Inside a transaction it is delivered on commit, and never if the transaction rolls back.
 export async function notifyTask(

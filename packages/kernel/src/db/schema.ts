@@ -14,6 +14,10 @@ import {
   unique,
   uuid,
 } from "drizzle-orm/pg-core";
+import type { ToolError } from "../business-package.ts";
+import type { ToolCallInput } from "../step-log.ts";
+import type { MessagePayload } from "../tasks.ts";
+import type { InheritedRead } from "../turn-reruns.ts";
 
 const pgTable = snakeCase.table;
 
@@ -138,7 +142,7 @@ export const steps = pgTable(
     attempt: integer().notNull(),
     inputHash: text().notNull(),
     // Tool steps: the tool call as the model sent it. Model steps keep only the request hash.
-    input: jsonb(),
+    input: jsonb().$type<ToolCallInput>(),
     output: jsonb().notNull(),
     createdAt: timestamptz().notNull().defaultNow(),
   },
@@ -156,7 +160,7 @@ export const userVisibleMessages = pgTable(
     role: text({ enum: messageRoles }).notNull(),
     content: text().notNull(),
     // Structured part a client acts on, e.g. a question's options or the parameters to confirm.
-    payload: jsonb(),
+    payload: jsonb().$type<MessagePayload>(),
     createdAt: timestamptz().notNull().defaultNow(),
   },
   (t) => [primaryKey({ columns: [t.taskId, t.turn, t.seq] })],
@@ -199,7 +203,7 @@ export const turnReruns = pgTable(
     confirmationSeq: integer(),
     // Volatile reads of earlier turns ({seq, tool}) the rerun kept in its context without running
     // them again: this arm rechecks nothing, the business service's checks are what is left.
-    inheritedVolatileReads: jsonb().notNull(),
+    inheritedVolatileReads: jsonb().$type<InheritedRead[]>().notNull(),
     at: timestamptz().notNull().defaultNow(),
   },
   (t) => [
@@ -229,8 +233,8 @@ export const writeIntents = pgTable(
     deadline: timestamptz(),
     // What the business service returned when the write took effect.
     result: jsonb(),
-    // The business rejection, once REJECTED.
-    error: jsonb(),
+    // The business rejection once REJECTED; why it was handed off once HANDOFF.
+    error: jsonb().$type<ToolError>(),
     createdAt: timestamptz().notNull().defaultNow(),
     updatedAt: timestamptz().notNull().defaultNow(),
   },

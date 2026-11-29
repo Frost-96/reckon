@@ -53,7 +53,7 @@ const simulatedUser = z
   .object({
     customerId: id,
     // The opening message, then one more after each plain reply of the agent. After the last
-    // one is answered, the user ends the session.
+    // one is answered, the user closes the task.
     messages: z.array(z.string().min(1)).min(1),
     // The answer to the agent's question, by the slot the question fills: a fixed text, or the
     // one offered option containing the given text (the text itself when nothing is offered).

@@ -5,12 +5,12 @@ import type { MessageView, TaskApi } from "./http.ts";
 import type { SimulatedUser } from "./scenario.ts";
 
 export type ConversationEnd =
-  // The user said everything the script has and ended the session.
+  // The user said everything the script has and closed the task.
   | "script_completed"
   // The agent asked something the script has no answer for (no answer for the slot, or no
-  // single option to choose); the user ended the session.
+  // single option to choose); the user closed the task.
   | "question_unanswered"
-  // The agent asked to confirm something the user does not agree to; the user ended the session.
+  // The agent asked to confirm something the user does not agree to; the user closed the task.
   | "confirmation_refused"
   // The task stopped waiting for the user by itself, e.g. it was handed off.
   | "task_ended"
