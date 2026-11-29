@@ -35,7 +35,7 @@ export const askUser = defineInteractionTool({
   description: "向顾客追问缺失的信息，然后结束本轮、等待顾客回答。",
   parameters: z.object({
     question: z.string().min(1).describe("向顾客提出的问题"),
-    slot: z.string().min(1).describe("这个问题要补全的信息，例如 orderId"),
+    slot: z.string().min(1).describe("这个问题要补全的信息，用业务工具的参数名表示"),
     options: z.array(z.string().min(1)).min(1).optional().describe("可供顾客选择的选项"),
   }),
   ask({ question, slot, options }) {

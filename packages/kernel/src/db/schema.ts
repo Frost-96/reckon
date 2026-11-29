@@ -94,7 +94,7 @@ export const faultFirings = pgTable(
     runId: uuid()
       .notNull()
       .references(() => runs.id),
-    // Its label in the run's fault plan, e.g. after_write_confirmed:create_aftersales.
+    // Its label in the run's fault plan, e.g. after_write_confirmed:<write operation>.
     faultPoint: text().notNull(),
     taskId: uuid()
       .notNull()
