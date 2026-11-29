@@ -101,8 +101,14 @@ export interface WriteToolDeclaration<Parameters extends z.ZodType = z.ZodType> 
   kind: "write";
   name: string;
   description: string;
-  // Its output is the normalized form: what the customer confirms and the confirmation binds.
   parameters: Parameters;
+  // Brings parsed parameters to their one written form, e.g. collapsing whitespace: what the
+  // customer confirms, the confirmation binds, and operation IDs and write intents are made
+  // from. The parsed parameters as they are by default.
+  normalize?(parameters: z.output<Parameters>): z.output<Parameters>;
+  // Whether a call needs the customer's confirmation of its normalized parameters first;
+  // true by default.
+  requiresConfirmation?: boolean;
   // What the first operation acts on. With the task and the operation type it derives that
   // operation's ID; each later operation's ID derives from the one before it.
   identity(parameters: z.output<Parameters>): unknown;
@@ -110,6 +116,15 @@ export interface WriteToolDeclaration<Parameters extends z.ZodType = z.ZodType> 
 }
 
 export type ToolDeclaration = ReadToolDeclaration | WriteToolDeclaration;
+
+// A write tool's parameters as parsed by its schema, in their normalized form.
+export function normalizedParameters(tool: WriteToolDeclaration, parsed: unknown): unknown {
+  return tool.normalize === undefined ? parsed : tool.normalize(parsed);
+}
+
+export function requiresConfirmation(tool: WriteToolDeclaration): boolean {
+  return tool.requiresConfirmation ?? true;
+}
 
 export interface BusinessPackage {
   systemPrompt: string;

@@ -1,5 +1,11 @@
 import { z } from "zod";
-import type { BusinessPackage, ToolDeclaration, Volatility } from "./business-package.ts";
+import {
+  type BusinessPackage,
+  requiresConfirmation,
+  type ToolDeclaration,
+  type Volatility,
+  type WriteToolDeclaration,
+} from "./business-package.ts";
 import { askUser, type InteractionTool, requestConfirmation } from "./interaction.ts";
 import type { ModelToolDefinition } from "./model.ts";
 
@@ -15,9 +21,11 @@ const reservedNames: readonly string[] = ["ask_user", "request_confirmation"];
 
 // Checked at runtime too: recheck relies on every read tool declaring its volatility.
 export function createToolRegistry(businessPackage: BusinessPackage): ToolRegistry {
-  const writeTools = businessPackage.tools.filter((tool) => tool.kind === "write");
+  const confirmed = businessPackage.tools.filter(
+    (tool): tool is WriteToolDeclaration => tool.kind === "write" && requiresConfirmation(tool),
+  );
   const builtIns: InteractionTool[] =
-    writeTools.length === 0 ? [askUser] : [askUser, requestConfirmation(writeTools)];
+    confirmed.length === 0 ? [askUser] : [askUser, requestConfirmation(confirmed)];
   const byName = new Map<string, RegisteredTool>();
   for (const tool of businessPackage.tools) {
     if (byName.has(tool.name)) {

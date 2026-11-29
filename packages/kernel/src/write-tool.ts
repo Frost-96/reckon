@@ -1,11 +1,12 @@
 import { canonicalHash } from "@reckon/shared";
-import type {
-  ToolError,
-  ToolOutcome,
-  WriteOperationDeclaration,
-  WriteOutcome,
-  WriteRequest,
-  WriteToolDeclaration,
+import {
+  requiresConfirmation,
+  type ToolError,
+  type ToolOutcome,
+  type WriteOperationDeclaration,
+  type WriteOutcome,
+  type WriteRequest,
+  type WriteToolDeclaration,
 } from "./business-package.ts";
 import { hasValidConfirmation } from "./confirmations.ts";
 import type { FaultPointHook } from "./fault-points.ts";
@@ -44,14 +45,17 @@ export type WriteToolOutcome =
   | { ok: false; error: ToolError; handOff: true };
 
 // Runs a write tool's operations in order, each through its own write intent. The tool's
-// parameters are already normalized (parsed by its schema).
+// parameters are already parsed by its schema and normalized.
 export async function runWriteTool(
   context: WriteContext,
   tool: WriteToolDeclaration,
   parameters: unknown,
 ): Promise<WriteToolOutcome> {
   const { db, lease } = context;
-  if (!(await hasValidConfirmation(db, lease.taskId, tool.name, parameters))) {
+  if (
+    requiresConfirmation(tool) &&
+    !(await hasValidConfirmation(db, lease.taskId, tool.name, parameters))
+  ) {
     return { ok: false, error: confirmationRequired };
   }
   const intents = new Map(

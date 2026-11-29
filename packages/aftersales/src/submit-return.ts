@@ -54,6 +54,9 @@ export function submitReturnTool(business: BusinessService): ToolDeclaration {
     description:
       "提交退货：先创建售后单，再生成寄回单。参数须先经 request_confirmation 由顾客确认，且与确认时完全一致。",
     parameters: returnRequest,
+    // A reason is one text however it was spaced, so the customer confirms it in that form.
+    normalize: (request) => ({ ...request, reason: request.reason.replace(/\s+/g, " ") }),
+    requiresConfirmation: true,
     identity: ({ orderId, lineId }) => ({ orderId, lineId }),
     operations: [
       defineWriteOperation({

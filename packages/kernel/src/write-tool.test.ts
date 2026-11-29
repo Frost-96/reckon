@@ -209,6 +209,56 @@ test("asking to confirm changed parameters makes the earlier confirmation lapse"
   );
 });
 
+// Room numbers are written in capitals, whatever the model sends.
+const capitalRoom = {
+  normalize: (parameters: { roomId: string }) => ({
+    ...parameters,
+    roomId: parameters.roomId.toUpperCase(),
+  }),
+};
+
+test("the write tool's normalization is what the customer confirms, and a call written another way writes under it", async () => {
+  const { sent, businessPackage } = bookingService({ tool: capitalRoom });
+  const taskId = await taskWithMessage(db, "book r7 for two nights");
+
+  await runTurnWith(businessPackage, [
+    { toolCalls: [requestConfirmation({ roomId: "r7", nights: 2 })] },
+  ]);
+  expect((await listUserVisibleMessages(db, taskId)).at(-1)?.payload).toEqual({
+    kind: "confirmation_request",
+    tool: "book_room",
+    parameters: { roomId: "R7", nights: 2 },
+  });
+  await postCustomerMessage(db, taskId, "yes", { confirms: await requestedConfirmation(taskId) });
+  const { model } = await runTurnWith(businessPackage, [
+    { toolCalls: [{ name: "book_room", arguments: { roomId: "r7", nights: 2 } }] },
+    // Written the other way: the same booking, so the same operation IDs, and nothing new is sent.
+    { toolCalls: [{ name: "book_room", arguments: { roomId: "R7", nights: 2 } }] },
+    { content: "Booked." },
+  ]);
+
+  expect(sent.map(({ operation, parameters }) => [operation, parameters])).toEqual([
+    ["hold_room", { customerId: "C1", roomId: "R7", nights: 2 }],
+    ["issue_voucher", { holdId: expect.any(String) }],
+  ]);
+  expect(lastToolResult(model.requests[1])).toMatchObject({ hold_room: {}, issue_voucher: {} });
+  expect(lastToolResult(model.requests[2])).toEqual(lastToolResult(model.requests[1]));
+});
+
+test("a write tool declared as needing no confirmation writes at once, and no confirmation is offered for it", async () => {
+  const { sent, businessPackage } = bookingService({ tool: { requiresConfirmation: false } });
+  await taskWithMessage(db, "book R7");
+
+  const { model } = await runTurnWith(businessPackage, [
+    { toolCalls: [{ name: "book_room", arguments: { roomId: "R7" } }] },
+    { content: "Booked." },
+  ]);
+
+  expect(sent.map((write) => write.operation)).toEqual(["hold_room", "issue_voucher"]);
+  expect(lastToolResult(model.requests[1])).toMatchObject({ hold_room: {}, issue_voucher: {} });
+  expect(model.requests[0]?.tools.map((tool) => tool.name)).toEqual(["book_room", "ask_user"]);
+});
+
 test("a business rejection ends the write: the intent is REJECTED and the model gets the reason", async () => {
   const rejection = { code: "ROOM_TAKEN", message: "R7 is taken for those nights" };
   const { sent, businessPackage } = bookingService({ rejections: { hold_room: rejection } });

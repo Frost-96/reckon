@@ -1,6 +1,6 @@
 import { canonicalHash, canonicalJson } from "@reckon/shared";
 import { z } from "zod";
-import type { ToolError, ToolOutcome } from "./business-package.ts";
+import { normalizedParameters, type ToolError, type ToolOutcome } from "./business-package.ts";
 import type { ExecutionDb } from "./db/database.ts";
 import { handOff } from "./handoff.ts";
 import { notExecuted, type Question } from "./interaction.ts";
@@ -261,7 +261,8 @@ function parseToolCall(tools: ToolRegistry, call: ModelToolCall): ParsedToolCall
       error: { code: "INVALID_ARGUMENTS", message: z.prettifyError(result.error) },
     };
   }
-  return { ok: true, tool, parameters: result.data };
+  const parameters = tool.kind === "write" ? normalizedParameters(tool, result.data) : result.data;
+  return { ok: true, tool, parameters };
 }
 
 function buildModelRequest(context: TurnContext, history: TaskHistory): ModelRequest {

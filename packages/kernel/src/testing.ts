@@ -10,6 +10,7 @@ import {
   type VerificationOutcome,
   type WriteOutcome,
   type WriteRequest,
+  type WriteToolDeclaration,
 } from "./business-package.ts";
 import { connectExecutionDb, type ExecutionDb, migrateExecutionDatabase } from "./db/database.ts";
 import type { ModelRequest } from "./model.ts";
@@ -143,7 +144,16 @@ export interface BookingServiceOptions {
   onSend?: (operation: string) => Promise<void>;
   // Runs as a verification arrives, before the service answers it.
   onVerify?: () => Promise<void>;
+  // How book_room normalizes its parameters and whether it needs confirming (the defaults
+  // unless given).
+  tool?: Pick<WriteToolDeclaration<typeof bookingParameters>, "normalize" | "requiresConfirmation">;
 }
+
+const bookingParameters = z.object({
+  roomId: z.string(),
+  nights: z.int().positive().optional(),
+  guest: z.string().trim().min(1).optional(),
+});
 
 const mismatch: ToolError = {
   code: "IDEMPOTENCY_KEY_PARAMETER_MISMATCH",
@@ -165,6 +175,7 @@ export function bookingService({
   cannotTell = () => false,
   onSend,
   onVerify,
+  tool = {},
 }: BookingServiceOptions = {}): {
   sent: SentWrite[];
   verifications: AskedVerification[];
@@ -233,11 +244,8 @@ export function bookingService({
         kind: "write",
         name: "book_room",
         description: "Hold a room and issue its voucher",
-        parameters: z.object({
-          roomId: z.string(),
-          nights: z.int().positive().optional(),
-          guest: z.string().trim().min(1).optional(),
-        }),
+        parameters: bookingParameters,
+        ...tool,
         identity: ({ roomId }) => ({ roomId }),
         operations: [
           {

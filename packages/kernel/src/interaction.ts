@@ -1,5 +1,9 @@
 import { z } from "zod";
-import type { ToolError, WriteToolDeclaration } from "./business-package.ts";
+import {
+  normalizedParameters,
+  type ToolError,
+  type WriteToolDeclaration,
+} from "./business-package.ts";
 import { recordConfirmationRequest } from "./confirmations.ts";
 import type { ExecutionTx } from "./db/database.ts";
 import type { MessagePayload } from "./tasks.ts";
@@ -49,9 +53,10 @@ export const askUser = defineInteractionTool({
 
 export const requestConfirmationName = "request_confirmation";
 
-// Offered once the business package has write tools: the customer confirms the normalized
-// parameters of one write tool, and only then may that tool write with them.
+// Offered once the business package has write tools that need confirming: the customer confirms
+// the normalized parameters of one write tool, and only then may that tool write with them.
 export function requestConfirmation(writeTools: readonly WriteToolDeclaration[]): InteractionTool {
+  const byName = new Map(writeTools.map((tool) => [tool.name, tool]));
   const [first, ...rest] = writeTools.map((tool) =>
     z.object({
       tool: z.literal(tool.name).describe("要确认的写工具"),
@@ -68,7 +73,12 @@ export function requestConfirmation(writeTools: readonly WriteToolDeclaration[])
     description:
       "调用写工具之前，请顾客确认这组参数，然后结束本轮、等待顾客确认。参数一变，原确认即失效。",
     parameters: rest.length === 0 ? first : z.discriminatedUnion("tool", [first, ...rest]),
-    ask({ tool, parameters, message }) {
+    ask({ tool, parameters: parsed, message }) {
+      const writeTool = byName.get(tool);
+      if (writeTool === undefined) {
+        throw new Error(`request_confirmation was parsed for ${tool}, which is not offered`);
+      }
+      const parameters = normalizedParameters(writeTool, parsed);
       return {
         content: message,
         payload: { kind: "confirmation_request", tool, parameters },
