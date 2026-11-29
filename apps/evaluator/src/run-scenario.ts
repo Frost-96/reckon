@@ -1,11 +1,23 @@
 import { setTimeout as sleep } from "node:timers/promises";
-import { createRun, type ExecutionDb, type PlannedFault } from "@reckon/kernel";
+import {
+  type Arm,
+  createRun,
+  type ExecutionDb,
+  type PlannedFault,
+  type RetryPolicyInput,
+} from "@reckon/kernel";
 import { canonicalJson } from "@reckon/shared";
 import {
   type AssertionResult,
   type BusinessReader,
   checkBusinessAssertions,
 } from "./business-assertions.ts";
+import {
+  applyBusinessFaults,
+  type BusinessFaultReport,
+  type BusinessFaults,
+  reportBusinessFaults,
+} from "./business-faults.ts";
 import { type DraftRecord, viewOf } from "./customer-view.ts";
 import { type MessageView, resetBusinessMock, taskApi } from "./http.ts";
 import { type FaultReport, reportFaults } from "./recovery-timings.ts";
@@ -26,10 +38,16 @@ export interface ScenarioEnvironment {
   turnTimeoutMs?: number;
 }
 
-// How this run of the scenario is disturbed.
+// How this run of the scenario is disturbed, and how it recovers.
 export interface RunOptions {
+  // call_checkpoint by default.
+  arm?: Arm;
   // Where the executor serving the run drops itself, each point at most once.
   faultPlan?: PlannedFault[];
+  // Fault modes of the business service during the run.
+  businessFaults?: BusinessFaults;
+  // The kernel's default unless given; the same for every arm of an experiment.
+  retryPolicy?: RetryPolicyInput;
   // Follow the task's event stream as the customer's client would, and judge what it showed.
   watchStream?: boolean;
 }
@@ -45,13 +63,14 @@ export interface ScenarioResult {
   scenario: string;
   runId: string;
   // The expected end category was reached, every business assertion holds, every planned fault
-  // fired (a run that was never disturbed proves nothing about recovery), and a watched stream
-  // ended consistent.
+  // fired and every business fault mode hit the run (a run that was never disturbed proves
+  // nothing about recovery), and a watched stream ended consistent.
   passed: boolean;
   outcome: { expected: OutcomeCategory; actual: OutcomeCategory | null; achieved: boolean };
   conversation: Conversation;
   assertions: AssertionResult[];
   faults: FaultReport[];
+  businessFaults: BusinessFaultReport[];
   // Only when the stream was watched.
   stream?: StreamReport;
 }
@@ -67,9 +86,16 @@ export async function runScenario(
     seed: scenario.seed,
     fixture: businessFixture(scenario.business, now()),
   });
+  const businessFaults = options.businessFaults ?? {};
+  await applyBusinessFaults(environment.businessMockUrl, businessFaults);
   const run = await createRun(environment.executionDb, {
     scenario: scenario.name,
-    config: { model: { kind: "scripted", turns: scenario.model.turns }, faultPlan },
+    config: {
+      model: { kind: "scripted", turns: scenario.model.turns },
+      faultPlan,
+      ...(options.arm === undefined ? {} : { arm: options.arm }),
+      ...(options.retryPolicy === undefined ? {} : { retryPolicy: options.retryPolicy }),
+    },
   });
   const watched: { stream?: TaskStream } = {};
   let conversation: Conversation;
@@ -99,6 +125,10 @@ export async function runScenario(
     new Set(scenario.business.aftersales.map((record) => record.id)),
   );
   const faults = await reportFaults(environment.executionDb, run.id, faultPlan);
+  const businessFaultReports = await reportBusinessFaults(
+    environment.businessMockUrl,
+    businessFaults,
+  );
   const actual = outcomeOf(conversation);
   const achieved = actual === scenario.expected.outcome;
   return {
@@ -108,11 +138,13 @@ export async function runScenario(
       achieved &&
       assertions.every((result) => result.passed) &&
       faults.every((fault) => fault.fired) &&
+      businessFaultReports.every((fault) => fault.hit) &&
       (stream === undefined || stream.consistent),
     outcome: { expected: scenario.expected.outcome, actual, achieved },
     conversation,
     assertions,
     faults,
+    businessFaults: businessFaultReports,
     ...(stream === undefined ? {} : { stream }),
   };
 }

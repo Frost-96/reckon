@@ -5,6 +5,7 @@ import type { ExecutionDb } from "./db/database.ts";
 import { notExecuted, type Question } from "./interaction.ts";
 import { checkpoint, type Lease, releaseToCustomer } from "./lease.ts";
 import type { ModelClient, ModelMessage, ModelRequest, ModelToolCall } from "./model.ts";
+import { runReadTool } from "./read-tool.ts";
 import { recover } from "./recovery.ts";
 import {
   appendStep,
@@ -169,11 +170,7 @@ async function runToolCall(
     const outcome = await runWriteTool(context, tool, parameters);
     return { step: toolStep(lease, call, seq, parameters, outcome) };
   }
-  const outcome = await tool.run(parameters, {
-    taskId: lease.taskId,
-    customerId: lease.customerId,
-    signal: context.signal,
-  });
+  const outcome = await runReadTool(context, tool, parameters);
   await context.onFaultPoint({
     name: "after_read_before_checkpoint",
     taskId: lease.taskId,

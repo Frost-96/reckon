@@ -1,6 +1,6 @@
 import { defineReadTool, type ToolDeclaration } from "@reckon/kernel";
 import { z } from "zod";
-import { type BusinessService, pathOf } from "./business-service.ts";
+import { type BusinessService, mapValue, pathOf } from "./business-service.ts";
 
 // Volatile: records progress, and others may open applications on the same line. Each record
 // carries the client_ref it was written with, so a task can tell its own writes (ADR 0005).
@@ -18,7 +18,7 @@ export function queryAftersalesTool(business: BusinessService): ToolDeclaration 
       const path = pathOf("customers", customerId, "aftersales");
       const query = orderId === undefined ? "" : `?${new URLSearchParams({ orderId })}`;
       const listed = await business.get(`${path}${query}`, signal);
-      return listed.ok ? { ok: true, value: { aftersales: listed.value } } : listed;
+      return mapValue(listed, (aftersales) => ({ aftersales }));
     },
   });
 }
