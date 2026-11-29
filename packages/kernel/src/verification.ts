@@ -1,5 +1,5 @@
 import { setTimeout as sleep } from "node:timers/promises";
-import type { WriteOperationDeclaration } from "./business-package.ts";
+import type { ToolError, WriteOperationDeclaration } from "./business-package.ts";
 import type { ExecutionDb } from "./db/database.ts";
 import { checkpoint, type Lease } from "./lease.ts";
 import { asStoredJson } from "./stored-json.ts";
@@ -14,6 +14,8 @@ export interface VerificationContext {
   // How long past a write's deadline verification waits, so that a request still on its way
   // has been refused by then rather than committed after the answer.
   verificationMarginMs: number;
+  // Backoff: the pauses before asking again while the business service cannot tell.
+  verificationRetryDelaysMs: readonly number[];
 }
 
 // Asks the business service whether a write whose outcome is unknown took effect, once it can no
@@ -29,26 +31,36 @@ export async function verifyWriteIntent(
     throw new Error(`Write intent ${intent.operationId} was sent without a deadline`);
   }
   await waitUntil(context, intent.deadline.getTime() + context.verificationMarginMs);
-  const outcome = await operation.verify({
-    parameters: intent.parameters,
-    operationId: intent.operationId,
-    signal,
-  });
-  switch (outcome.status) {
-    case "done": {
-      const result = asStoredJson(outcome.result);
-      return checkpoint(db, lease, (tx) =>
-        transitionWriteIntent(tx, intent.operationId, { from, to: "VERIFIED_DONE", result }),
-      );
+  const { operationId } = intent;
+  // One more question after each pause; when even the last cannot tell, a human takes over.
+  for (const pauseMs of [...context.verificationRetryDelaysMs, undefined]) {
+    const outcome = await operation.verify({ parameters: intent.parameters, operationId, signal });
+    switch (outcome.status) {
+      case "done": {
+        const result = asStoredJson(outcome.result);
+        return checkpoint(db, lease, (tx) =>
+          transitionWriteIntent(tx, operationId, { from, to: "VERIFIED_DONE", result }),
+        );
+      }
+      case "absent":
+        return checkpoint(db, lease, (tx) =>
+          transitionWriteIntent(tx, operationId, { from, to: "VERIFIED_ABSENT" }),
+        );
+      case "inconclusive":
+        if (pauseMs !== undefined) {
+          await sleep(pauseMs, undefined, { signal });
+        }
     }
-    case "absent":
-      return checkpoint(db, lease, (tx) =>
-        transitionWriteIntent(tx, intent.operationId, { from, to: "VERIFIED_ABSENT" }),
-      );
-    case "inconclusive":
-      throw new Error("Inconclusive verification is not supported yet");
   }
+  return checkpoint(db, lease, (tx) =>
+    transitionWriteIntent(tx, operationId, { from, to: "HANDOFF", error: inconclusive }),
+  );
 }
+
+const inconclusive: ToolError = {
+  code: "VERIFICATION_INCONCLUSIVE",
+  message: "核验无法判断这个写操作是否已生效，已转人工",
+};
 
 function unknownOutcomeState(intent: WriteIntent): "SENT" | "UNKNOWN" {
   if (intent.state !== "SENT" && intent.state !== "UNKNOWN") {

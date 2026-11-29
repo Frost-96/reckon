@@ -33,13 +33,18 @@ const confirmationRequired: ToolError = {
   message: "需要用户确认：先用 request_confirmation 请顾客确认这组参数，顾客确认后再调用",
 };
 
+export type WriteToolOutcome =
+  | ToolOutcome
+  // An operation's intent was handed off: the task goes to a human, the model is not told.
+  | { ok: false; error: ToolError; handOff: true };
+
 // Runs a write tool's operations in order, each through its own write intent. The tool's
 // parameters are already normalized (parsed by its schema).
 export async function runWriteTool(
   context: WriteContext,
   tool: WriteToolDeclaration,
   parameters: unknown,
-): Promise<ToolOutcome> {
+): Promise<WriteToolOutcome> {
   const { db, lease } = context;
   if (!(await hasValidConfirmation(db, lease.taskId, tool.name, parameters))) {
     return { ok: false, error: confirmationRequired };
@@ -66,7 +71,7 @@ export async function runWriteTool(
       intent: intents.get(operationId),
     });
     if (!outcome.ok) {
-      return { ok: false, error: { ...outcome.error, operation: operation.name } };
+      return { ...outcome, error: { ...outcome.error, operation: operation.name } };
     }
     earlier.push(outcome.result);
     results[operation.name] = outcome.result;
@@ -74,7 +79,10 @@ export async function runWriteTool(
   return { ok: true, value: results };
 }
 
-type OperationOutcome = { ok: true; result: unknown } | { ok: false; error: ToolError };
+type OperationOutcome =
+  | { ok: true; result: unknown }
+  | { ok: false; error: ToolError }
+  | { ok: false; error: ToolError; handOff: true };
 
 const alreadyDone: ToolError = {
   code: "WRITE_ALREADY_DONE",
@@ -153,6 +161,11 @@ async function write(context: WriteContext, pending: PendingWrite): Promise<Oper
           throw new Error(`Rejected write intent ${operationId} has no rejection recorded`);
         }
         return { ok: false, error: intent.error };
+      case "HANDOFF":
+        if (intent.error === null) {
+          throw new Error(`Write intent ${operationId} was handed off without a reason`);
+        }
+        return { ok: false, error: intent.error, handOff: true };
       default:
         throw new Error(
           `Write intent ${operationId} is ${intent.state}; resuming it is not supported yet`,
@@ -188,6 +201,12 @@ async function send(context: WriteContext, pending: PendingWrite): Promise<Write
       const { error } = outcome;
       return checkpoint(db, lease, (tx) =>
         transitionWriteIntent(tx, operationId, { from: "SENT", to: "REJECTED", error }),
+      );
+    }
+    case "parameter_mismatch": {
+      const { error } = outcome;
+      return checkpoint(db, lease, (tx) =>
+        transitionWriteIntent(tx, operationId, { from: "SENT", to: "HANDOFF", error }),
       );
     }
     case "unknown":

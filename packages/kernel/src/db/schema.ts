@@ -18,7 +18,7 @@ const pgTable = snakeCase.table;
 
 const timestamptz = () => timestamp({ withTimezone: true, mode: "date" });
 
-export const taskStates = ["READY", "RUNNING", "WAITING_USER", "CLOSED"] as const;
+export const taskStates = ["READY", "RUNNING", "WAITING_USER", "HANDED_OFF", "CLOSED"] as const;
 export const leaseEventKinds = ["claimed", "expired", "rebuilt", "resumed"] as const;
 export const stepKinds = ["model", "tool"] as const;
 export const stepStatuses = ["ok", "error"] as const;

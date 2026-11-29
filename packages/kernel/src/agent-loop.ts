@@ -2,6 +2,7 @@ import { canonicalHash, canonicalJson } from "@reckon/shared";
 import { z } from "zod";
 import type { ToolError, ToolOutcome } from "./business-package.ts";
 import type { ExecutionDb } from "./db/database.ts";
+import { handOff } from "./handoff.ts";
 import { notExecuted, type Question } from "./interaction.ts";
 import { checkpoint, type Lease, releaseToCustomer } from "./lease.ts";
 import type { ModelClient, ModelMessage, ModelRequest, ModelToolCall } from "./model.ts";
@@ -33,9 +34,12 @@ interface TaskHistory {
   steps: NewStep[];
 }
 
+// How a turn ended: waiting for the customer, or handed over to a human.
+export type TurnEnd = "waiting_user" | "handed_off";
+
 // Runs the lease holder's current turn until the agent replies to the customer or asks them
 // something. Progress comes from the step log, so a turn resumes after the last logged step.
-export async function runTurn(context: TurnContext): Promise<void> {
+export async function runTurn(context: TurnContext): Promise<TurnEnd> {
   const { db, lease, model, signal } = context;
   const history = await loadHistory(db, lease.taskId);
   if (lease.needsRecovery) {
@@ -45,7 +49,16 @@ export async function runTurn(context: TurnContext): Promise<void> {
     signal.throwIfAborted();
     const [pendingCall, ...laterCalls] = nextPendingToolCalls(history.steps, lease.turn);
     if (pendingCall !== undefined) {
-      const { step, question } = await runToolCall(context, pendingCall, history.steps.length + 1);
+      const executed = await runToolCall(context, pendingCall, history.steps.length + 1);
+      const { step, question } = executed;
+      if (executed.handOff) {
+        // The model is not called again: the call's outcome is logged as the turn's last step.
+        await checkpoint(db, lease, async (tx) => {
+          await appendStep(tx, step);
+          await handOff(tx, lease);
+        });
+        return "handed_off";
+      }
       if (question === undefined) {
         await checkpoint(db, lease, (tx) => appendStep(tx, step));
         history.steps.push(step);
@@ -68,7 +81,7 @@ export async function runTurn(context: TurnContext): Promise<void> {
         });
         await releaseToCustomer(tx, lease);
       });
-      return;
+      return "waiting_user";
     }
 
     const request = buildModelRequest(context, history);
@@ -100,7 +113,7 @@ export async function runTurn(context: TurnContext): Promise<void> {
       });
       await releaseToCustomer(tx, lease);
     });
-    return;
+    return "waiting_user";
   }
 }
 
@@ -128,6 +141,8 @@ interface ExecutedToolCall {
   step: ToolStep;
   // Set when the call ended the turn to wait for the customer.
   question?: Question;
+  // Set when the call hands the task over to a human.
+  handOff?: true;
 }
 
 async function runToolCall(
@@ -148,7 +163,8 @@ async function runToolCall(
   }
   if (tool.kind === "write") {
     const outcome = await runWriteTool(context, tool, parameters);
-    return { step: toolStep(lease, call, seq, parameters, outcome) };
+    const step = toolStep(lease, call, seq, parameters, outcome);
+    return "handOff" in outcome ? { step, handOff: true } : { step };
   }
   const outcome = await tool.run(parameters, {
     taskId: lease.taskId,

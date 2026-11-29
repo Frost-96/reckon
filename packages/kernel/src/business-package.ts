@@ -45,6 +45,9 @@ export type WriteOutcome =
   | { status: "done"; result: unknown }
   // A business rule refused it; nothing was committed.
   | { status: "rejected"; error: ToolError }
+  // Refused: the operation ID already stands for a write with other parameters. What took
+  // effect is not what this request asks for, so no automatic step can settle it.
+  | { status: "parameter_mismatch"; error: ToolError }
   // No answer came, e.g. the connection dropped: the write may or may not have taken effect.
   | { status: "unknown" };
 

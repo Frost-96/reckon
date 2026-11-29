@@ -57,7 +57,10 @@ export function createBusinessService(baseUrl: string): BusinessService {
         return { status: "done", result: body };
       }
       if (status === 422 && isBusinessError(body)) {
-        return { status: "rejected", error: body.error };
+        // The idempotency key, our operation ID, already stands for a write with other parameters.
+        return body.error.code === "IDEMPOTENCY_KEY_PARAMETER_MISMATCH"
+          ? { status: "parameter_mismatch", error: body.error }
+          : { status: "rejected", error: body.error };
       }
       throw new Error(`POST ${path} failed with ${status}: ${JSON.stringify(body)}`);
     },

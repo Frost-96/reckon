@@ -116,6 +116,26 @@ test("verification finds no write under an operation ID the business service nev
   expect(verified).toEqual([{ status: "absent" }, { status: "absent" }]);
 });
 
+test("an operation ID the business service already holds for other parameters is reported as a mismatch, not a rejection", async () => {
+  const [createAftersales] = submitReturnOperations(env.businessServiceUrl);
+  const request = {
+    operationId: "op-1",
+    deadline: new Date(Date.now() + 60_000),
+    signal: new AbortController().signal,
+  };
+  await createAftersales?.send({ ...request, parameters: { customerId: "C1", ...kettleReturn } });
+
+  const reused = await createAftersales?.send({
+    ...request,
+    parameters: { customerId: "C1", ...kettleReturn, quantity: 2 },
+  });
+
+  expect(reused).toMatchObject({
+    status: "parameter_mismatch",
+    error: { code: "IDEMPOTENCY_KEY_PARAMETER_MISMATCH" },
+  });
+});
+
 test("verification cannot tell when the business service does not answer", async () => {
   // Nothing listens on port 1.
   const [createAftersales] = submitReturnOperations("http://127.0.0.1:1");
