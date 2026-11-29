@@ -2,7 +2,7 @@ import { eq } from "drizzle-orm";
 import type { WriteOperationDeclaration } from "./business-package.ts";
 import { customerConfirmation } from "./confirmations.ts";
 import { tasks } from "./db/schema.ts";
-import { handOff } from "./handoff.ts";
+import { handOff, handoffReasonOf } from "./handoff.ts";
 import { checkpoint } from "./lease.ts";
 import { recordLeaseEvent } from "./lease-events.ts";
 import type { Arm } from "./runs.ts";
@@ -65,7 +65,8 @@ export async function recover(
     }
     const verified = await verifyWriteIntent(context, operationOf(context.tools, intent), intent);
     if (verified.state === "HANDOFF") {
-      await checkpoint(db, lease, (tx) => handOff(tx, lease));
+      const reason = handoffReasonOf(verified);
+      await checkpoint(db, lease, (tx) => handOff(tx, lease, reason));
       return { handedOff: true };
     }
   }

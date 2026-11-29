@@ -7,12 +7,14 @@ import {
   type ExecutionDb,
   type ExecutorOptions,
   listUserVisibleMessages,
-  type ModelRequest,
   postCustomerMessage,
   type ScriptedModel,
   type ScriptedStep,
 } from "@reckon/kernel";
 import { startExecutionTestDatabase } from "@reckon/kernel/testing";
+
+export { lastToolResult } from "@reckon/kernel/testing";
+
 import { createAftersalesPackage } from "./index.ts";
 
 // The aftersales package run by the real kernel against a business mock over HTTP.
@@ -92,12 +94,4 @@ export async function confirmLatestRequest(db: ExecutionDb, taskId: string): Pro
     throw new Error("The agent did not ask for confirmation");
   }
   await postCustomerMessage(db, taskId, "确认", { confirms: request.seq });
-}
-
-export function lastToolResult(request: ModelRequest | undefined): unknown {
-  const message = request?.messages.at(-1);
-  if (message?.role !== "tool") {
-    throw new Error("The request does not end with a tool result");
-  }
-  return JSON.parse(message.content);
 }

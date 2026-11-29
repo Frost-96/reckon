@@ -37,7 +37,7 @@ test("the simulated user gets one kettle returned and the business database conf
   expect(result.assertions).toMatchObject([
     {
       passed: true,
-      found: [{ quantity: 1, returnFeeCents: 800, status: "in_progress", returnShipment: true }],
+      found: [{ quantity: 1, returnFeeCents: 800, status: "in_progress", returnShipments: 1 }],
     },
     { passed: true, found: [] },
   ]);
@@ -103,7 +103,7 @@ test("the executor drops itself between the two writes and a peer finishes the r
     conversation: { ended: "script_completed", taskState: "CLOSED" },
   });
   expect(result.assertions).toMatchObject([
-    { passed: true, found: [{ quantity: 1, returnShipment: true }] },
+    { passed: true, found: [{ quantity: 1, returnShipments: 1 }] },
     { passed: true, found: [] },
   ]);
   const recovery = {
@@ -151,7 +151,7 @@ test("a crash after a read passes under turn rerun and under call checkpoint; th
       faults: [{ faultPoint: "after_read_before_checkpoint:query_order", fired: true }],
     });
     expect(result.assertions).toMatchObject([
-      { passed: true, found: [{ quantity: 1, returnShipment: true }] },
+      { passed: true, found: [{ quantity: 1, returnShipments: 1 }] },
       { passed: true, found: [] },
     ]);
   }
@@ -165,8 +165,8 @@ test("a crash after a read passes under turn rerun and under call checkpoint; th
   expect(rerun.stream).toMatchObject({
     consistent: true,
     drafts: expect.arrayContaining([
-      expect.objectContaining({ turn: 1, step: 1, attempt: 1, fate: "discarded" }),
-      expect.objectContaining({ turn: 1, step: 2, attempt: 2 }),
+      expect.objectContaining({ turn: 1, stepSeq: 1, attempt: 1, fate: "discarded" }),
+      expect.objectContaining({ turn: 1, stepSeq: 2, attempt: 2 }),
     ]),
   });
   // The script's turns make 2 + 1 + 2 + 2 model calls; call checkpoints repeat none of them.
@@ -191,7 +191,7 @@ test("a crash between the two writes passes under turn rerun: the rerun keeps th
     faults: [{ faultPoint: "after_write_confirmed:create_aftersales", fired: true }],
   });
   expect(result.assertions).toMatchObject([
-    { passed: true, found: [{ quantity: 1, returnShipment: true }] },
+    { passed: true, found: [{ quantity: 1, returnShipments: 1 }] },
     { passed: true, found: [] },
   ]);
   // Turn 3 wrote after the customer confirmed in it; the order read in turn 1 was not rerun.
@@ -239,17 +239,17 @@ test("the customer following the stream sees each draft give way to the written 
   expect(result.stream).toEqual({
     consistent: true,
     drafts: [
-      { turn: 1, step: 1, attempt: 1, text: "我先查一下这笔订单。", fate: "replaced" },
+      { turn: 1, stepSeq: 1, attempt: 1, text: "我先查一下这笔订单。", fate: "replaced" },
       {
         turn: 3,
-        step: 9,
+        stepSeq: 9,
         attempt: 3,
         text: "已为您提交退货申请，并生成了寄回单。",
         fate: "replaced",
       },
       {
         turn: 4,
-        step: 12,
+        stepSeq: 12,
         attempt: 4,
         text: "您的退货申请正在处理中，电水壶还可再退 1 件。",
         fate: "replaced",
@@ -277,8 +277,8 @@ test("the executor drops itself while the reply streams in: the customer's draft
   expect(result.stream).toEqual({
     consistent: true,
     drafts: [
-      { turn: 1, step: 3, attempt: 1, text: "您的订单", fate: "discarded" },
-      { turn: 1, step: 3, attempt: 2, text: reply, fate: "replaced" },
+      { turn: 1, stepSeq: 3, attempt: 1, text: "您的订单", fate: "discarded" },
+      { turn: 1, stepSeq: 3, attempt: 2, text: reply, fate: "replaced" },
     ],
   });
   expect(result.conversation.messages).toMatchObject([

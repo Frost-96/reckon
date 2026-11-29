@@ -1,19 +1,12 @@
 import { parseArgs } from "node:util";
 import { writeEndpoints } from "@reckon/business-mock/schema";
-import {
-  arms,
-  connectExecutionDb,
-  faultPointNames,
-  type PlannedFault,
-  parseFaultPointLabel,
-} from "@reckon/kernel";
-import pg from "pg";
+import { arms, faultPointNames, type PlannedFault, parseFaultPointLabel } from "@reckon/kernel";
 import { z } from "zod";
-import { connectBusinessReader } from "./business-assertions.ts";
 import { type BusinessFaults, businessFaultsSchema } from "./business-faults.ts";
 import { defaultFreezeOptions, describeFreezeChange, verifyFreezeBeforeRun } from "./freeze.ts";
 import { runScenario } from "./run-scenario.ts";
 import { InvalidScenarioError, loadScenario } from "./scenario.ts";
+import { connectToStack } from "./stack-environment.ts";
 
 // Runs one scenario against a running experiment stack and prints the result as JSON. Exit code
 // 0 when it passed, 1 when it did not, 2 when it could not be run as asked (also: a frozen test
@@ -108,17 +101,6 @@ const businessFaults = businessFaultsOf(
   args.values["drop-connection-after-commit"],
 );
 
-const env = process.env;
-const postgres = `localhost:${env.POSTGRES_PORT ?? "5432"}`;
-const password = (name: string, fallback: string) => encodeURIComponent(env[name] ?? fallback);
-const executionDatabaseUrl =
-  env.EXECUTION_DATABASE_URL ??
-  `postgres://execution:${password("EXECUTION_DB_PASSWORD", "execution")}@${postgres}/execution`;
-// The business reader role may only select.
-const businessReaderDatabaseUrl =
-  env.BUSINESS_READER_DATABASE_URL ??
-  `postgres://business_reader:${password("BUSINESS_READER_DB_PASSWORD", "business_reader")}@${postgres}/business`;
-
 let scenario: Awaited<ReturnType<typeof loadScenario>>;
 try {
   scenario = await loadScenario(path);
@@ -137,28 +119,16 @@ if (frozenChanges.length > 0) {
   process.exit(2);
 }
 
-const executionPool = new pg.Pool({ connectionString: executionDatabaseUrl });
-const business = connectBusinessReader(businessReaderDatabaseUrl);
+const stack = connectToStack();
 try {
-  const result = await runScenario(
-    scenario,
-    {
-      taskApiUrl: env.TASK_API_URL ?? `http://localhost:${env.API_PORT ?? "3000"}`,
-      businessMockUrl:
-        env.BUSINESS_MOCK_URL ?? `http://localhost:${env.BUSINESS_MOCK_PORT ?? "3100"}`,
-      executionDb: connectExecutionDb(executionPool),
-      business,
-    },
-    {
-      faultPlan,
-      businessFaults,
-      watchStream: args.values["watch-stream"],
-      ...(arm === undefined ? {} : { arm }),
-    },
-  );
+  const result = await runScenario(scenario, stack.environment, {
+    faultPlan,
+    businessFaults,
+    watchStream: args.values["watch-stream"],
+    ...(arm === undefined ? {} : { arm }),
+  });
   console.log(JSON.stringify(result, null, 2));
   process.exitCode = result.passed ? 0 : 1;
 } finally {
-  await executionPool.end();
-  await business.close();
+  await stack.close();
 }

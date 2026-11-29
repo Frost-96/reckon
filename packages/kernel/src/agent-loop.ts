@@ -1,13 +1,14 @@
 import { canonicalHash, canonicalJson } from "@reckon/shared";
 import { z } from "zod";
-import type { ToolError, ToolOutcome } from "./business-package.ts";
+import { normalizedParameters, type ToolError, type ToolOutcome } from "./business-package.ts";
 import type { ExecutionDb } from "./db/database.ts";
-import { handOff } from "./handoff.ts";
+import { handOff, modelCallBudgetExceeded } from "./handoff.ts";
 import { notExecuted, type Question } from "./interaction.ts";
 import { checkpoint, type Lease, releaseToCustomer } from "./lease.ts";
 import type { ModelClient, ModelMessage, ModelRequest, ModelToolCall } from "./model.ts";
 import { runReadTool } from "./read-tool.ts";
 import { recover } from "./recovery.ts";
+import type { ExecutionBudget } from "./runs.ts";
 import {
   appendStep,
   type ModelStep,
@@ -31,6 +32,8 @@ export interface TurnContext extends WriteContext {
   systemPrompt: string;
   tools: ToolRegistry;
   model: ModelClient;
+  // The run's, the same for every arm: a turn that would go past it is handed off instead.
+  executionBudget: ExecutionBudget;
 }
 
 interface TaskHistory {
@@ -66,11 +69,12 @@ export async function runTurn(context: TurnContext): Promise<TurnEnd> {
     if (pendingCall !== undefined) {
       const executed = await runToolCall(context, pendingCall, history.nextSeq);
       const { step, question } = executed;
-      if (executed.handOff) {
+      if (executed.handOff !== undefined) {
         // The model is not called again: the call's outcome is logged as the turn's last step.
+        const reason = executed.handOff;
         await checkpoint(db, lease, async (tx) => {
           await appendStep(tx, step);
-          await handOff(tx, lease);
+          await handOff(tx, lease, reason);
         });
         return "handed_off";
       }
@@ -99,6 +103,10 @@ export async function runTurn(context: TurnContext): Promise<TurnEnd> {
       return "waiting_user";
     }
 
+    if (modelCallsOfTurn(history.steps, lease.turn) >= context.executionBudget.modelCallsPerTurn) {
+      await checkpoint(db, lease, (tx) => handOff(tx, lease, modelCallBudgetExceeded));
+      return "handed_off";
+    }
     const request = buildModelRequest(context, history);
     const seq = history.nextSeq;
     const response = await model.complete(request, {
@@ -139,7 +147,7 @@ export async function runTurn(context: TurnContext): Promise<TurnEnd> {
 // Pushes the text of the model call that will be logged as step `seq` as it streams in.
 function draftPublisher(context: TurnContext, seq: number): (text: string) => Promise<void> {
   const { db, lease } = context;
-  const draft = { taskId: lease.taskId, turn: lease.turn, step: seq, attempt: lease.version };
+  const draft = { taskId: lease.taskId, turn: lease.turn, stepSeq: seq, attempt: lease.version };
   let index = 0;
   return async (text) => {
     await notifyTask(db, { kind: "draft", ...draft, index, text });
@@ -163,6 +171,11 @@ async function loadHistory(db: ExecutionDb, taskId: string): Promise<TaskHistory
   };
 }
 
+// The model calls the turn has made, as far as its context goes (a rerun starts it over).
+function modelCallsOfTurn(steps: readonly NewStep[], turn: number): number {
+  return steps.filter((step) => step.turn === turn && step.kind === "model").length;
+}
+
 // The calls of the turn's latest model step that have no tool step yet. Tool steps follow
 // their model step in call order, so the count of tool steps after it is the next call's index.
 function nextPendingToolCalls(steps: NewStep[], turn: number): ModelToolCall[] {
@@ -179,8 +192,8 @@ interface ExecutedToolCall {
   step: ToolStep;
   // Set when the call ended the turn to wait for the customer.
   question?: Question;
-  // Set when the call hands the task over to a human.
-  handOff?: true;
+  // Set when the call hands the task over to a human: why.
+  handOff?: string;
 }
 
 async function runToolCall(
@@ -202,7 +215,7 @@ async function runToolCall(
   if (tool.kind === "write") {
     const outcome = await runWriteTool(context, tool, parameters);
     const step = toolStep(lease, call, seq, parameters, outcome);
-    return "handOff" in outcome ? { step, handOff: true } : { step };
+    return "handOff" in outcome ? { step, handOff: outcome.error.code } : { step };
   }
   const outcome = await runReadTool(context, tool, parameters);
   await context.onFaultPoint({
@@ -261,7 +274,8 @@ function parseToolCall(tools: ToolRegistry, call: ModelToolCall): ParsedToolCall
       error: { code: "INVALID_ARGUMENTS", message: z.prettifyError(result.error) },
     };
   }
-  return { ok: true, tool, parameters: result.data };
+  const parameters = tool.kind === "write" ? normalizedParameters(tool, result.data) : result.data;
+  return { ok: true, tool, parameters };
 }
 
 function buildModelRequest(context: TurnContext, history: TaskHistory): ModelRequest {

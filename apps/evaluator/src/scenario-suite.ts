@@ -1,0 +1,252 @@
+import { spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { once } from "node:events";
+import { createServer } from "node:net";
+import { join } from "node:path";
+import type { Arm } from "@reckon/kernel";
+import type { BusinessFaults } from "./business-faults.ts";
+import type { DraftFate } from "./customer-view.ts";
+import { type RunOptions, runScenario, type ScenarioResult } from "./run-scenario.ts";
+import { loadScenario } from "./scenario.ts";
+import { connectToStack } from "./stack-environment.ts";
+
+// Test seam A on real containers: brings up an isolated `experiment` stack (its own compose
+// project, ports and image tag), runs a small fixed set of scenario runs against it with real
+// SIGKILLs, prints each result and always tears the stack down. Exit code 0 only when every run
+// passed and showed what it is there to show. Not part of `pnpm test`: run `pnpm test:scenarios`.
+
+interface SuiteRun {
+  name: string;
+  scenario: "return-one-kettle" | "order-status-streamed";
+  options: RunOptions;
+  // What the run must show beyond passing; each string is a failure.
+  check?: (result: ScenarioResult) => string[];
+}
+
+function intentStates(...expected: string[]) {
+  return (result: ScenarioResult): string[] => {
+    const states = result.writeIntents.map((intent) => intent.state);
+    return states.join() === expected.join()
+      ? []
+      : [`write intents ended ${states.join(", ")}, expected ${expected.join(", ")}`];
+  };
+}
+
+function draftFates(...fates: DraftFate[]) {
+  return (result: ScenarioResult): string[] => {
+    const seen = new Set(result.stream?.drafts.map((draft) => draft.fate));
+    return fates.filter((fate) => !seen.has(fate)).map((fate) => `no draft was ${fate}`);
+  };
+}
+
+const lostResponse = (operation: "create_aftersales" | "create_return_shipment", arm: Arm) => {
+  const verified = operation === "create_aftersales" ? 0 : 1;
+  // no_verify sends the write again instead of verifying it; the key replays the first commit.
+  const states = ["CONFIRMED", "CONFIRMED"];
+  if (arm !== "no_verify") {
+    states[verified] = "VERIFIED_DONE";
+  }
+  return {
+    name: `response of ${operation} lost, then crash`,
+    scenario: "return-one-kettle",
+    options: {
+      arm,
+      faultPlan: [{ point: "after_unknown", target: operation }],
+      businessFaults: { dropConnectionAfterCommit: [operation] },
+    },
+    check: intentStates(...states),
+  } satisfies SuiteRun;
+};
+
+const brief = (name: string, businessFaults: BusinessFaults, arm: Arm): SuiteRun => ({
+  name,
+  scenario: "return-one-kettle",
+  options: { arm, businessFaults },
+});
+
+const suite: SuiteRun[] = [
+  {
+    name: "no fault",
+    scenario: "return-one-kettle",
+    options: {},
+    check: intentStates("CONFIRMED", "CONFIRMED"),
+  },
+  {
+    name: "crash between the two writes",
+    scenario: "return-one-kettle",
+    options: { faultPlan: [{ point: "after_write_confirmed", target: "create_aftersales" }] },
+    check: (result) => [
+      ...intentStates("CONFIRMED", "CONFIRMED")(result),
+      ...(result.faults[0]?.containerRestartMs == null ? ["the container did not restart"] : []),
+    ],
+  },
+  {
+    name: "crash mid-stream, stream watched",
+    scenario: "order-status-streamed",
+    options: { faultPlan: [{ point: "mid_model_stream" }], watchStream: true },
+    check: draftFates("discarded", "replaced"),
+  },
+  ...(["call_checkpoint", "turn_rerun", "no_verify"] as const).flatMap((arm) => [
+    lostResponse("create_aftersales", arm),
+    lostResponse("create_return_shipment", arm),
+  ]),
+  {
+    name: "crash after a read",
+    scenario: "return-one-kettle",
+    options: {
+      arm: "turn_rerun",
+      faultPlan: [{ point: "after_read_before_checkpoint", target: "query_order" }],
+    },
+    check: ({ turnReruns }) =>
+      turnReruns[0]?.turn === 1 && turnReruns[0].discarded.modelCalls === 1
+        ? []
+        : [`expected turn 1 rerun with 1 model call discarded, got ${JSON.stringify(turnReruns)}`],
+  },
+  {
+    name: "crash between the two writes",
+    scenario: "return-one-kettle",
+    options: {
+      arm: "turn_rerun",
+      faultPlan: [{ point: "after_write_confirmed", target: "create_aftersales" }],
+    },
+    check: (result) => [
+      ...intentStates("CONFIRMED", "CONFIRMED")(result),
+      ...(result.turnReruns[0]?.replanning === "kept"
+        ? []
+        : [`the rerun's replanning was ${result.turnReruns[0]?.replanning}, expected kept`]),
+    ],
+  },
+  ...(["call_checkpoint", "turn_rerun"] as const).flatMap((arm) => [
+    brief(
+      "writes turned away for 2 s",
+      { unavailability: { scope: "writes", durationMs: 2000 } },
+      arm,
+    ),
+    brief(
+      "reads answered 5 s late for 2 s",
+      { responseDelay: { scope: "reads", delayMs: 5000, durationMs: 2000 } },
+      arm,
+    ),
+  ]),
+];
+
+// Every planned fault that fired has all four recovery segments.
+function recoveryFailures(result: ScenarioResult): string[] {
+  return result.faults.flatMap((fault) =>
+    Object.entries(fault.recovery ?? {})
+      .filter(([, ms]) => typeof ms !== "number")
+      .map(([segment]) => `${fault.faultPoint}: no ${segment}`),
+  );
+}
+
+function failuresOf(run: SuiteRun, result: ScenarioResult): string[] {
+  const failures = [...recoveryFailures(result), ...(run.check?.(result) ?? [])];
+  if (!result.passed) {
+    failures.unshift(
+      `did not pass: outcome ${result.outcome.actual} (expected ${result.outcome.expected}), ` +
+        `assertions ${result.assertions.map((a) => (a.passed ? "ok" : a.failures.join("; "))).join(" | ")}, ` +
+        `faults ${JSON.stringify(result.faults.map((f) => [f.faultPoint, f.fired]))}, ` +
+        `business faults ${JSON.stringify(result.businessFaults.map((f) => [f.mode, f.hit]))}` +
+        (result.stream === undefined ? "" : `, stream consistent ${result.stream.consistent}`),
+    );
+  }
+  return failures;
+}
+
+async function freePort(): Promise<number> {
+  const server = createServer();
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const address = server.address();
+  server.close();
+  if (address === null || typeof address === "string") {
+    throw new Error("Could not find a free port");
+  }
+  return address.port;
+}
+
+function run(command: string, args: string[], env: NodeJS.ProcessEnv): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(command, args, { env, stdio: ["ignore", "inherit", "inherit"] });
+    child.on("error", reject);
+    child.on("exit", (code) =>
+      code === 0 ? resolve() : reject(new Error(`${command} ${args.join(" ")} exited ${code}`)),
+    );
+  });
+}
+
+const id = randomBytes(4).toString("hex");
+const project = `reckon-scenarios-${id}`;
+const imageTag = `scenarios-${id}`;
+const stackEnv: NodeJS.ProcessEnv = {
+  ...process.env,
+  POSTGRES_PORT: String(await freePort()),
+  API_PORT: String(await freePort()),
+  BUSINESS_MOCK_PORT: String(await freePort()),
+  APP_IMAGE_TAG: imageTag,
+};
+const compose = ["compose", "-p", project, "--profile", "experiment"];
+
+let tornDown: Promise<void> | undefined;
+function tearDown(): Promise<void> {
+  tornDown ??= (async () => {
+    console.log(`\nTearing down ${project}`);
+    await run("docker", [...compose, "down", "--volumes", "--remove-orphans"], stackEnv).catch(
+      (error: unknown) => console.error(error),
+    );
+    await run("docker", ["image", "rm", `reckon-app:${imageTag}`], stackEnv).catch(
+      (error: unknown) => console.error(error),
+    );
+  })();
+  return tornDown;
+}
+for (const signal of ["SIGINT", "SIGTERM"] as const) {
+  process.once(signal, () => {
+    void tearDown().then(() => process.exit(130));
+  });
+}
+
+const scenarios = join(import.meta.dirname, "../scenarios");
+const outcomes: { run: SuiteRun; failures: string[] }[] = [];
+try {
+  console.log(
+    `Starting ${project} (postgres ${stackEnv.POSTGRES_PORT}, api ${stackEnv.API_PORT}, ` +
+      `business mock ${stackEnv.BUSINESS_MOCK_PORT}, image reckon-app:${imageTag})`,
+  );
+  await run("docker", [...compose, "up", "--build", "--detach", "--wait"], stackEnv);
+  const stack = connectToStack(stackEnv);
+  try {
+    for (const suiteRun of suite) {
+      const label = `${suiteRun.name} [${suiteRun.options.arm ?? "call_checkpoint"}]`;
+      const started = Date.now();
+      let failures: string[];
+      try {
+        const scenario = await loadScenario(join(scenarios, `${suiteRun.scenario}.json`));
+        const result = await runScenario(scenario, stack.environment, suiteRun.options);
+        failures = failuresOf(suiteRun, result);
+        const timings = result.faults
+          .map((fault) => `${fault.faultPoint} ${JSON.stringify(fault.recovery)}`)
+          .join("; ");
+        console.log(
+          `${failures.length === 0 ? "PASS" : "FAIL"} ${label} in ${((Date.now() - started) / 1000).toFixed(1)} s` +
+            (timings === "" ? "" : `; recovery ms: ${timings}`),
+        );
+      } catch (error) {
+        failures = [`could not run: ${error instanceof Error ? error.message : String(error)}`];
+        console.log(`FAIL ${label}`);
+      }
+      for (const failure of failures) {
+        console.log(`  - ${failure}`);
+      }
+      outcomes.push({ run: suiteRun, failures });
+    }
+  } finally {
+    await stack.close();
+  }
+} finally {
+  await tearDown();
+}
+
+const failed = outcomes.filter((outcome) => outcome.failures.length > 0);
+console.log(`\n${outcomes.length - failed.length} of ${suite.length} scenario runs passed`);
+process.exitCode = failed.length === 0 && outcomes.length === suite.length ? 0 : 1;

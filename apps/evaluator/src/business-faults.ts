@@ -1,36 +1,22 @@
-import { faultScopes, writeEndpoints } from "@reckon/business-mock/schema";
-import { z } from "zod";
+import {
+  type FaultMode,
+  faultModes,
+  faultSettingsSchema,
+  type MockConfigView,
+  mockConfigViewSchema,
+  type ServiceSettings,
+  serviceSettingsOf,
+  windowFaultModes,
+} from "@reckon/business-mock/settings";
+import type { z } from "zod";
 import { configureBusinessMock, readBusinessMockConfig } from "./http.ts";
 
-// Fault modes of the business mock a run is disturbed with. The window modes last a window of
-// business time that opens with the first request in their scope.
-const faultWindow = {
-  scope: z.enum(faultScopes),
-  durationMs: z.int().positive(),
-};
-
-export const businessFaultsSchema = z
-  .object({
-    // Requests in scope are answered 503 before any processing.
-    unavailability: z.object(faultWindow).strict().optional(),
-    // Responses to requests in scope go out `delayMs` late (a write commits first).
-    responseDelay: z
-      .object({ ...faultWindow, delayMs: z.int().positive() })
-      .strict()
-      .optional(),
-    // The next committed write to each of these endpoints loses its response: the mock drops the
-    // connection instead of answering.
-    dropConnectionAfterCommit: z.array(z.enum(writeEndpoints)).min(1).optional(),
-  })
-  .strict();
+// Fault modes of the business mock a run is disturbed with, in the mock's own terms; a mode left
+// out stays off.
+export const businessFaultsSchema = faultSettingsSchema.partial();
 
 export type BusinessFaults = z.output<typeof businessFaultsSchema>;
-const businessFaultModes = [
-  "unavailability",
-  "responseDelay",
-  "dropConnectionAfterCommit",
-] as const;
-export type BusinessFaultMode = (typeof businessFaultModes)[number];
+export type BusinessFaultMode = FaultMode;
 
 export interface BusinessFaultReport {
   mode: BusinessFaultMode;
@@ -42,36 +28,36 @@ export interface BusinessFaultReport {
   openedAt: string | null;
 }
 
-const configuredWindow = z.object({ openedAt: z.string().nullable() }).loose().nullable();
-const mockConfigView = z
-  .object({
-    unavailability: configuredWindow,
-    responseDelay: configuredWindow,
-    // The endpoints whose drop is still to come.
-    dropConnectionAfterCommit: z.array(z.string()),
-  })
-  .loose();
+function configured(faults: BusinessFaults): boolean {
+  return faultModes.some((mode) => faults[mode] !== undefined);
+}
 
-// Sets the run's fault modes on the freshly reset business mock.
+async function readConfig(businessMockUrl: string): Promise<MockConfigView> {
+  return mockConfigViewSchema.parse(await readBusinessMockConfig(businessMockUrl));
+}
+
+// Sets the run's fault modes on the freshly reset business mock, and returns everything the mock
+// is then set to (its mode and fault settings), for the run's record.
 export async function applyBusinessFaults(
   businessMockUrl: string,
   faults: BusinessFaults,
-): Promise<void> {
-  if (businessFaultModes.some((mode) => faults[mode] !== undefined)) {
+): Promise<ServiceSettings> {
+  if (configured(faults)) {
     await configureBusinessMock(businessMockUrl, faults);
   }
+  return serviceSettingsOf(await readConfig(businessMockUrl));
 }
 
 export async function reportBusinessFaults(
   businessMockUrl: string,
   faults: BusinessFaults,
 ): Promise<BusinessFaultReport[]> {
-  if (businessFaultModes.every((mode) => faults[mode] === undefined)) {
+  if (!configured(faults)) {
     return [];
   }
-  const config = mockConfigView.parse(await readBusinessMockConfig(businessMockUrl));
+  const config = await readConfig(businessMockUrl);
   const reports: BusinessFaultReport[] = [];
-  for (const mode of ["unavailability", "responseDelay"] as const) {
+  for (const mode of windowFaultModes) {
     const setting = faults[mode];
     if (setting !== undefined) {
       const openedAt = config[mode]?.openedAt ?? null;
@@ -80,6 +66,7 @@ export async function reportBusinessFaults(
   }
   const drops = faults.dropConnectionAfterCommit;
   if (drops !== undefined) {
+    // The config lists the drops still to come.
     const pending = new Set(config.dropConnectionAfterCommit);
     reports.push({
       mode: "dropConnectionAfterCommit",

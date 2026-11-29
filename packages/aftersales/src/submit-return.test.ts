@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { defaultFixture } from "@reckon/business-mock/test-support";
-import { listWriteIntents } from "@reckon/kernel";
+import { listUserVisibleMessages, listWriteIntents } from "@reckon/kernel";
 import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
 import {
   type AftersalesUnderTest,
@@ -73,6 +73,23 @@ test("one confirmed submit_return creates exactly one aftersales order and its r
     create_aftersales: { clientRef: createAftersales },
     create_return_shipment: { clientRef: createReturnShipment },
   });
+});
+
+test("a reason written with stray spaces is confirmed and written in one form, so the same reason spaced otherwise is covered", async () => {
+  const taskId = await env.confirmedReturn("C1", { ...kettleReturn, reason: " 尺寸   不合适\n" });
+
+  expect((await listUserVisibleMessages(env.db, taskId)).at(-2)?.payload).toMatchObject({
+    kind: "confirmation_request",
+    parameters: { reason: "尺寸 不合适" },
+  });
+  await env.runTurn([
+    {
+      toolCalls: [{ name: "submit_return", arguments: { ...kettleReturn, reason: "尺寸 不合适" } }],
+    },
+    { content: "退货已提交。" },
+  ]);
+
+  expect(await aftersalesOf("C1")).toMatchObject([{ reason: "尺寸 不合适" }]);
 });
 
 test("a business rejection reaches the agent as a structured error and nothing is written", async () => {

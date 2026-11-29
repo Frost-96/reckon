@@ -24,13 +24,13 @@ beforeEach(async () => {
   await env.mock.reset();
 });
 
-interface Record {
+interface ListedAftersales {
   id: string;
   clientRef: string;
   returnShipment: { clientRef: string } | null;
 }
 
-async function aftersalesOf(customerId: string): Promise<Record[]> {
+async function aftersalesOf(customerId: string): Promise<ListedAftersales[]> {
   const response = await env.mock.app.inject({ url: `/customers/${customerId}/aftersales` });
   return response.json();
 }

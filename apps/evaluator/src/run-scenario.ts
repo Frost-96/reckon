@@ -101,12 +101,13 @@ export async function runScenario(
     fixture: businessFixture(scenario.business, now()),
   });
   const businessFaults = options.businessFaults ?? {};
-  await applyBusinessFaults(environment.businessMockUrl, businessFaults);
+  const businessService = await applyBusinessFaults(environment.businessMockUrl, businessFaults);
   const run = await createRun(environment.executionDb, {
     scenario: scenario.name,
     config: {
       model: { kind: "scripted", turns: scenario.model.turns },
       faultPlan,
+      businessService,
       ...(options.arm === undefined ? {} : { arm: options.arm }),
       ...(options.retryPolicy === undefined ? {} : { retryPolicy: options.retryPolicy }),
     },

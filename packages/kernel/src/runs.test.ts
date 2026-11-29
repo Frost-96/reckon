@@ -8,11 +8,13 @@ import {
   defineReadTool,
   type ExecutionDb,
   getRun,
+  getTask,
   listUserVisibleMessages,
   modelOfRun,
   postCustomerMessage,
+  readStepLog,
 } from "./index.ts";
-import { type ExecutionTestDatabase, startExecutionTestDatabase } from "./testing.ts";
+import { type ExecutionTestDatabase, startExecutionTestDatabase, stockPackage } from "./testing.ts";
 
 let database: ExecutionTestDatabase;
 let db: ExecutionDb;
@@ -26,24 +28,13 @@ afterAll(async () => {
   await database.close();
 });
 
-const stockPackage: BusinessPackage = {
-  systemPrompt: "You answer stock questions.",
-  tools: [
-    defineReadTool({
-      kind: "read",
-      name: "look_up_stock",
-      description: "Current stock of one item",
-      parameters: z.object({ sku: z.string() }),
-      volatility: "volatile",
-      async run({ sku }) {
-        return { ok: true, value: { sku, units: 3 } };
-      },
-    }),
-  ],
-};
-
 function executor(owner: string) {
-  return createExecutor({ db, owner, businessPackage: stockPackage, model: modelOfRun(db) });
+  return createExecutor({
+    db,
+    owner,
+    businessPackage: stockPackage({ kettle: 3 }).businessPackage,
+    model: modelOfRun(db),
+  });
 }
 
 test("a task in a run is answered from the script its run brings, whichever executor serves the turn", async () => {
@@ -134,4 +125,60 @@ test("a run records its arm, the call-level checkpoint arm unless another is giv
   await expect(
     createRun(db, { scenario: "s", config: { model, arm: "no_such_arm" as "turn_rerun" } }),
   ).rejects.toThrow();
+});
+
+// A model that keeps looking the same item up and never answers the customer.
+const lookingUpForever = Array.from({ length: 5 }, () => ({
+  toolCalls: [{ name: "look_up_stock", arguments: { sku: "kettle" } }],
+}));
+
+test.each(["call_checkpoint", "turn_rerun"] as const)(
+  "a turn that would call the model more often than the run's budget allows is handed off instead, under %s alike",
+  async (arm) => {
+    const run = await createRun(db, {
+      scenario: "stock-question",
+      config: {
+        model: { kind: "scripted", turns: [lookingUpForever] },
+        arm,
+        executionBudget: { modelCallsPerTurn: 3 },
+      },
+    });
+    const task = await createTask(db, { customerId: "C1", runId: run.id });
+    await postCustomerMessage(db, task.id, "水壶还有货吗？");
+
+    const outcome = await executor("executor-1").runOnce();
+
+    expect(outcome).toEqual({ taskId: task.id, result: "handed_off" });
+    expect(await getTask(db, task.id)).toMatchObject({
+      state: "HANDED_OFF",
+      owner: null,
+      handoffReason: "MODEL_CALL_BUDGET_EXCEEDED",
+    });
+    // Three calls and their lookups; the fourth call was never made.
+    expect((await readStepLog(db, task.id)).map((step) => step.kind)).toEqual([
+      "model",
+      "tool",
+      "model",
+      "tool",
+      "model",
+      "tool",
+    ]);
+  },
+);
+
+test("every arm gets the same execution budget unless the run sets one", async () => {
+  const model = { kind: "scripted" as const, turns: [] };
+
+  const budgets = await Promise.all(
+    (["turn_rerun", "call_checkpoint", "no_verify"] as const).map(async (arm) => {
+      const created = await createRun(db, { scenario: "s", config: { model, arm } });
+      return (await getRun(db, created.id))?.config.executionBudget;
+    }),
+  );
+
+  expect(budgets).toEqual([
+    { modelCallsPerTurn: 20 },
+    { modelCallsPerTurn: 20 },
+    { modelCallsPerTurn: 20 },
+  ]);
 });

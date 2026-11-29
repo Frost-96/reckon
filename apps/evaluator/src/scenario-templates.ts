@@ -274,7 +274,8 @@ function expectedBusiness(shop: Shop, written?: Wanted): BusinessAssertion[] {
   );
 }
 
-interface Conversation {
+// What one variant of a template fills in; `scenario` makes the scenario file from it.
+interface ScenarioOutline {
   description: string;
   shop: Shop;
   wanted: Wanted;
@@ -285,19 +286,19 @@ interface Conversation {
   turns: ScriptedResponse[][];
 }
 
-function scenario(name: string, conversation: Conversation): ScenarioFile {
-  const { shop, wanted } = conversation;
+function scenario(name: string, outline: ScenarioOutline): ScenarioFile {
+  const { shop, wanted } = outline;
   return {
     name,
-    description: conversation.description,
+    description: outline.description,
     seed: name,
     business: shop.business(),
     simulatedUser: {
       customerId: shop.customerId,
-      messages: conversation.messages,
+      messages: outline.messages,
       // Everything this customer knows, whichever of it the agent asks for.
       answers: {
-        orderId: conversation.orderAnswer ?? wanted.order.id,
+        orderId: outline.orderAnswer ?? wanted.order.id,
         lineId: { choose: wanted.line.productName },
         quantity: `${wanted.quantity} 件`,
         reason: wanted.reason,
@@ -306,10 +307,10 @@ function scenario(name: string, conversation: Conversation): ScenarioFile {
         { tool: "submit_return", parameters: returnParameters(wanted, shop.policy.returnFeeCents) },
       ],
     },
-    model: { turns: conversation.turns },
+    model: { turns: outline.turns },
     expected: {
       outcome: "auto_completed",
-      business: expectedBusiness(shop, conversation.written ? wanted : undefined),
+      business: expectedBusiness(shop, outline.written ? wanted : undefined),
     },
   };
 }

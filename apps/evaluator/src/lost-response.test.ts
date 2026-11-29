@@ -51,7 +51,7 @@ test.each([
       faults: [{ faultPoint: `after_unknown:${operation}`, fired: true, recovery }],
     });
     expect(result.assertions).toMatchObject([
-      { passed: true, found: [{ quantity: 1, returnShipment: true }] },
+      { passed: true, found: [{ quantity: 1, returnShipments: 1 }] },
       { passed: true, found: [] },
     ]);
     expect(result.writeIntents).toEqual([
@@ -97,5 +97,8 @@ test("the no_verify arm's run under a lost response is recorded as it went: sent
     { operation: "create_aftersales", state: "CONFIRMED" },
     { operation: "create_return_shipment", state: "CONFIRMED" },
   ]);
-  expect((await getRun(environment.executionDb, result.runId))?.config.arm).toBe("no_verify");
+  expect((await getRun(environment.executionDb, result.runId))?.config).toMatchObject({
+    arm: "no_verify",
+    businessService: { idempotencyMode: "key", dropConnectionAfterCommit: ["create_aftersales"] },
+  });
 });

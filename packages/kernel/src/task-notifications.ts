@@ -11,15 +11,16 @@ const position = z.int().nonnegative();
 // A kind added here is pushed by the task API once it knows how to present it.
 const taskNotificationSchema = z.discriminatedUnion("kind", [
   // A text fragment of a model call still in progress, so only a draft: the call's step, and any
-  // message it produces, are written once the call is complete. `step` is the seq the call's
-  // step will take and `attempt` the lease version it runs under; a takeover calls the model
-  // again under a new attempt. `index` counts the fragments of this call under this attempt.
+  // message it produces, are written once the call is complete. `stepSeq` is the seq the call's
+  // step will take (and its message, if it replies) and `attempt` the lease version it runs
+  // under; a takeover calls the model again under a new attempt. `index` counts the fragments of
+  // this call under this attempt.
   z
     .object({
       kind: z.literal("draft"),
       taskId: z.string(),
       turn: position,
-      step: position,
+      stepSeq: position,
       attempt: position,
       index: position,
       text: z.string(),
@@ -34,7 +35,6 @@ const taskNotificationSchema = z.discriminatedUnion("kind", [
 ]);
 
 export type TaskNotification = z.output<typeof taskNotificationSchema>;
-export type DraftNotification = Extract<TaskNotification, { kind: "draft" }>;
 
 // Inside a transaction it is delivered on commit, and never if the transaction rolls back.
 export async function notifyTask(

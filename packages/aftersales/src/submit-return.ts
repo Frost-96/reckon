@@ -6,6 +6,7 @@ import {
 } from "@reckon/kernel";
 import { z } from "zod";
 import { type BusinessService, pathOf } from "./business-service.ts";
+import { customerAftersalesPath } from "./query-aftersales.ts";
 
 const returnRequest = z.object({
   orderId: z.string().min(1).describe("订单号"),
@@ -37,9 +38,7 @@ async function findWritten(
   find: (records: ListedAftersales) => unknown,
 ): Promise<VerificationOutcome> {
   const { customerId, orderId, signal } = query;
-  const path = pathOf("customers", customerId, "aftersales");
-  const search = orderId === undefined ? "" : `?${new URLSearchParams({ orderId })}`;
-  const listed = await business.lookUp(`${path}${search}`, signal);
+  const listed = await business.lookUp(customerAftersalesPath(customerId, orderId), signal);
   if (!listed.answered) {
     return { status: "inconclusive" };
   }
@@ -55,6 +54,9 @@ export function submitReturnTool(business: BusinessService): ToolDeclaration {
     description:
       "提交退货：先创建售后单，再生成寄回单。参数须先经 request_confirmation 由顾客确认，且与确认时完全一致。",
     parameters: returnRequest,
+    // A reason is one text however it was spaced, so the customer confirms it in that form.
+    normalize: (request) => ({ ...request, reason: request.reason.replace(/\s+/g, " ") }),
+    requiresConfirmation: true,
     identity: ({ orderId, lineId }) => ({ orderId, lineId }),
     operations: [
       defineWriteOperation({

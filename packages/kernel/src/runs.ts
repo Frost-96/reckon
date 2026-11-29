@@ -35,6 +35,18 @@ export const arms = [
 
 export type Arm = (typeof arms)[number];
 
+// What one turn may spend before the task goes to a human instead (story 53).
+export const executionBudgetSchema = z
+  .object({
+    // Model calls one turn may make. Counted over the calls in the turn's context, so a turn
+    // that a rerun starts over counts again from its start.
+    modelCallsPerTurn: z.int().positive().default(20),
+  })
+  .strict();
+
+export type ExecutionBudget = z.output<typeof executionBudgetSchema>;
+export const defaultExecutionBudget: ExecutionBudget = executionBudgetSchema.parse({});
+
 // What the executors serving a run's tasks need to know about the run.
 export const runConfigSchema = z
   .object({
@@ -46,9 +58,14 @@ export const runConfigSchema = z
     faultPlan: z.array(plannedFaultSchema).default([]),
     // For a business service that is briefly unavailable; the same for every arm.
     retryPolicy: retryPolicySchema.prefault({}),
-    // The only setting that differs between arms: the model, prompt, tools and executor settings
-    // (retries, budget) are the same whichever arm a run is in.
+    // The same for every arm unless a run sets its own.
+    executionBudget: executionBudgetSchema.prefault({}),
+    // The only setting that differs between the arms of an experiment: its runs share the
+    // model, prompt, tools, retry policy and execution budget (story 53).
     arm: z.enum(arms).default("call_checkpoint"),
+    // How the run's business service was set up (its mode and fault settings), in its own terms.
+    // Recorded with the run; no executor reads it.
+    businessService: z.record(z.string(), z.unknown()).optional(),
   })
   .strict();
 
@@ -88,12 +105,6 @@ export async function createRun(
 export async function getRun(db: ExecutionQueries, runId: string): Promise<Run | undefined> {
   const [run] = await db.select().from(runs).where(eq(runs.id, runId));
   return run === undefined ? undefined : { ...run, config: runConfigSchema.parse(run.config) };
-}
-
-// The arm a task recovers under. A task outside any run recovers from call checkpoints.
-export async function armOfRun(db: ExecutionQueries, runId: string | null): Promise<Arm> {
-  const run = runId === null ? undefined : await getRun(db, runId);
-  return run?.config.arm ?? "call_checkpoint";
 }
 
 // The model each task's run brings. A task outside any run has none, so it cannot be served.

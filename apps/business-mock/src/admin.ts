@@ -1,23 +1,27 @@
 import { sql } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import { defaultMockConfig, type MockConfig, readMockConfig, writeMockConfig } from "./config.ts";
+import {
+  defaultMockConfig,
+  type FaultWindow,
+  type MockConfig,
+  readMockConfig,
+  writeMockConfig,
+} from "./config.ts";
 import type { BusinessDb } from "./db/database.ts";
 import {
   aftersalesOrders,
   aftersalesPolicy,
   aftersalesStatuses,
   idempotencyKeys,
-  idempotencyModes,
   mockConfig,
   orderLines,
   orderStatuses,
   orders,
   returnShipments,
-  writeEndpoints,
 } from "./db/schema.ts";
 import { parseRequest, timestamp } from "./errors.ts";
-import { responseDelaySchema, unavailabilitySchema } from "./faults.ts";
+import { configPatchSchema, type UnavailabilitySetting } from "./settings.ts";
 
 // The business initial data of a scenario, sent by the evaluator (which never writes the database).
 const fixtureSchema = z.object({
@@ -61,19 +65,13 @@ const fixtureSchema = z.object({
 
 const resetSchema = z.object({ seed: z.string().min(1), fixture: fixtureSchema });
 
-const configPatchSchema = z
-  .object({
-    idempotencyMode: z.enum(idempotencyModes),
-    checkFee: z.boolean(),
-    processingDelayMs: z.int().nonnegative(),
-    // Fault modes: null switches one off; setting one again starts a fresh window.
-    unavailability: unavailabilitySchema.nullable(),
-    responseDelay: responseDelaySchema.nullable(),
-    // Fault mode: these endpoints drop the connection after their next committed write.
-    dropConnectionAfterCommit: z.array(z.enum(writeEndpoints)),
-  })
-  .partial()
-  .strict();
+// A window mode as patched: left as it is, switched off (null), or set with a fresh window.
+function patchedWindow<Setting extends UnavailabilitySetting>(
+  patch: Setting | null | undefined,
+  current: FaultWindow<Setting> | null,
+): FaultWindow<Setting> | null {
+  return patch === undefined ? current : patch && { ...patch, openedAt: null };
+}
 
 export function registerAdminRoutes(app: FastifyInstance, db: BusinessDb): void {
   // Replaces all business data with the scenario's and restores the default switches.
@@ -123,14 +121,8 @@ export function registerAdminRoutes(app: FastifyInstance, db: BusinessDb): void 
         dropConnectionAfterCommit: [
           ...new Set(patch.dropConnectionAfterCommit ?? current.dropConnectionAfterCommit),
         ],
-        unavailability:
-          patch.unavailability === undefined
-            ? current.unavailability
-            : patch.unavailability && { ...patch.unavailability, openedAt: null },
-        responseDelay:
-          patch.responseDelay === undefined
-            ? current.responseDelay
-            : patch.responseDelay && { ...patch.responseDelay, openedAt: null },
+        unavailability: patchedWindow(patch.unavailability, current.unavailability),
+        responseDelay: patchedWindow(patch.responseDelay, current.responseDelay),
       };
       await writeMockConfig(tx, config);
       return config;

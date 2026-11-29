@@ -1,39 +1,29 @@
 import { sql } from "drizzle-orm";
 import type { BusinessQueries } from "./db/database.ts";
+import { mockConfig, type writeEndpoints } from "./db/schema.ts";
 import {
-  type FaultWindowSetting,
-  type idempotencyModes,
-  mockConfig,
   type ResponseDelaySetting,
-  type writeEndpoints,
-} from "./db/schema.ts";
+  type ServiceSettings,
+  type UnavailabilitySetting,
+  type WindowFaultMode,
+  withoutOpenedAt,
+} from "./settings.ts";
 
 export type WriteEndpoint = (typeof writeEndpoints)[number];
 
 // A fault mode that lasts a window of business time. The window opens with the first request in
 // its scope after the mode is set, so it hits the run wherever that request comes in it.
-export type FaultWindow<Setting extends FaultWindowSetting = FaultWindowSetting> = Setting & {
+export type FaultWindow<Setting extends UnavailabilitySetting = UnavailabilitySetting> = Setting & {
   // Null until a request in scope has arrived.
   openedAt: Date | null;
 };
 
-export interface MockConfig {
+// The switches and fault modes (see settings.ts), with the state of the fault windows.
+export interface MockConfig extends Omit<ServiceSettings, WindowFaultMode> {
   scenarioSeed: string;
-  idempotencyMode: (typeof idempotencyModes)[number];
-  // ADR 0006: on by default, a write carrying a fee other than the current one is refused.
-  checkFee: boolean;
-  // Non-atomic processing time during which the idempotency key is in flight.
-  processingDelayMs: number;
-  // Fault mode "response lost": each endpoint listed commits its next write and then drops the
-  // connection without answering. Taken off the list by that commit.
-  dropConnectionAfterCommit: WriteEndpoint[];
-  // Requests in scope are refused with 503 before any processing while the window is open.
   unavailability: FaultWindow | null;
-  // Responses to requests in scope arriving while the window is open go out `delayMs` late.
   responseDelay: FaultWindow<ResponseDelaySetting> | null;
 }
-
-export type FaultMode = "unavailability" | "responseDelay";
 
 export const defaultMockConfig: MockConfig = {
   scenarioSeed: "unseeded",
@@ -45,7 +35,13 @@ export const defaultMockConfig: MockConfig = {
   responseDelay: null,
 };
 
-function windowOf<Setting extends FaultWindowSetting>(
+// Where each window mode's opening is stored, next to its setting.
+const openedAtColumns = {
+  unavailability: "unavailabilityOpenedAt",
+  responseDelay: "responseDelayOpenedAt",
+} as const satisfies Record<WindowFaultMode, keyof typeof mockConfig.$inferSelect>;
+
+function windowOf<Setting extends UnavailabilitySetting>(
   setting: Setting | null,
   openedAt: Date | null,
 ): FaultWindow<Setting> | null {
@@ -76,16 +72,9 @@ export async function writeMockConfig(db: BusinessQueries, config: MockConfig): 
   const { unavailability, responseDelay, ...settings } = config;
   const row = {
     ...settings,
-    unavailability: unavailability && {
-      scope: unavailability.scope,
-      durationMs: unavailability.durationMs,
-    },
+    unavailability: unavailability && withoutOpenedAt(unavailability),
     unavailabilityOpenedAt: unavailability?.openedAt ?? null,
-    responseDelay: responseDelay && {
-      scope: responseDelay.scope,
-      durationMs: responseDelay.durationMs,
-      delayMs: responseDelay.delayMs,
-    },
+    responseDelay: responseDelay && withoutOpenedAt(responseDelay),
     responseDelayOpenedAt: responseDelay?.openedAt ?? null,
   };
   await db
@@ -98,21 +87,14 @@ export async function writeMockConfig(db: BusinessQueries, config: MockConfig): 
 // Concurrent first requests agree: the update sees whichever opening committed first.
 export async function openFaultWindow(
   db: BusinessQueries,
-  mode: FaultMode,
+  mode: WindowFaultMode,
   now: Date,
 ): Promise<Date> {
-  const column =
-    mode === "unavailability"
-      ? mockConfig.unavailabilityOpenedAt
-      : mockConfig.responseDelayOpenedAt;
-  const openedAt = sql`coalesce(${column}, ${now})`;
+  const key = openedAtColumns[mode];
+  const column = mockConfig[key];
   const [opened] = await db
     .update(mockConfig)
-    .set(
-      mode === "unavailability"
-        ? { unavailabilityOpenedAt: openedAt }
-        : { responseDelayOpenedAt: openedAt },
-    )
+    .set({ [key]: sql`coalesce(${column}, ${now})` })
     .returning({ openedAt: column });
   if (opened?.openedAt == null) {
     throw new Error(`Opening the ${mode} window found no mock config`);

@@ -1,4 +1,4 @@
-import { and, asc, eq, gt, sql } from "drizzle-orm";
+import { and, asc, eq, gt, inArray, sql } from "drizzle-orm";
 import type { ExecutionDb, ExecutionTx } from "./db/database.ts";
 import { tasks } from "./db/schema.ts";
 import { recordLeaseEvent } from "./lease-events.ts";
@@ -116,10 +116,26 @@ export async function checkpoint<T>(
   });
 }
 
-// Hands the task back to the customer and gives up the lease (inside a checkpoint).
-export async function releaseToCustomer(tx: ExecutionTx, lease: Lease): Promise<void> {
+// Where a task goes when its lease is given up. READY only after the holder's lease ran out, so
+// the next holder recovers it.
+export type LeaseRelease =
+  | { state: "READY"; needsRecovery: true }
+  | { state: "WAITING_USER" }
+  | { state: "HANDED_OFF"; handoffReason: string };
+
+// Gives up the lease on the tasks and moves them on, inside the caller's transaction.
+export async function releaseLeases(
+  tx: ExecutionTx,
+  taskIds: readonly string[],
+  release: LeaseRelease,
+): Promise<void> {
   await tx
     .update(tasks)
-    .set({ state: "WAITING_USER", owner: null, leaseUntil: null, updatedAt: sql`now()` })
-    .where(eq(tasks.id, lease.taskId));
+    .set({ ...release, owner: null, leaseUntil: null, updatedAt: sql`now()` })
+    .where(inArray(tasks.id, [...taskIds]));
+}
+
+// Hands the task back to the customer and gives up the lease (inside a checkpoint).
+export async function releaseToCustomer(tx: ExecutionTx, lease: Lease): Promise<void> {
+  await releaseLeases(tx, [lease.taskId], { state: "WAITING_USER" });
 }

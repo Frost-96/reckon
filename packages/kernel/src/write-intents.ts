@@ -41,10 +41,6 @@ export type WriteIntentTransition =
   // no_verify ablation does this.
   | { from: "SENT" | "UNKNOWN"; to: "SENT"; deadline: Date; parameters: unknown };
 
-function toWriteIntent(row: typeof writeIntents.$inferSelect): WriteIntent {
-  return { ...row, error: row.error as ToolError | null };
-}
-
 export async function prepareWriteIntent(
   db: ExecutionQueries,
   intent: Pick<WriteIntent, "operationId" | "taskId" | "tool" | "operation" | "parameters">,
@@ -56,7 +52,7 @@ export async function prepareWriteIntent(
   if (prepared === undefined) {
     throw new Error(`Write intent ${intent.operationId} insert returned no row`);
   }
-  return toWriteIntent(prepared);
+  return prepared;
 }
 
 export async function transitionWriteIntent(
@@ -73,7 +69,7 @@ export async function transitionWriteIntent(
   if (moved === undefined) {
     throw new Error(`Write intent ${operationId} is not ${from}; cannot move it to ${to}`);
   }
-  return toWriteIntent(moved);
+  return moved;
 }
 
 export async function replacePreparedParameters(
@@ -89,17 +85,16 @@ export async function replacePreparedParameters(
   if (replaced === undefined) {
     throw new Error(`Write intent ${operationId} is no longer PREPARED; its parameters stay`);
   }
-  return toWriteIntent(replaced);
+  return replaced;
 }
 
 export async function listWriteIntents(
   db: ExecutionQueries,
   taskId: string,
 ): Promise<WriteIntent[]> {
-  const rows = await db
+  return db
     .select()
     .from(writeIntents)
     .where(eq(writeIntents.taskId, taskId))
     .orderBy(asc(writeIntents.createdAt), asc(writeIntents.operationId));
-  return rows.map(toWriteIntent);
 }

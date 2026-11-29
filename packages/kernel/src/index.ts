@@ -45,6 +45,7 @@ export {
   type PlannedFault,
   parseFaultPointLabel,
 } from "./fault-points.ts";
+export { modelCallBudgetExceeded } from "./handoff.ts";
 export { LeaseLostError } from "./lease.ts";
 export { type LeaseEvent, type LeaseEventKind, listLeaseEvents } from "./lease-events.ts";
 export type {
@@ -66,9 +67,11 @@ export {
 } from "./retry.ts";
 export {
   type Arm,
-  armOfRun,
   arms,
   createRun,
+  defaultExecutionBudget,
+  type ExecutionBudget,
+  executionBudgetSchema,
   getRun,
   modelOfRun,
   type Run,
@@ -94,7 +97,6 @@ export {
   type ToolStep,
 } from "./step-log.ts";
 export {
-  type DraftNotification,
   listenForTaskNotifications,
   type TaskNotification,
   type TaskNotificationHandlers,
@@ -119,7 +121,8 @@ export {
   type UserVisibleMessage,
 } from "./tasks.ts";
 export { modelToolDefinitions } from "./tool-registry.ts";
-export { type InheritedRead, listTurnReruns, type TurnRerun } from "./turn-reruns.ts";
+export { listTurnReruns, type Replanning, type TurnRerun } from "./turn-rerun-report.ts";
+export type { InheritedRead } from "./turn-reruns.ts";
 export {
   createWatchdog,
   type ExpiredLease,
