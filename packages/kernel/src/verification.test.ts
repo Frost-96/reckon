@@ -218,6 +218,7 @@ test("verification that still cannot tell after its retries hands the task off, 
   expect(model.requests).toHaveLength(1);
   expect(await getTask(db, taskId)).toMatchObject({
     state: "HANDED_OFF",
+    handoffReason: "VERIFICATION_INCONCLUSIVE",
     owner: null,
     leaseUntil: null,
   });
@@ -241,7 +242,11 @@ test("a write refused because its operation ID was used with other parameters ha
   expect(model.requests).toHaveLength(1);
   expect(service.sent.map((write) => write.operation)).toEqual(["hold_room"]);
   expect(service.verifications).toEqual([]);
-  expect(await getTask(db, taskId)).toMatchObject({ state: "HANDED_OFF", owner: null });
+  expect(await getTask(db, taskId)).toMatchObject({
+    state: "HANDED_OFF",
+    handoffReason: "IDEMPOTENCY_KEY_PARAMETER_MISMATCH",
+    owner: null,
+  });
   expect(await listWriteIntents(db, taskId)).toMatchObject([
     { operation: "hold_room", state: "HANDOFF", error: mismatch },
   ]);
@@ -356,7 +361,11 @@ test("a peer whose verification cannot tell hands the task off instead of resumi
   expect(model.requests).toEqual([]);
   expect(service.verifications).toHaveLength(3);
   expect(service.sent.map((write) => write.operation)).toEqual(["hold_room"]);
-  expect(await getTask(db, taskId)).toMatchObject({ state: "HANDED_OFF", owner: null });
+  expect(await getTask(db, taskId)).toMatchObject({
+    state: "HANDED_OFF",
+    handoffReason: "VERIFICATION_INCONCLUSIVE",
+    owner: null,
+  });
   expect((await listLeaseEvents(db, taskId)).map((event) => event.kind)).not.toContain("resumed");
   expect(await listWriteIntents(db, taskId)).toMatchObject([
     { state: "HANDOFF", error: { code: "VERIFICATION_INCONCLUSIVE" } },

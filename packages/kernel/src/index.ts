@@ -45,6 +45,7 @@ export {
   type PlannedFault,
   parseFaultPointLabel,
 } from "./fault-points.ts";
+export { modelCallBudgetExceeded } from "./handoff.ts";
 export { LeaseLostError } from "./lease.ts";
 export { type LeaseEvent, type LeaseEventKind, listLeaseEvents } from "./lease-events.ts";
 export type {
@@ -68,6 +69,9 @@ export {
   type Arm,
   arms,
   createRun,
+  defaultExecutionBudget,
+  type ExecutionBudget,
+  executionBudgetSchema,
   getRun,
   modelOfRun,
   type Run,

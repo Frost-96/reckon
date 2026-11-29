@@ -121,7 +121,7 @@ export async function checkpoint<T>(
 export type LeaseRelease =
   | { state: "READY"; needsRecovery: true }
   | { state: "WAITING_USER" }
-  | { state: "HANDED_OFF" };
+  | { state: "HANDED_OFF"; handoffReason: string };
 
 // Gives up the lease on the tasks and moves them on, inside the caller's transaction.
 export async function releaseLeases(

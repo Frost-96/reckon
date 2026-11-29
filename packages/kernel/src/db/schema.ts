@@ -67,6 +67,8 @@ export const tasks = pgTable(
     version: integer().notNull().default(0),
     // Set when a holder's lease ran out; the next holder recovers before going on.
     needsRecovery: boolean().notNull().default(false),
+    // Why the task was handed off, once HANDED_OFF: a code such as VERIFICATION_INCONCLUSIVE.
+    handoffReason: text(),
     createdAt: timestamptz().notNull().defaultNow(),
     updatedAt: timestamptz().notNull().defaultNow(),
   },
@@ -74,6 +76,10 @@ export const tasks = pgTable(
     check(
       "tasks_lease_iff_running",
       sql`(${t.state} = 'RUNNING') = (${t.owner} IS NOT NULL AND ${t.leaseUntil} IS NOT NULL)`,
+    ),
+    check(
+      "tasks_handoff_reason_iff_handed_off",
+      sql`(${t.state} = 'HANDED_OFF') = (${t.handoffReason} IS NOT NULL)`,
     ),
     index("tasks_ready_queue").on(t.updatedAt, t.id).where(sql`${t.state} = 'READY'`),
   ],

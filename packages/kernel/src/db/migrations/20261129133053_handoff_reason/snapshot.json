@@ -1,0 +1,63 @@
+{
+  "type": "diff",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "8d723b02-a29c-4c3c-8db7-a5fc8c4634ec",
+  "prevIds": ["70ff0643-4980-4a11-8733-b3ed8e267b93"],
+  "footprints": [
+    {
+      "statementType": "add_column",
+      "statementTarget": ["column", "public", "tasks", "handoff_reason"],
+      "writes": [
+        "s|col|public.tasks.handoff_reason",
+        "n|col|public.tasks.handoff_reason",
+        "e|col|public.tasks.handoff_reason"
+      ],
+      "reads": ["n|tbl|public.tasks", "n|sch|public"]
+    },
+    {
+      "statementType": "add_check",
+      "statementTarget": ["table", "public", "tasks"],
+      "writes": [
+        "s|ck|public.tasks.tasks_handoff_reason_iff_handed_off",
+        "n|ck|public.tasks.tasks_handoff_reason_iff_handed_off",
+        "e|ck|public.tasks.tasks_handoff_reason_iff_handed_off",
+        "n|con|public.tasks.tasks_handoff_reason_iff_handed_off"
+      ],
+      "reads": [
+        "n|tbl|public.tasks",
+        "n|sch|public",
+        "n|col|public.tasks.state",
+        "n|col|public.tasks.handoff_reason"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "tasks",
+        "name": "handoff_reason",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "tasks",
+        "name": "tasks_handoff_reason_iff_handed_off",
+        "value": "(\"state\" = 'HANDED_OFF') = (\"handoff_reason\" IS NOT NULL)",
+        "entityType": "checks"
+      }
+    }
+  ]
+}

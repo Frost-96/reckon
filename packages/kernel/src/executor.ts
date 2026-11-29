@@ -5,7 +5,7 @@ import type { FaultPointHook } from "./fault-points.ts";
 import { claimTask, type Lease, LeaseLostError, renewLease } from "./lease.ts";
 import type { ModelClient } from "./model.ts";
 import { defaultRetryPolicy, type RetryPolicy } from "./retry.ts";
-import { getRun } from "./runs.ts";
+import { defaultExecutionBudget, type ExecutionBudget, getRun } from "./runs.ts";
 import { createToolRegistry } from "./tool-registry.ts";
 
 // Chooses the model for a claimed task, e.g. the scripted fake its run brings (modelOfRun).
@@ -34,6 +34,8 @@ export interface ExecutorOptions {
   // For requests the business service turns away or does not answer in time, for tasks outside
   // any run. A run's tasks follow the run's own policy, so every arm of an experiment shares it.
   retryPolicy?: RetryPolicy;
+  // What one turn may spend, for tasks outside any run; a run's tasks follow the run's budget.
+  executionBudget?: ExecutionBudget;
   // Called at each named fault point; throwing there drops the turn like a crash.
   onFaultPoint?: FaultPointHook;
   // How long `start` waits before claiming again when nothing was READY.
@@ -91,6 +93,8 @@ export function createExecutor(options: ExecutorOptions): Executor {
         verificationMarginMs: options.verificationMarginMs ?? 2000,
         verificationRetryDelaysMs: options.verificationRetryDelaysMs ?? [2000, 4000],
         retryPolicy: run?.config.retryPolicy ?? options.retryPolicy ?? defaultRetryPolicy,
+        executionBudget:
+          run?.config.executionBudget ?? options.executionBudget ?? defaultExecutionBudget,
         onFaultPoint: options.onFaultPoint ?? (() => {}),
       });
       return { taskId: lease.taskId, result };

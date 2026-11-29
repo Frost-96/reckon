@@ -1,0 +1,2 @@
+ALTER TABLE "tasks" ADD COLUMN "handoff_reason" text;--> statement-breakpoint
+ALTER TABLE "tasks" ADD CONSTRAINT "tasks_handoff_reason_iff_handed_off" CHECK (("state" = 'HANDED_OFF') = ("handoff_reason" IS NOT NULL));

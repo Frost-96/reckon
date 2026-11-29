@@ -35,6 +35,18 @@ export const arms = [
 
 export type Arm = (typeof arms)[number];
 
+// What one turn may spend before the task goes to a human instead (story 53).
+export const executionBudgetSchema = z
+  .object({
+    // Model calls one turn may make. Counted over the calls in the turn's context, so a turn
+    // that a rerun starts over counts again from its start.
+    modelCallsPerTurn: z.int().positive().default(20),
+  })
+  .strict();
+
+export type ExecutionBudget = z.output<typeof executionBudgetSchema>;
+export const defaultExecutionBudget: ExecutionBudget = executionBudgetSchema.parse({});
+
 // What the executors serving a run's tasks need to know about the run.
 export const runConfigSchema = z
   .object({
@@ -46,8 +58,10 @@ export const runConfigSchema = z
     faultPlan: z.array(plannedFaultSchema).default([]),
     // For a business service that is briefly unavailable; the same for every arm.
     retryPolicy: retryPolicySchema.prefault({}),
-    // The only setting that differs between arms: the model, prompt, tools and executor settings
-    // (retries, budget) are the same whichever arm a run is in.
+    // The same for every arm unless a run sets its own.
+    executionBudget: executionBudgetSchema.prefault({}),
+    // The only setting that differs between the arms of an experiment: its runs share the
+    // model, prompt, tools, retry policy and execution budget (story 53).
     arm: z.enum(arms).default("call_checkpoint"),
     // How the run's business service was set up (its mode and fault settings), in its own terms.
     // Recorded with the run; no executor reads it.
