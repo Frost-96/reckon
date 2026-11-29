@@ -1,15 +1,12 @@
-import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
 import { type BusinessMockUnderTest, inMinutes, startBusinessMock } from "./test-support.ts";
 
-// Over a real connection: a dropped connection cannot be observed through inject.
 let mock: BusinessMockUnderTest;
-let baseUrl: string;
+// The mock's business clock, moved by the tests.
+let clock = new Date();
 
 beforeAll(async () => {
-  mock = await startBusinessMock();
-  await mock.app.listen({ host: "127.0.0.1", port: 0 });
-  baseUrl = `http://127.0.0.1:${(mock.app.server.address() as AddressInfo).port}`;
+  mock = await startBusinessMock({ now: () => clock });
 });
 
 afterAll(async () => {
@@ -17,79 +14,117 @@ afterAll(async () => {
 });
 
 beforeEach(async () => {
+  clock = new Date();
   await mock.reset();
 });
 
-function post(path: string, key: string, body: Record<string, unknown>): Promise<Response> {
-  return fetch(new URL(path, baseUrl), {
+function advance(ms: number): void {
+  clock = new Date(clock.getTime() + ms);
+}
+
+function createAftersales(key: string) {
+  return mock.app.inject({
     method: "POST",
-    headers: { "content-type": "application/json", "idempotency-key": key },
-    body: JSON.stringify({ customerId: "C1", clientRef: key, deadline: inMinutes(5), ...body }),
+    url: "/aftersales",
+    headers: { "idempotency-key": key },
+    payload: {
+      customerId: "C1",
+      orderId: "O1",
+      lineId: "L1",
+      quantity: 1,
+      reason: "Arrived broken",
+      returnFeeCents: 800,
+      clientRef: key,
+      deadline: inMinutes(5),
+    },
   });
 }
 
-function createAftersales(key: string, overrides: Record<string, unknown> = {}) {
-  return post("/aftersales", key, {
-    orderId: "O1",
-    lineId: "L1",
-    quantity: 1,
-    reason: "Arrived broken",
-    returnFeeCents: 800,
-    ...overrides,
-  });
+function queryOrder() {
+  return mock.app.inject({ method: "GET", url: "/customers/C1/orders/O1" });
 }
 
-async function aftersalesOfC1(): Promise<unknown> {
-  return (await fetch(new URL("/customers/C1/aftersales", baseUrl))).json();
+async function aftersalesOfC1(): Promise<unknown[]> {
+  return (await mock.app.inject({ method: "GET", url: "/customers/C1/aftersales" })).json();
 }
 
-async function config(): Promise<unknown> {
-  return (await fetch(new URL("/admin/config", baseUrl))).json();
-}
+test("writes get 503 for the window their first request opens, and nothing is committed until it closes", async () => {
+  await mock.configure({ unavailability: { scope: "writes", durationMs: 60_000 } });
 
-test("a write commits but its connection is dropped before the response, once", async () => {
-  await mock.configure({ dropConnectionAfterCommit: ["create_aftersales"] });
+  const first = await createAftersales("op-create-1");
+  advance(59_000);
+  const stillInside = await createAftersales("op-create-1");
+  const readMeanwhile = await queryOrder();
+  const recordsMeanwhile = await aftersalesOfC1();
+  advance(1_000);
+  const afterWindow = await createAftersales("op-create-1");
 
-  await expect(createAftersales("op-create-1")).rejects.toThrow("fetch failed");
-
-  expect(await aftersalesOfC1()).toMatchObject([{ clientRef: "op-create-1" }]);
-  const retry = await createAftersales("op-create-1");
-  expect(retry.status).toBe(201);
-  expect(retry.headers.get("idempotent-replayed")).toBe("true");
+  for (const refused of [first, stillInside]) {
+    expect(refused.statusCode).toBe(503);
+    expect(refused.json()).toEqual({
+      error: { code: "SERVICE_UNAVAILABLE", message: expect.any(String) },
+    });
+  }
+  expect(readMeanwhile.statusCode).toBe(200);
+  expect(recordsMeanwhile).toEqual([]);
+  // The refused requests took no idempotency key: this is a first write, not a replay.
+  expect(afterWindow.statusCode).toBe(201);
+  expect(afterWindow.headers["idempotent-replayed"]).toBeUndefined();
   expect(await aftersalesOfC1()).toHaveLength(1);
-  expect(await config()).toMatchObject({ dropConnectionAfterCommit: [] });
 });
 
-test("a write refused by a business rule is answered and leaves the drop to the next commit", async () => {
-  await mock.configure({ dropConnectionAfterCommit: ["create_aftersales"] });
+async function timed<T>(request: () => Promise<T>): Promise<{ response: T; ms: number }> {
+  const start = performance.now();
+  const response = await request();
+  return { response, ms: performance.now() - start };
+}
 
-  const refused = await createAftersales("op-create-1", { quantity: 5 });
+test("reads answer late during the delay window their first request opens, and on time after it", async () => {
+  await mock.configure({
+    responseDelay: { scope: "reads", delayMs: 400, durationMs: 60_000 },
+  });
 
-  expect(refused.status).toBe(422);
-  expect(await config()).toMatchObject({ dropConnectionAfterCommit: ["create_aftersales"] });
-  await expect(createAftersales("op-create-1")).rejects.toThrow("fetch failed");
+  const delayed = await timed(queryOrder);
+  const write = await timed(() => createAftersales("op-create-1"));
+  advance(60_000);
+  const afterWindow = await timed(queryOrder);
+
+  expect(delayed.response.statusCode).toBe(200);
+  expect(delayed.ms).toBeGreaterThanOrEqual(400);
+  expect(write.response.statusCode).toBe(201);
+  expect(write.ms).toBeLessThan(400);
+  expect(afterWindow.response.statusCode).toBe(200);
+  expect(afterWindow.ms).toBeLessThan(400);
 });
 
-test("only the endpoints named drop their connection", async () => {
-  await mock.configure({ dropConnectionAfterCommit: ["create_return_shipment"] });
+test("a write whose response is delayed has already committed while the response is held back", async () => {
+  await mock.configure({
+    responseDelay: { scope: "writes", delayMs: 500, durationMs: 60_000 },
+  });
 
-  const created = await createAftersales("op-create-1");
-  expect(created.status).toBe(201);
-  const { id } = (await created.json()) as { id: string };
+  const write = createAftersales("op-create-1");
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  const recordsWhileHeld = await aftersalesOfC1();
 
-  await expect(post(`/aftersales/${id}/return-shipments`, "op-ship-1", {})).rejects.toThrow(
-    "fetch failed",
-  );
-  expect(await aftersalesOfC1()).toMatchObject([
-    { id, returnShipment: { clientRef: "op-ship-1" } },
-  ]);
+  expect(recordsWhileHeld).toMatchObject([{ clientRef: "op-create-1" }]);
+  expect((await write).statusCode).toBe(201);
 });
 
-test("reset clears the fault modes", async () => {
-  await mock.configure({ dropConnectionAfterCommit: ["create_aftersales"] });
+test("an unavailability window over all routes refuses reads too, while health and admin still answer", async () => {
+  await mock.configure({ unavailability: { scope: "all", durationMs: 1_000 } });
+  const before = await mock.app.inject({ method: "GET", url: "/admin/config" });
 
-  await mock.reset();
+  const read = await queryOrder();
+  const health = await mock.app.inject({ method: "GET", url: "/health" });
+  const after = await mock.app.inject({ method: "GET", url: "/admin/config" });
 
-  expect(await config()).toMatchObject({ dropConnectionAfterCommit: [] });
-  expect((await createAftersales("op-create-1")).status).toBe(201);
+  expect(read.statusCode).toBe(503);
+  expect(health.statusCode).toBe(200);
+  expect(before.json().unavailability).toEqual({ scope: "all", durationMs: 1_000, openedAt: null });
+  // The window opened with the read, by the mock's clock.
+  expect(after.json().unavailability).toEqual({
+    scope: "all",
+    durationMs: 1_000,
+    openedAt: clock.toISOString(),
+  });
 });

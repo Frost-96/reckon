@@ -26,6 +26,9 @@ export type WriteIntentTransition =
   | { from: "PREPARED"; to: "SENT"; deadline: Date }
   | { from: "SENT"; to: "CONFIRMED"; result: unknown }
   | { from: "SENT"; to: "REJECTED"; error: ToolError }
+  // Turned away before being handled (503), so certainly not committed; resent after a backoff
+  // with a new deadline.
+  | { from: "SENT"; to: "PREPARED"; deadline: null }
   // The response was lost or did not come in time.
   | { from: "SENT"; to: "UNKNOWN" }
   // Verification, only once the deadline and the margin have passed.

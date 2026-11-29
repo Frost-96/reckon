@@ -5,6 +5,12 @@ export {
   type FoundAftersales,
 } from "./business-assertions.ts";
 export {
+  type BusinessFaultMode,
+  type BusinessFaultReport,
+  type BusinessFaults,
+  businessFaultsSchema,
+} from "./business-faults.ts";
+export {
   type CustomerView,
   type DraftEvent,
   type DraftFate,

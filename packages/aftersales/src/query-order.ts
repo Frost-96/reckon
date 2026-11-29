@@ -1,6 +1,6 @@
 import { defineReadTool, type ToolDeclaration } from "@reckon/kernel";
 import { z } from "zod";
-import { type BusinessService, pathOf } from "./business-service.ts";
+import { type BusinessService, mapValue, pathOf } from "./business-service.ts";
 
 // Volatile: refunds and other aftersales applications change status and returnable quantity.
 export function queryOrderTool(business: BusinessService): ToolDeclaration {
@@ -18,7 +18,7 @@ export function queryOrderTool(business: BusinessService): ToolDeclaration {
         return business.get(pathOf("customers", customerId, "orders", orderId), signal);
       }
       const listed = await business.get(pathOf("customers", customerId, "orders"), signal);
-      return listed.ok ? { ok: true, value: { orders: listed.value } } : listed;
+      return mapValue(listed, (orders) => ({ orders }));
     },
   });
 }

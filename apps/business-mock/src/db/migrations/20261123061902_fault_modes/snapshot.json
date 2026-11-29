@@ -1,0 +1,115 @@
+{
+  "type": "diff",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "fa1bf450-198b-4480-a64e-e59d6b93176c",
+  "prevIds": ["394e9e7e-089b-4d62-976b-6129ca84cdf6"],
+  "footprints": [
+    {
+      "statementType": "add_column",
+      "statementTarget": ["column", "public", "mock_config", "unavailability"],
+      "writes": [
+        "s|col|public.mock_config.unavailability",
+        "n|col|public.mock_config.unavailability",
+        "e|col|public.mock_config.unavailability"
+      ],
+      "reads": ["n|tbl|public.mock_config", "n|sch|public"]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": ["column", "public", "mock_config", "unavailability_opened_at"],
+      "writes": [
+        "s|col|public.mock_config.unavailability_opened_at",
+        "n|col|public.mock_config.unavailability_opened_at",
+        "e|col|public.mock_config.unavailability_opened_at"
+      ],
+      "reads": ["n|tbl|public.mock_config", "n|sch|public"]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": ["column", "public", "mock_config", "response_delay"],
+      "writes": [
+        "s|col|public.mock_config.response_delay",
+        "n|col|public.mock_config.response_delay",
+        "e|col|public.mock_config.response_delay"
+      ],
+      "reads": ["n|tbl|public.mock_config", "n|sch|public"]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": ["column", "public", "mock_config", "response_delay_opened_at"],
+      "writes": [
+        "s|col|public.mock_config.response_delay_opened_at",
+        "n|col|public.mock_config.response_delay_opened_at",
+        "e|col|public.mock_config.response_delay_opened_at"
+      ],
+      "reads": ["n|tbl|public.mock_config", "n|sch|public"]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "mock_config",
+        "name": "unavailability",
+        "type": "jsonb",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "mock_config",
+        "name": "unavailability_opened_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "mock_config",
+        "name": "response_delay",
+        "type": "jsonb",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "mock_config",
+        "name": "response_delay_opened_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    }
+  ]
+}

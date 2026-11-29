@@ -21,6 +21,13 @@ export interface ToolError {
 // An error outcome is passed to the model as a structured error, not thrown.
 export type ToolOutcome = { ok: true; value: unknown } | { ok: false; error: ToolError };
 
+// The business service turned the request away before handling it (e.g. HTTP 503), so nothing
+// happened: the kernel retries it under the run's retry policy.
+export interface ServiceUnavailable {
+  status: "unavailable";
+  error: ToolError;
+}
+
 export interface ReadToolDeclaration<Parameters extends z.ZodType = z.ZodType> {
   kind: "read";
   name: string;
@@ -28,7 +35,12 @@ export interface ReadToolDeclaration<Parameters extends z.ZodType = z.ZodType> {
   parameters: Parameters;
   // Of the most volatile part of the result; a tool is not split to separate volatilities.
   volatility: Volatility;
-  run(parameters: z.output<Parameters>, context: ToolContext): Promise<ToolOutcome>;
+  // The kernel aborts `context.signal` when the attempt runs past the retry policy's timeout,
+  // and then retries; so does it after ServiceUnavailable.
+  run(
+    parameters: z.output<Parameters>,
+    context: ToolContext,
+  ): Promise<ToolOutcome | ServiceUnavailable>;
 }
 
 export interface WriteRequest<Parameters = unknown> {
@@ -49,7 +61,8 @@ export type WriteOutcome =
   // effect is not what this request asks for, so no automatic step can settle it.
   | { status: "parameter_mismatch"; error: ToolError }
   // No answer came, e.g. the connection dropped: the write may or may not have taken effect.
-  | { status: "unknown" };
+  | { status: "unknown" }
+  | ServiceUnavailable;
 
 export interface VerificationRequest<Parameters = unknown> {
   // The operation's parameters as its write intent records them.

@@ -8,6 +8,7 @@ import {
   createScriptedModel,
   createTask,
   createWatchdog,
+  defaultRetryPolicy,
   defineWriteTool,
   type ExecutionDb,
   type ExecutorOptions,
@@ -276,7 +277,7 @@ test("a write that timed out and is verified absent goes out again under its ori
   const taskId = await confirmedTask(service.businessPackage);
 
   const { outcome } = await runTurnWith(service.businessPackage, [book, { content: "Booked." }], {
-    writeTimeoutMs: 50,
+    retryPolicy: { ...defaultRetryPolicy, requestTimeoutMs: 50 },
     writeDeadlineMs: 100,
     verificationMarginMs: 50,
   });

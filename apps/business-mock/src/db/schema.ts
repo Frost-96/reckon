@@ -21,6 +21,17 @@ export const aftersalesStatuses = ["in_progress", "completed", "closed"] as cons
 export const idempotencyModes = ["key"] as const;
 // The write endpoints, each with its own idempotency key space.
 export const writeEndpoints = ["create_aftersales", "create_return_shipment"] as const;
+// Which business routes a fault mode affects: reads are GETs, writes are POSTs.
+export const faultScopes = ["reads", "writes", "all"] as const;
+
+export interface FaultWindowSetting {
+  scope: (typeof faultScopes)[number];
+  durationMs: number;
+}
+
+export interface ResponseDelaySetting extends FaultWindowSetting {
+  delayMs: number;
+}
 
 // Settings of the mock itself, not business data. Single row; absent until the first reset.
 export const mockConfig = pgTable(
@@ -34,6 +45,14 @@ export const mockConfig = pgTable(
     // Fault mode: each of these endpoints drops the connection after its next committed write,
     // instead of answering it.
     dropConnectionAfterCommit: text({ enum: writeEndpoints }).array().notNull().default([]),
+    // Fault modes, each lasting a window of business time that opens (by business time) with
+    // the first request in its scope after the mode was set; null while the mode is off.
+    // Requests in scope are answered 503.
+    unavailability: jsonb().$type<FaultWindowSetting>(),
+    unavailabilityOpenedAt: timestamptz(),
+    // Responses to requests in scope go out late.
+    responseDelay: jsonb().$type<ResponseDelaySetting>(),
+    responseDelayOpenedAt: timestamptz(),
   },
   (t) => [
     check("mock_config_single_row", sql`${t.id} = 1`),
