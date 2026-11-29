@@ -21,6 +21,20 @@ const scriptedResponse = z
   })
   .strict();
 
+// The experiment arms: A turn_rerun, B call_checkpoint, C handoff_on_failure, and B's two
+// ablations, no_verify and no_recheck.
+export const arms = [
+  "turn_rerun",
+  "call_checkpoint",
+  "handoff_on_failure",
+  "no_verify",
+  "no_recheck",
+] as const;
+export type Arm = (typeof arms)[number];
+
+// The arm of a task outside any run.
+export const defaultArm: Arm = "call_checkpoint";
+
 // What the executors serving a run's tasks need to know about the run.
 export const runConfigSchema = z
   .object({
@@ -28,6 +42,8 @@ export const runConfigSchema = z
     model: z
       .object({ kind: z.literal("scripted"), turns: z.array(z.array(scriptedResponse)) })
       .strict(),
+    // How the run's tasks are recovered after a fault.
+    arm: z.enum(arms).default(defaultArm),
     // Where the executor serving the run drops itself, each point at most once in the run.
     faultPlan: z.array(plannedFaultSchema).default([]),
   })
@@ -69,6 +85,18 @@ export async function createRun(
 export async function getRun(db: ExecutionQueries, runId: string): Promise<Run | undefined> {
   const [run] = await db.select().from(runs).where(eq(runs.id, runId));
   return run === undefined ? undefined : { ...run, config: runConfigSchema.parse(run.config) };
+}
+
+// The arm a task is run under: its run's, or the default for a task outside any run.
+export async function armOfRun(db: ExecutionQueries, runId: string | null): Promise<Arm> {
+  if (runId === null) {
+    return defaultArm;
+  }
+  const run = await getRun(db, runId);
+  if (run === undefined) {
+    throw new RunNotFoundError(runId);
+  }
+  return run.config.arm;
 }
 
 // The model each task's run brings. A task outside any run has none, so it cannot be served.

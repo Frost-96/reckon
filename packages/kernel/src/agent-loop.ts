@@ -43,8 +43,8 @@ export type TurnEnd = "waiting_user" | "handed_off";
 export async function runTurn(context: TurnContext): Promise<TurnEnd> {
   const { db, lease, model, signal } = context;
   const history = await loadHistory(db, lease.taskId);
-  if (lease.needsRecovery) {
-    await recover(db, lease);
+  if (lease.needsRecovery && (await recover(context)) === "handed_off") {
+    return "handed_off";
   }
   for (;;) {
     signal.throwIfAborted();

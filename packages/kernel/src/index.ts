@@ -57,7 +57,10 @@ export type {
   ModelUsage,
 } from "./model.ts";
 export {
+  type Arm,
+  arms,
   createRun,
+  defaultArm,
   getRun,
   modelOfRun,
   type Run,

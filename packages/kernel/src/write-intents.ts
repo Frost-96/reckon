@@ -33,7 +33,10 @@ export type WriteIntentTransition =
   | { from: "SENT" | "UNKNOWN"; to: "VERIFIED_ABSENT" }
   | { from: "SENT" | "UNKNOWN"; to: "HANDOFF"; error: ToolError }
   // Sent again under its original operation ID, with the newly confirmed parameters if any.
-  | { from: "VERIFIED_ABSENT"; to: "PREPARED"; parameters: unknown };
+  | { from: "VERIFIED_ABSENT"; to: "PREPARED"; parameters: unknown }
+  // Sent again with a fresh deadline without knowing whether the last send took effect: only the
+  // no_verify ablation does this.
+  | { from: "SENT" | "UNKNOWN"; to: "SENT"; deadline: Date; parameters: unknown };
 
 function toWriteIntent(row: typeof writeIntents.$inferSelect): WriteIntent {
   return { ...row, error: row.error as ToolError | null };

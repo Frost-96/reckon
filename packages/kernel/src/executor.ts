@@ -4,6 +4,7 @@ import type { ExecutionDb } from "./db/database.ts";
 import type { FaultPointHook } from "./fault-points.ts";
 import { claimTask, type Lease, LeaseLostError, renewLease } from "./lease.ts";
 import type { ModelClient } from "./model.ts";
+import { armOfRun } from "./runs.ts";
 import { createToolRegistry } from "./tool-registry.ts";
 
 // Chooses the model for a claimed task, e.g. the scripted fake its run brings (modelOfRun).
@@ -77,6 +78,7 @@ export function createExecutor(options: ExecutorOptions): Executor {
       const result = await runTurn({
         db: options.db,
         lease,
+        arm: await armOfRun(options.db, lease.runId),
         systemPrompt: options.businessPackage.systemPrompt,
         tools,
         model,

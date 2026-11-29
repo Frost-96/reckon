@@ -10,6 +10,7 @@ import type {
 import { hasValidConfirmation } from "./confirmations.ts";
 import type { FaultPointHook } from "./fault-points.ts";
 import { checkpoint } from "./lease.ts";
+import type { Arm } from "./runs.ts";
 import { asStoredJson } from "./stored-json.ts";
 import { type VerificationContext, verifyWriteIntent } from "./verification.ts";
 import {
@@ -21,12 +22,18 @@ import {
 } from "./write-intents.ts";
 
 export interface WriteContext extends VerificationContext {
+  // The task's arm. no_verify sends a write whose outcome is unknown again instead of verifying it.
+  arm: Arm;
   // Δ: how long the business service has to commit a write before it must refuse it.
   writeDeadlineMs: number;
   // How long to wait for a write's response before its outcome counts as unknown.
   writeTimeoutMs: number;
   onFaultPoint: FaultPointHook;
 }
+
+// Sends of one operation within one call before the call gives up, failing the turn as a crash
+// would. A stand-in until the shared bounded retry policy (#15) covers resends too.
+const maxSendsPerCall = 8;
 
 const confirmationRequired: ToolError = {
   code: "CONFIRMATION_REQUIRED",
@@ -125,6 +132,14 @@ async function write(context: WriteContext, pending: PendingWrite): Promise<Oper
       operationId,
     });
   }
+  let sends = 0;
+  const sendFrom = (from: SendableState) => {
+    sends += 1;
+    if (sends > maxSendsPerCall) {
+      throw new Error(`Write intent ${operationId} was sent ${maxSendsPerCall} times; giving up`);
+    }
+    return send(context, pending, from);
+  };
   for (;;) {
     switch (intent.state) {
       case "PREPARED":
@@ -135,11 +150,14 @@ async function write(context: WriteContext, pending: PendingWrite): Promise<Oper
             replacePreparedParameters(tx, operationId, parameters),
           );
         }
-        intent = await send(context, pending);
+        intent = await sendFrom("PREPARED");
         break;
       case "SENT":
       case "UNKNOWN":
-        intent = await verifyWriteIntent(context, operation, intent);
+        intent =
+          context.arm === "no_verify"
+            ? await sendFrom(intent.state)
+            : await verifyWriteIntent(context, operation, intent);
         break;
       case "VERIFIED_ABSENT":
         // It never took effect, so it goes out again under its original operation ID.
@@ -174,13 +192,26 @@ async function write(context: WriteContext, pending: PendingWrite): Promise<Oper
   }
 }
 
-// Sends a PREPARED intent's write with a fresh deadline and records what came of it.
-async function send(context: WriteContext, pending: PendingWrite): Promise<WriteIntent> {
+// PREPARED, or for the no_verify ablation also an intent whose last send has no known outcome.
+type SendableState = "PREPARED" | "SENT" | "UNKNOWN";
+
+// Sends the operation's write with a fresh deadline and records what came of it.
+async function send(
+  context: WriteContext,
+  pending: PendingWrite,
+  from: SendableState,
+): Promise<WriteIntent> {
   const { db, lease } = context;
   const { operation, operationId, parameters } = pending;
   const deadline = new Date(context.now().getTime() + context.writeDeadlineMs);
   await checkpoint(db, lease, (tx) =>
-    transitionWriteIntent(tx, operationId, { from: "PREPARED", to: "SENT", deadline }),
+    transitionWriteIntent(
+      tx,
+      operationId,
+      from === "PREPARED"
+        ? { from, to: "SENT", deadline }
+        : { from, to: "SENT", deadline, parameters },
+    ),
   );
   const outcome = await sendWithTimeout(context, operation, { parameters, operationId, deadline });
   switch (outcome.status) {
@@ -209,10 +240,18 @@ async function send(context: WriteContext, pending: PendingWrite): Promise<Write
         transitionWriteIntent(tx, operationId, { from: "SENT", to: "HANDOFF", error }),
       );
     }
-    case "unknown":
-      return checkpoint(db, lease, (tx) =>
+    case "unknown": {
+      const unknown = await checkpoint(db, lease, (tx) =>
         transitionWriteIntent(tx, operationId, { from: "SENT", to: "UNKNOWN" }),
       );
+      await context.onFaultPoint({
+        name: "after_unknown",
+        taskId: lease.taskId,
+        operation: operation.name,
+        operationId,
+      });
+      return unknown;
+    }
   }
 }
 
