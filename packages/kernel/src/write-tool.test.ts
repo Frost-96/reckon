@@ -1,29 +1,28 @@
 import { afterAll, beforeAll, expect, test } from "vitest";
-import { z } from "zod";
 import {
   type BusinessPackage,
   ConfirmationNotPendingError,
   createExecutor,
   createScriptedModel,
-  createTask,
-  defineWriteTool,
   type ExecutionDb,
   type ExecutorOptions,
   getTask,
   listUserVisibleMessages,
   listWriteIntents,
-  type ModelRequest,
   postCustomerMessage,
   readStepLog,
   type ScriptedStep,
   ServiceUnavailableError,
-  type ToolError,
   type WriteIntent,
 } from "./index.ts";
 import {
+  bookingService,
   type ExecutionTestDatabase,
+  lastToolResult,
+  type SentWrite,
   startExecutionTestDatabase,
   sweepUntilExpired,
+  taskWithMessage,
 } from "./testing.ts";
 
 let database: ExecutionTestDatabase;
@@ -38,100 +37,6 @@ afterAll(async () => {
   await database.close();
 });
 
-interface SentWrite {
-  operation: string;
-  operationId: string;
-  parameters: unknown;
-  deadline: Date;
-}
-
-interface BookingServiceOptions {
-  // Business rejections by operation name.
-  rejections?: Record<string, ToolError>;
-  // How many requests of an operation, by name, are turned away (503) before it goes through.
-  unavailable?: Record<string, number>;
-  // Runs as a request arrives, before the service answers it.
-  onSend?: (operation: string) => Promise<void>;
-}
-
-// Every write here is answered, so none ever needs verifying.
-async function notVerified(): Promise<never> {
-  throw new Error("No write in these tests has an unknown outcome");
-}
-
-const serviceUnavailable: ToolError = {
-  code: "SERVICE_UNAVAILABLE",
-  message: "The service is temporarily unavailable; retry later",
-};
-
-// A domain-neutral write service the test controls: holding a room, then issuing a voucher for
-// the hold. It records every request it receives.
-function bookingService({ rejections = {}, unavailable = {}, onSend }: BookingServiceOptions = {}) {
-  const sent: SentWrite[] = [];
-  // Counts the request just recorded.
-  const turnedAway = (operation: string) =>
-    sent.filter((write) => write.operation === operation).length <= (unavailable[operation] ?? 0);
-  const businessPackage: BusinessPackage = {
-    systemPrompt: "You book rooms.",
-    tools: [
-      defineWriteTool({
-        kind: "write",
-        name: "book_room",
-        description: "Hold a room and issue its voucher",
-        parameters: z.object({
-          roomId: z.string(),
-          nights: z.int().positive(),
-          guest: z.string().trim().min(1),
-        }),
-        identity: ({ roomId }) => ({ roomId }),
-        operations: [
-          {
-            name: "hold_room",
-            parameters: (booking, { customerId }) => ({ customerId, ...booking }),
-            async send({ parameters, operationId, deadline }) {
-              sent.push({ operation: "hold_room", operationId, parameters, deadline });
-              await onSend?.("hold_room");
-              if (turnedAway("hold_room")) {
-                return { status: "unavailable", error: serviceUnavailable };
-              }
-              const rejection = rejections.hold_room;
-              return rejection === undefined
-                ? { status: "done", result: { holdId: `H-${operationId.slice(0, 8)}` } }
-                : { status: "rejected", error: rejection };
-            },
-            verify: notVerified,
-          },
-          {
-            name: "issue_voucher",
-            parameters: (_booking, { earlier }) => ({
-              holdId: z.object({ holdId: z.string() }).parse(earlier[0]).holdId,
-            }),
-            async send({ parameters, operationId, deadline }) {
-              sent.push({ operation: "issue_voucher", operationId, parameters, deadline });
-              await onSend?.("issue_voucher");
-              if (turnedAway("issue_voucher")) {
-                return { status: "unavailable", error: serviceUnavailable };
-              }
-              const rejection = rejections.issue_voucher;
-              return rejection === undefined
-                ? { status: "done", result: { voucherId: `V-${operationId.slice(0, 8)}` } }
-                : { status: "rejected", error: rejection };
-            },
-            verify: notVerified,
-          },
-        ],
-      }),
-    ],
-  };
-  return { sent, businessPackage };
-}
-
-async function taskWithMessage(content: string): Promise<string> {
-  const task = await createTask(db, { customerId: "C1" });
-  await postCustomerMessage(db, task.id, content);
-  return task.id;
-}
-
 async function runTurnWith(
   businessPackage: BusinessPackage,
   script: ScriptedStep[],
@@ -141,14 +46,6 @@ async function runTurnWith(
   const executor = createExecutor({ db, owner: "executor-1", businessPackage, model, ...options });
   const outcome = await executor.runOnce();
   return { model, outcome };
-}
-
-function lastToolResult(request: ModelRequest | undefined): unknown {
-  const message = request?.messages.at(-1);
-  if (message?.role !== "tool") {
-    throw new Error("The request does not end with a tool result");
-  }
-  return JSON.parse(message.content);
 }
 
 const booking = { roomId: "R7", nights: 2, guest: "Ada" };
@@ -172,7 +69,7 @@ async function requestedConfirmation(taskId: string): Promise<number> {
 
 // Turn 1 asks to confirm `parameters`; the customer confirms them, which starts turn 2.
 async function confirmedTask(businessPackage: BusinessPackage, parameters: unknown) {
-  const taskId = await taskWithMessage("book R7 for two nights for Ada");
+  const taskId = await taskWithMessage(db, "book R7 for two nights for Ada");
   await runTurnWith(businessPackage, [{ toolCalls: [requestConfirmation(parameters)] }]);
   await postCustomerMessage(db, taskId, "yes", { confirms: await requestedConfirmation(taskId) });
   return taskId;
@@ -180,7 +77,7 @@ async function confirmedTask(businessPackage: BusinessPackage, parameters: unkno
 
 test("request_confirmation ends the turn and shows the customer the normalized parameters", async () => {
   const { sent, businessPackage } = bookingService();
-  const taskId = await taskWithMessage("book R7 for two nights for Ada");
+  const taskId = await taskWithMessage(db, "book R7 for two nights for Ada");
 
   const { model } = await runTurnWith(businessPackage, [
     {
@@ -208,7 +105,7 @@ test("request_confirmation ends the turn and shows the customer the normalized p
 
 test("a write tool call without the customer's confirmation is refused before anything is written", async () => {
   const { sent, businessPackage } = bookingService();
-  const taskId = await taskWithMessage("book R7 for two nights for Ada");
+  const taskId = await taskWithMessage(db, "book R7 for two nights for Ada");
 
   const { model } = await runTurnWith(businessPackage, [
     { toolCalls: [{ name: "book_room", arguments: booking }] },

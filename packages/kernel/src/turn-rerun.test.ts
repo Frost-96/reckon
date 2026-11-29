@@ -7,7 +7,6 @@ import {
   createRun,
   createScriptedModel,
   createTask,
-  defineReadTool,
   defineWriteTool,
   type ExecutionDb,
   type ExecutorOptions,
@@ -22,6 +21,7 @@ import {
 import {
   type ExecutionTestDatabase,
   startExecutionTestDatabase,
+  stockPackage,
   sweepUntilExpired,
 } from "./testing.ts";
 
@@ -36,39 +36,6 @@ beforeAll(async () => {
 afterAll(async () => {
   await database.close();
 });
-
-// Stock levels the test controls, and list prices, which never change; records every item
-// looked up.
-function stockPackage(stock: Record<string, number>) {
-  const lookups: string[] = [];
-  const businessPackage: BusinessPackage = {
-    systemPrompt: "You answer stock questions.",
-    tools: [
-      defineReadTool({
-        kind: "read",
-        name: "look_up_stock",
-        description: "Current stock of one item",
-        parameters: z.object({ sku: z.string() }),
-        volatility: "volatile",
-        async run({ sku }) {
-          lookups.push(sku);
-          return { ok: true, value: { sku, units: stock[sku] ?? 0 } };
-        },
-      }),
-      defineReadTool({
-        kind: "read",
-        name: "look_up_price",
-        description: "List price of one item",
-        parameters: z.object({ sku: z.string() }),
-        volatility: "stable",
-        async run({ sku }) {
-          return { ok: true, value: { sku, cents: 100 } };
-        },
-      }),
-    ],
-  };
-  return { lookups, businessPackage };
-}
 
 // Every write here is answered, so none ever needs verifying.
 async function notVerified(): Promise<never> {

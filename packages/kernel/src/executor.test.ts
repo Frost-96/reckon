@@ -15,7 +15,12 @@ import {
   type ScriptedStep,
   type ToolDeclaration,
 } from "./index.ts";
-import { type ExecutionTestDatabase, startExecutionTestDatabase } from "./testing.ts";
+import {
+  type ExecutionTestDatabase,
+  startExecutionTestDatabase,
+  stockPackage,
+  taskWithMessage,
+} from "./testing.ts";
 
 let database: ExecutionTestDatabase;
 let db: ExecutionDb;
@@ -30,34 +35,6 @@ afterAll(async () => {
 });
 
 const noTools: BusinessPackage = { systemPrompt: "You are a test agent.", tools: [] };
-
-// A domain-neutral stand-in for a business package: stock levels the test controls.
-function stockPackage(stock: Record<string, number>): BusinessPackage {
-  return {
-    systemPrompt: "You answer stock questions.",
-    tools: [
-      defineReadTool({
-        kind: "read",
-        name: "look_up_stock",
-        description: "Current stock of one item",
-        parameters: z.object({ sku: z.string() }),
-        volatility: "volatile",
-        async run({ sku }) {
-          const units = stock[sku];
-          return units === undefined
-            ? { ok: false, error: { code: "UNKNOWN_SKU", message: `No item ${sku}` } }
-            : { ok: true, value: { sku, units } };
-        },
-      }),
-    ],
-  };
-}
-
-async function taskWithMessage(content: string): Promise<string> {
-  const task = await createTask(db, { customerId: "C1" });
-  await postCustomerMessage(db, task.id, content);
-  return task.id;
-}
 
 async function runTurnWith(businessPackage: BusinessPackage, script: ScriptedStep[]) {
   const model = createScriptedModel(script);
@@ -83,9 +60,9 @@ test("a customer message makes the task READY and the agent's reply hands it bac
 });
 
 test("the tool calls of one model response run one by one in the order returned, one step each", async () => {
-  const taskId = await taskWithMessage("how many A and B are left?");
+  const taskId = await taskWithMessage(db, "how many A and B are left?");
 
-  const { model } = await runTurnWith(stockPackage({ A: 3, B: 0 }), [
+  const { model } = await runTurnWith(stockPackage({ A: 3, B: 0 }).businessPackage, [
     {
       toolCalls: [
         { name: "look_up_stock", arguments: { sku: "A" } },
@@ -113,15 +90,17 @@ test("the tool calls of one model response run one by one in the order returned,
 });
 
 test("the next turn appends to the step log, and the model sees earlier turns rebuilt from it", async () => {
-  const taskId = await taskWithMessage("how many A?");
-  await runTurnWith(stockPackage({ A: 3 }), [
+  const taskId = await taskWithMessage(db, "how many A?");
+  await runTurnWith(stockPackage({ A: 3 }).businessPackage, [
     { toolCalls: [{ name: "look_up_stock", arguments: { sku: "A" } }] },
     { content: "3 left." },
   ]);
   const firstTurnLog = await readStepLog(db, taskId);
 
   await postCustomerMessage(db, taskId, "and now?");
-  const { model } = await runTurnWith(stockPackage({ A: 2 }), [{ content: "Still about 3." }]);
+  const { model } = await runTurnWith(stockPackage({ A: 2 }).businessPackage, [
+    { content: "Still about 3." },
+  ]);
 
   const log = await readStepLog(db, taskId);
   expect(log.slice(0, firstTurnLog.length)).toEqual(firstTurnLog);
@@ -150,7 +129,7 @@ test("the next turn appends to the step log, and the model sees earlier turns re
 });
 
 test("the database refuses to change or remove a logged step", async () => {
-  const taskId = await taskWithMessage("hello");
+  const taskId = await taskWithMessage(db, "hello");
   await runTurnWith(noTools, [{ content: "hi" }]);
 
   await expect(
@@ -174,9 +153,9 @@ test.each([
 ])(
   "a tool call with %s is answered with a structured error the model sees",
   async (_case, call, code) => {
-    const taskId = await taskWithMessage("how many Z?");
+    const taskId = await taskWithMessage(db, "how many Z?");
 
-    const { model } = await runTurnWith(stockPackage({ A: 3 }), [
+    const { model } = await runTurnWith(stockPackage({ A: 3 }).businessPackage, [
       { toolCalls: [call] },
       { content: "Sorry, I could not look that up." },
     ]);
@@ -208,7 +187,7 @@ test.each([
     /ask_user.*reserved/,
   ],
 ])("a business package with %s is refused", (_case, tools, message) => {
-  const [tool] = stockPackage({}).tools;
+  const [tool] = stockPackage({}).businessPackage.tools;
   if (tool === undefined) {
     throw new Error("stock package has no tool");
   }
@@ -220,11 +199,17 @@ test.each([
 });
 
 test("the model is offered the business package's tools with their parameter schemas, then the kernel's", async () => {
-  await taskWithMessage("anything left?");
+  await taskWithMessage(db, "anything left?");
 
-  const { model } = await runTurnWith(stockPackage({}), [{ content: "Which item?" }]);
+  const { model } = await runTurnWith(stockPackage({}).businessPackage, [
+    { content: "Which item?" },
+  ]);
 
-  expect(model.requests[0]?.tools.map((tool) => tool.name)).toEqual(["look_up_stock", "ask_user"]);
+  expect(model.requests[0]?.tools.map((tool) => tool.name)).toEqual([
+    "look_up_stock",
+    "look_up_price",
+    "ask_user",
+  ]);
   expect(model.requests[0]?.tools.slice(0, 1)).toEqual([
     {
       name: "look_up_stock",
@@ -240,11 +225,13 @@ test("the model is offered the business package's tools with their parameter sch
 
 // What a freeze hashes has to be exactly what the model is sent.
 test("the tool definitions published for a business package are the ones its model requests carry", async () => {
-  await taskWithMessage("anything left?");
+  await taskWithMessage(db, "anything left?");
 
-  const { model } = await runTurnWith(stockPackage({}), [{ content: "Which item?" }]);
+  const { model } = await runTurnWith(stockPackage({}).businessPackage, [
+    { content: "Which item?" },
+  ]);
 
-  expect(modelToolDefinitions(stockPackage({}))).toEqual(model.requests[0]?.tools);
+  expect(modelToolDefinitions(stockPackage({}).businessPackage)).toEqual(model.requests[0]?.tools);
 });
 
 test("a started executor serves tasks as customer messages arrive, until stopped", async () => {
@@ -278,9 +265,9 @@ test("a started executor serves tasks as customer messages arrive, until stopped
 
   worker.start();
   try {
-    const crashedTaskId = await taskWithMessage("first");
+    const crashedTaskId = await taskWithMessage(db, "first");
     await vi.waitFor(() => expect(errors).toHaveLength(1), { timeout: 2000 });
-    const servedTaskId = await taskWithMessage("second");
+    const servedTaskId = await taskWithMessage(db, "second");
     await vi.waitFor(
       async () => expect((await getTask(db, servedTaskId))?.state).toBe("WAITING_USER"),
       { timeout: 2000 },
@@ -290,7 +277,7 @@ test("a started executor serves tasks as customer messages arrive, until stopped
   } finally {
     await worker.stop();
   }
-  const afterStop = await taskWithMessage("third");
+  const afterStop = await taskWithMessage(db, "third");
   await new Promise((resolve) => setTimeout(resolve, 100));
   expect((await getTask(db, afterStop))?.state).toBe("READY");
 });

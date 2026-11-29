@@ -1,11 +1,9 @@
 import { afterAll, beforeAll, expect, test } from "vitest";
-import { z } from "zod";
 import {
   type BusinessPackage,
   createExecutor,
   createRun,
   createTask,
-  defineWriteTool,
   type ExecutionDb,
   type FaultPoint,
   faultPlanOfRun,
@@ -17,6 +15,7 @@ import {
   postCustomerMessage,
 } from "./index.ts";
 import {
+  bookingService,
   type ExecutionTestDatabase,
   startExecutionTestDatabase,
   sweepUntilExpired,
@@ -33,49 +32,6 @@ beforeAll(async () => {
 afterAll(async () => {
   await database.close();
 });
-
-// Every write here is answered, so none ever needs verifying.
-async function notVerified(): Promise<never> {
-  throw new Error("No write in these tests has an unknown outcome");
-}
-
-// Holding a room, then issuing a voucher for the hold; records every request it receives.
-function bookingService() {
-  const sent: string[] = [];
-  const businessPackage: BusinessPackage = {
-    systemPrompt: "You book rooms.",
-    tools: [
-      defineWriteTool({
-        kind: "write",
-        name: "book_room",
-        description: "Hold a room and issue its voucher",
-        parameters: z.object({ roomId: z.string() }),
-        identity: ({ roomId }) => ({ roomId }),
-        operations: [
-          {
-            name: "hold_room",
-            parameters: (booking) => booking,
-            async send() {
-              sent.push("hold_room");
-              return { status: "done", result: { holdId: "H1" } };
-            },
-            verify: notVerified,
-          },
-          {
-            name: "issue_voucher",
-            parameters: (_booking, { earlier }) => ({ hold: earlier[0] }),
-            async send() {
-              sent.push("issue_voucher");
-              return { status: "done", result: { voucherId: "V1" } };
-            },
-            verify: notVerified,
-          },
-        ],
-      }),
-    ],
-  };
-  return { sent, businessPackage };
-}
 
 const booking = { roomId: "R7" };
 const bookingTurns = [
@@ -156,7 +112,7 @@ test("a planned fault point drops the executor the first time the run reaches it
       firedAt: expect.any(Date),
     },
   ]);
-  expect(sent).toEqual(["hold_room", "issue_voucher"]);
+  expect(sent.map((write) => write.operation)).toEqual(["hold_room", "issue_voucher"]);
   expect(await getTask(db, taskId)).toMatchObject({ state: "WAITING_USER" });
   expect((await listUserVisibleMessages(db, taskId)).at(-1)).toMatchObject({ content: "Booked." });
 });
@@ -178,6 +134,6 @@ test("a planned fault point narrowed to one write operation fires only after tha
   expect(await listFaultFirings(db, runId)).toMatchObject([
     { faultPoint: "after_write_confirmed:issue_voucher", owner: "executor-1" },
   ]);
-  expect(sent).toEqual(["hold_room", "issue_voucher"]);
+  expect(sent.map((write) => write.operation)).toEqual(["hold_room", "issue_voucher"]);
   expect((await listUserVisibleMessages(db, taskId)).at(-1)).toMatchObject({ content: "Booked." });
 });

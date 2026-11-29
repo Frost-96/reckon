@@ -1,19 +1,20 @@
 import { afterAll, beforeAll, expect, test } from "vitest";
-import { z } from "zod";
 import {
   type BusinessPackage,
   createExecutor,
   createScriptedModel,
-  createTask,
-  defineReadTool,
   type ExecutionDb,
   getTask,
   listUserVisibleMessages,
-  postCustomerMessage,
   readStepLog,
   type ScriptedStep,
 } from "./index.ts";
-import { type ExecutionTestDatabase, startExecutionTestDatabase } from "./testing.ts";
+import {
+  type ExecutionTestDatabase,
+  startExecutionTestDatabase,
+  stockPackage,
+  taskWithMessage,
+} from "./testing.ts";
 
 let database: ExecutionTestDatabase;
 let db: ExecutionDb;
@@ -27,32 +28,6 @@ afterAll(async () => {
   await database.close();
 });
 
-// A read tool that records every lookup it actually performs.
-function stockPackage(lookups: string[]): BusinessPackage {
-  return {
-    systemPrompt: "You answer stock questions.",
-    tools: [
-      defineReadTool({
-        kind: "read",
-        name: "look_up_stock",
-        description: "Current stock of one item",
-        parameters: z.object({ sku: z.string() }),
-        volatility: "volatile",
-        async run({ sku }) {
-          lookups.push(sku);
-          return { ok: true, value: { sku, units: 3 } };
-        },
-      }),
-    ],
-  };
-}
-
-async function taskWithMessage(content: string): Promise<string> {
-  const task = await createTask(db, { customerId: "C1" });
-  await postCustomerMessage(db, task.id, content);
-  return task.id;
-}
-
 async function runTurnWith(businessPackage: BusinessPackage, script: ScriptedStep[]) {
   const model = createScriptedModel(script);
   const executor = createExecutor({ db, owner: "executor-1", businessPackage, model });
@@ -61,10 +36,10 @@ async function runTurnWith(businessPackage: BusinessPackage, script: ScriptedSte
 }
 
 test("ask_user ends the turn with the question to the customer; later calls of the response do not run", async () => {
-  const lookups: string[] = [];
-  const taskId = await taskWithMessage("is it in stock?");
+  const { lookups, businessPackage } = stockPackage({ A: 3, B: 3 });
+  const taskId = await taskWithMessage(db, "is it in stock?");
 
-  const { model, outcome } = await runTurnWith(stockPackage(lookups), [
+  const { model, outcome } = await runTurnWith(businessPackage, [
     {
       toolCalls: [
         {

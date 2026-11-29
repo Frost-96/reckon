@@ -3,7 +3,6 @@ import {
   type BusinessPackage,
   createExecutor,
   createScriptedModel,
-  createTask,
   type ExecutionDb,
   type ExecutorOptions,
   getTask,
@@ -16,6 +15,7 @@ import {
   type ExecutionTestDatabase,
   startExecutionTestDatabase,
   sweepUntilExpired,
+  taskWithMessage,
 } from "./testing.ts";
 
 let database: ExecutionTestDatabase;
@@ -31,12 +31,6 @@ afterAll(async () => {
 });
 
 const noTools: BusinessPackage = { systemPrompt: "You are a test agent.", tools: [] };
-
-async function taskWithMessage(content: string): Promise<string> {
-  const task = await createTask(db, { customerId: "C1" });
-  await postCustomerMessage(db, task.id, content);
-  return task.id;
-}
 
 function executor(script: ScriptedStep[], options: Partial<ExecutorOptions> = {}) {
   return createExecutor({
@@ -67,7 +61,7 @@ function heldStep(response: { content: string } = { content: "ok" }) {
 }
 
 test("a claim records the owner, bumps the version and sets the lease on the database clock", async () => {
-  const taskId = await taskWithMessage("hi");
+  const taskId = await taskWithMessage(db, "hi");
   const held = heldStep();
 
   const turn = executor([held.step], { leaseSeconds: 10 }).runOnce();
@@ -91,7 +85,7 @@ test("a claim records the owner, bumps the version and sets the lease on the dat
 });
 
 test("heartbeats keep renewing the lease while a step is still running", async () => {
-  const taskId = await taskWithMessage("slow one");
+  const taskId = await taskWithMessage(db, "slow one");
   const held = heldStep();
 
   const turn = executor([held.step], { leaseSeconds: 1, heartbeatIntervalMs: 100 }).runOnce();
@@ -113,7 +107,7 @@ test("heartbeats keep renewing the lease while a step is still running", async (
 });
 
 test("a checkpoint under a version that has moved on is rejected as a whole", async () => {
-  const taskId = await taskWithMessage("hi");
+  const taskId = await taskWithMessage(db, "hi");
   const stale = heldStep({ content: "stale reply" });
   // Its heartbeat stalls along with the step, so its lease runs out and a peer takes over.
   const staleTurn = executor([stale.step], {
@@ -141,7 +135,7 @@ test("a checkpoint under a version that has moved on is rejected as a whole", as
 });
 
 test("a heartbeat that finds the lease gone abandons the step still in flight", async () => {
-  const taskId = await taskWithMessage("hi");
+  const taskId = await taskWithMessage(db, "hi");
   let entered!: () => void;
   const enteredPromise = new Promise<void>((resolve) => {
     entered = resolve;
@@ -170,7 +164,7 @@ test("a heartbeat that finds the lease gone abandons the step still in flight", 
 });
 
 test("a checkpoint after the lease ran out on the database clock is rejected", async () => {
-  const taskId = await taskWithMessage("hi");
+  const taskId = await taskWithMessage(db, "hi");
   const held = heldStep({ content: "late reply" });
 
   const turn = executor([held.step], { leaseSeconds: 1, heartbeatIntervalMs: 60_000 }).runOnce();
@@ -184,8 +178,8 @@ test("a checkpoint after the lease ran out on the database clock is rejected", a
 });
 
 test("an executor holds at most one task's lease at a time", async () => {
-  const firstTaskId = await taskWithMessage("one");
-  const secondTaskId = await taskWithMessage("two");
+  const firstTaskId = await taskWithMessage(db, "one");
+  const secondTaskId = await taskWithMessage(db, "two");
   const held = heldStep();
   const worker = executor([held.step, { content: "ok" }]);
 
@@ -205,7 +199,7 @@ test("an executor holds at most one task's lease at a time", async () => {
 test("executors claiming side by side never take the same task", async () => {
   const taskIds = [];
   for (let i = 0; i < 6; i++) {
-    taskIds.push(await taskWithMessage(`message ${i}`));
+    taskIds.push(await taskWithMessage(db, `message ${i}`));
   }
   async function drain(owner: string): Promise<string[]> {
     const worker = executor(Array(taskIds.length).fill({ content: `from ${owner}` }), { owner });
@@ -226,8 +220,8 @@ test("executors claiming side by side never take the same task", async () => {
 });
 
 test("a claim takes a READY task another claimer has locked by skipping it", async () => {
-  const lockedTaskId = await taskWithMessage("first");
-  const nextTaskId = await taskWithMessage("second");
+  const lockedTaskId = await taskWithMessage(db, "first");
+  const nextTaskId = await taskWithMessage(db, "second");
   const competitor = await database.pool.connect();
   try {
     await competitor.query("BEGIN");

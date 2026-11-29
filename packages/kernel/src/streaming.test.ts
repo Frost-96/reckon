@@ -3,12 +3,10 @@ import {
   type BusinessPackage,
   createExecutor,
   createScriptedModel,
-  createTask,
   type ExecutionDb,
   type ExecutorOptions,
   listenForTaskNotifications,
   listUserVisibleMessages,
-  postCustomerMessage,
   readStepLog,
   type ScriptedStep,
   type TaskNotification,
@@ -18,6 +16,7 @@ import {
   type ExecutionTestDatabase,
   startExecutionTestDatabase,
   sweepUntilExpired,
+  taskWithMessage,
 } from "./testing.ts";
 
 let database: ExecutionTestDatabase;
@@ -46,12 +45,6 @@ function notificationsOf(taskId: string): TaskNotification[] {
   return notifications.filter((notification) => notification.taskId === taskId);
 }
 
-async function taskWithMessage(content: string): Promise<string> {
-  const task = await createTask(db, { customerId: "C1" });
-  await postCustomerMessage(db, task.id, content);
-  return task.id;
-}
-
 function executor(script: ScriptedStep[], options: Partial<ExecutorOptions> = {}) {
   return createExecutor({
     db,
@@ -67,7 +60,7 @@ function draftsOf(taskId: string): TaskNotification[] {
 }
 
 test("the agent's reply goes out as draft fragments carrying task, step and attempt, then as the written message", async () => {
-  const taskId = await taskWithMessage("hi");
+  const taskId = await taskWithMessage(db, "hi");
 
   await executor([{ content: "您好，请问是哪一笔订单？" }]).runOnce();
 
@@ -84,7 +77,7 @@ test("the agent's reply goes out as draft fragments carrying task, step and atte
 });
 
 test("while the reply is still streaming only drafts are out: neither its step nor its message is written", async () => {
-  const taskId = await taskWithMessage("hi");
+  const taskId = await taskWithMessage(db, "hi");
   let reachMidway = () => {};
   const midway = new Promise<void>((resolve) => {
     reachMidway = resolve;
@@ -124,7 +117,7 @@ test("while the reply is still streaming only drafts are out: neither its step n
 });
 
 test("a crash mid-stream leaves only drafts behind; the peer calls the model again under a new attempt and the reply is written once", async () => {
-  const taskId = await taskWithMessage("hi");
+  const taskId = await taskWithMessage(db, "hi");
   const reply = "您好，请问是哪一笔订单？";
   const crashed = executor([{ content: reply }], {
     leaseSeconds: 0.5,

@@ -1,11 +1,8 @@
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
-import { z } from "zod";
 import {
   type BusinessPackage,
   createExecutor,
   createScriptedModel,
-  createTask,
-  defineReadTool,
   type ExecutionDb,
   type ExecutorOptions,
   expireLeases,
@@ -19,7 +16,9 @@ import {
 import {
   type ExecutionTestDatabase,
   startExecutionTestDatabase,
+  stockPackage,
   sweepUntilExpired,
+  taskWithMessage,
 } from "./testing.ts";
 
 let database: ExecutionTestDatabase;
@@ -36,34 +35,6 @@ afterAll(async () => {
 
 const noTools: BusinessPackage = { systemPrompt: "You are a test agent.", tools: [] };
 
-// Stock levels the test controls; records every item looked up.
-function stockPackage(stock: Record<string, number>) {
-  const lookups: string[] = [];
-  const businessPackage: BusinessPackage = {
-    systemPrompt: "You answer stock questions.",
-    tools: [
-      defineReadTool({
-        kind: "read",
-        name: "look_up_stock",
-        description: "Current stock of one item",
-        parameters: z.object({ sku: z.string() }),
-        volatility: "volatile",
-        async run({ sku }) {
-          lookups.push(sku);
-          return { ok: true, value: { sku, units: stock[sku] ?? 0 } };
-        },
-      }),
-    ],
-  };
-  return { lookups, businessPackage };
-}
-
-async function taskWithMessage(content: string): Promise<string> {
-  const task = await createTask(db, { customerId: "C1" });
-  await postCustomerMessage(db, task.id, content);
-  return task.id;
-}
-
 function executor(
   businessPackage: BusinessPackage,
   script: ScriptedStep[],
@@ -74,7 +45,7 @@ function executor(
 }
 
 test("the watchdog returns a task to READY once its lease has run out by the database clock, for a peer to claim", async () => {
-  const taskId = await taskWithMessage("hi");
+  const taskId = await taskWithMessage(db, "hi");
   const dropped = executor(
     noTools,
     [
@@ -109,7 +80,7 @@ test("the watchdog returns a task to READY once its lease has run out by the dat
 });
 
 test("a peer takes over a dropped instance's task and goes on from its step log without calling the model again", async () => {
-  const taskId = await taskWithMessage("how many A and B are left?");
+  const taskId = await taskWithMessage(db, "how many A and B are left?");
   const { lookups, businessPackage } = stockPackage({ A: 3, B: 0 });
   const crash = new Error("executor dropped after reading B");
   let reads = 0;
@@ -172,7 +143,7 @@ test("a peer takes over a dropped instance's task and goes on from its step log 
 });
 
 test("a takeover leaves lease events stamped by the database clock: expired, claimed, rebuilt, resumed", async () => {
-  const taskId = await taskWithMessage("how many A?");
+  const taskId = await taskWithMessage(db, "how many A?");
   const { businessPackage } = stockPackage({ A: 3 });
   const crash = new Error("executor dropped after reading A");
   const dropped = executor(
@@ -222,7 +193,7 @@ test("a takeover leaves lease events stamped by the database clock: expired, cla
 });
 
 test("a dropped instance that wakes after the takeover has its checkpoints refused", async () => {
-  const taskId = await taskWithMessage("how many A?");
+  const taskId = await taskWithMessage(db, "how many A?");
   const { lookups, businessPackage } = stockPackage({ A: 3 });
   let frozen!: () => void;
   let wake!: () => void;

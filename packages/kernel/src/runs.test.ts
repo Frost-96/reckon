@@ -12,7 +12,7 @@ import {
   modelOfRun,
   postCustomerMessage,
 } from "./index.ts";
-import { type ExecutionTestDatabase, startExecutionTestDatabase } from "./testing.ts";
+import { type ExecutionTestDatabase, startExecutionTestDatabase, stockPackage } from "./testing.ts";
 
 let database: ExecutionTestDatabase;
 let db: ExecutionDb;
@@ -26,24 +26,13 @@ afterAll(async () => {
   await database.close();
 });
 
-const stockPackage: BusinessPackage = {
-  systemPrompt: "You answer stock questions.",
-  tools: [
-    defineReadTool({
-      kind: "read",
-      name: "look_up_stock",
-      description: "Current stock of one item",
-      parameters: z.object({ sku: z.string() }),
-      volatility: "volatile",
-      async run({ sku }) {
-        return { ok: true, value: { sku, units: 3 } };
-      },
-    }),
-  ],
-};
-
 function executor(owner: string) {
-  return createExecutor({ db, owner, businessPackage: stockPackage, model: modelOfRun(db) });
+  return createExecutor({
+    db,
+    owner,
+    businessPackage: stockPackage({ kettle: 3 }).businessPackage,
+    model: modelOfRun(db),
+  });
 }
 
 test("a task in a run is answered from the script its run brings, whichever executor serves the turn", async () => {

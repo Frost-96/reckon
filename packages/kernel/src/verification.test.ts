@@ -1,5 +1,4 @@
 import { afterAll, beforeAll, expect, onTestFinished, test } from "vitest";
-import { z } from "zod";
 import {
   type Arm,
   type BusinessPackage,
@@ -9,7 +8,6 @@ import {
   createTask,
   createWatchdog,
   defaultRetryPolicy,
-  defineWriteTool,
   type ExecutionDb,
   type ExecutorOptions,
   type FaultPoint,
@@ -17,15 +15,15 @@ import {
   listLeaseEvents,
   listUserVisibleMessages,
   listWriteIntents,
-  type ModelRequest,
   postCustomerMessage,
   readStepLog,
   type ScriptedStep,
-  type WriteOutcome,
-  type WriteRequest,
 } from "./index.ts";
 import {
+  bookingService,
+  type Delivery,
   type ExecutionTestDatabase,
+  lastToolResult,
   startExecutionTestDatabase,
   sweepUntilExpired,
 } from "./testing.ts";
@@ -41,136 +39,6 @@ beforeAll(async () => {
 afterAll(async () => {
   await database.close();
 });
-
-interface SentWrite {
-  operation: string;
-  operationId: string;
-  parameters: unknown;
-  deadline: Date;
-}
-
-interface Verification {
-  operation: string;
-  operationId: string;
-  // By the business clock (here the wall clock, as the executor's default).
-  at: Date;
-}
-
-// How the service treats the n-th request (from 1) of an operation:
-// answer: commits (or replays the earlier commit) and answers;
-// lose: commits, but the response never reaches the executor;
-// hang: neither commits nor answers, until the executor gives up on it;
-// mismatch: refuses it, the operation ID being already taken by a write with other parameters;
-// fail: commits, then the call fails in a way that tells the executor nothing (it throws).
-type Delivery = "answer" | "lose" | "hang" | "mismatch" | "fail";
-
-const mismatch = {
-  code: "IDEMPOTENCY_KEY_PARAMETER_MISMATCH",
-  message: "This idempotency key was used with different parameters",
-};
-
-interface BookingServiceOptions {
-  delivery?: (operation: string, n: number) => Delivery;
-  // True when the service cannot tell about the n-th verification (from 1) of an operation.
-  cannotTell?: (operation: string, n: number) => boolean;
-  // Runs as a verification arrives, before the service answers it.
-  onVerify?: () => Promise<void>;
-}
-
-// A domain-neutral idempotent write service the test controls: holding a room, then issuing a
-// voucher for the hold. The operation ID is the idempotency key. It records every request it
-// receives and every verification it is asked for.
-function bookingService({
-  delivery = () => "answer",
-  cannotTell = () => false,
-  onVerify,
-}: BookingServiceOptions = {}) {
-  const sent: SentWrite[] = [];
-  const verifications: Verification[] = [];
-  const committed = new Map<string, { parameters: unknown; result: unknown }>();
-
-  async function receive(
-    operation: string,
-    request: WriteRequest,
-    result: () => unknown,
-  ): Promise<WriteOutcome> {
-    const { operationId, parameters, deadline, signal } = request;
-    sent.push({ operation, operationId, parameters, deadline });
-    const n = sent.filter((write) => write.operation === operation).length;
-    const how = delivery(operation, n);
-    if (how === "mismatch") {
-      return { status: "parameter_mismatch", error: mismatch };
-    }
-    if (how === "hang") {
-      return new Promise((_resolve, reject) => {
-        signal.addEventListener("abort", () => reject(signal.reason), { once: true });
-      });
-    }
-    const earlier = committed.get(operationId);
-    if (earlier === undefined) {
-      committed.set(operationId, { parameters, result: result() });
-    }
-    const commit = committed.get(operationId);
-    if (how === "lose") {
-      return { status: "unknown" };
-    }
-    if (how === "fail") {
-      throw new Error("The connection broke in a way nobody classified");
-    }
-    return { status: "done", result: commit?.result };
-  }
-
-  function verify(operation: string) {
-    return async ({ operationId }: { operationId: string }) => {
-      verifications.push({ operation, operationId, at: new Date() });
-      await onVerify?.();
-      const n = verifications.filter((asked) => asked.operation === operation).length;
-      if (cannotTell(operation, n)) {
-        return { status: "inconclusive" as const };
-      }
-      const commit = committed.get(operationId);
-      return commit === undefined
-        ? { status: "absent" as const }
-        : { status: "done" as const, result: commit.result };
-    };
-  }
-
-  const businessPackage: BusinessPackage = {
-    systemPrompt: "You book rooms.",
-    tools: [
-      defineWriteTool({
-        kind: "write",
-        name: "book_room",
-        description: "Hold a room and issue its voucher",
-        parameters: z.object({ roomId: z.string(), nights: z.int().positive() }),
-        identity: ({ roomId }) => ({ roomId }),
-        operations: [
-          {
-            name: "hold_room",
-            parameters: (booking, { customerId }) => ({ customerId, ...booking }),
-            send: (request) =>
-              receive("hold_room", request, () => ({
-                holdId: `H-${request.operationId.slice(0, 8)}`,
-              })),
-            verify: verify("hold_room"),
-          },
-          {
-            name: "issue_voucher",
-            parameters: (_booking, { earlier }) => ({
-              holdId: z.object({ holdId: z.string() }).parse(earlier[0]).holdId,
-            }),
-            send: (request) =>
-              receive("issue_voucher", request, () => ({
-                voucherId: `V-${request.operationId.slice(0, 8)}`,
-              })),
-            verify: verify("issue_voucher"),
-          },
-        ],
-      }),
-    ],
-  };
-  return { sent, verifications, businessPackage };
-}
 
 // The run's own scripted model goes unused: each test gives its executor a model.
 const scripted = { kind: "scripted" as const, turns: [] };
@@ -190,14 +58,6 @@ async function runTurnWith(
   const executor = createExecutor({ db, owner: "executor-1", businessPackage, model, ...options });
   const outcome = await executor.runOnce();
   return { model, outcome };
-}
-
-function lastToolResult(request: ModelRequest | undefined): unknown {
-  const message = request?.messages.at(-1);
-  if (message?.role !== "tool") {
-    throw new Error("The request does not end with a tool result");
-  }
-  return JSON.parse(message.content);
 }
 
 // Turn 1 asks to confirm the booking; the customer confirms it, which starts turn 2. Given a
@@ -299,6 +159,12 @@ test("a write that timed out and is verified absent goes out again under its ori
     "CONFIRMED",
   ]);
 });
+
+// What the booking service answers when the operation ID stands for other parameters.
+const mismatch = {
+  code: "IDEMPOTENCY_KEY_PARAMETER_MISMATCH",
+  message: "This idempotency key was used with different parameters",
+};
 
 const lostHold = (operation: string, n: number): Delivery =>
   operation === "hold_room" && n === 1 ? "lose" : "answer";
