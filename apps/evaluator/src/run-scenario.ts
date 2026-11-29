@@ -3,8 +3,10 @@ import {
   type Arm,
   createRun,
   type ExecutionDb,
+  listTurnReruns,
   type PlannedFault,
   type RetryPolicyInput,
+  type TurnRerun,
 } from "@reckon/kernel";
 import { canonicalJson } from "@reckon/shared";
 import {
@@ -20,6 +22,7 @@ import {
 } from "./business-faults.ts";
 import { type DraftRecord, viewOf } from "./customer-view.ts";
 import { type MessageView, resetBusinessMock, taskApi } from "./http.ts";
+import { type ModelUsageReport, reportModelUsage } from "./model-usage.ts";
 import { type FaultReport, reportFaults } from "./recovery-timings.ts";
 import { businessFixture, type OutcomeCategory, type Scenario } from "./scenario.ts";
 import { type Conversation, converse } from "./simulated-user.ts";
@@ -38,7 +41,7 @@ export interface ScenarioEnvironment {
   turnTimeoutMs?: number;
 }
 
-// How this run of the scenario is disturbed, and how it recovers.
+// How this run of the scenario is disturbed, how it recovers and what is watched.
 export interface RunOptions {
   // call_checkpoint by default.
   arm?: Arm;
@@ -62,6 +65,7 @@ export interface StreamReport {
 export interface ScenarioResult {
   scenario: string;
   runId: string;
+  arm: Arm;
   // The expected end category was reached, every business assertion holds, every planned fault
   // fired and every business fault mode hit the run (a run that was never disturbed proves
   // nothing about recovery), and a watched stream ended consistent.
@@ -71,6 +75,11 @@ export interface ScenarioResult {
   assertions: AssertionResult[];
   faults: FaultReport[];
   businessFaults: BusinessFaultReport[];
+  modelUsage: ModelUsageReport;
+  // Turn rerun arm only: each rerun, what it repeated, the earlier-turn volatile reads it relied
+  // on without a recheck, and whether its replanned write kept the confirmed parameters
+  // (the replanning deviation rate is deviated / (kept + deviated) over runs).
+  turnReruns: TurnRerun[];
   // Only when the stream was watched.
   stream?: StreamReport;
 }
@@ -134,6 +143,7 @@ export async function runScenario(
   return {
     scenario: scenario.name,
     runId: run.id,
+    arm: run.config.arm,
     passed:
       achieved &&
       assertions.every((result) => result.passed) &&
@@ -145,6 +155,8 @@ export async function runScenario(
     assertions,
     faults,
     businessFaults: businessFaultReports,
+    modelUsage: await reportModelUsage(environment.executionDb, run.id),
+    turnReruns: await listTurnReruns(environment.executionDb, conversation.taskId),
     ...(stream === undefined ? {} : { stream }),
   };
 }

@@ -64,6 +64,7 @@ export {
 } from "./retry.ts";
 export {
   type Arm,
+  armOfRun,
   arms,
   createRun,
   getRun,
@@ -116,6 +117,7 @@ export {
   type UserVisibleMessage,
 } from "./tasks.ts";
 export { modelToolDefinitions } from "./tool-registry.ts";
+export { type InheritedRead, listTurnReruns, type TurnRerun } from "./turn-reruns.ts";
 export {
   createWatchdog,
   type ExpiredLease,

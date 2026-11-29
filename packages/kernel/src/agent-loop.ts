@@ -13,6 +13,7 @@ import {
   type NewStep,
   readStepLog,
   type ToolStep,
+  toolInputHash,
 } from "./step-log.ts";
 import { asStoredJson } from "./stored-json.ts";
 import { notifyTask } from "./task-notifications.ts";
@@ -22,6 +23,7 @@ import {
   type UserVisibleMessage,
 } from "./tasks.ts";
 import type { RegisteredTool, ToolRegistry } from "./tool-registry.ts";
+import { keptSteps, readTurnReruns } from "./turn-reruns.ts";
 import { runWriteTool, type WriteContext } from "./write-tool.ts";
 
 export interface TurnContext extends WriteContext {
@@ -32,7 +34,10 @@ export interface TurnContext extends WriteContext {
 
 interface TaskHistory {
   customerMessages: UserVisibleMessage[];
+  // The steps the context is built from: the log without the steps turn reruns discarded.
   steps: NewStep[];
+  // Discarded steps keep their seqs, so the next seq follows the whole log.
+  nextSeq: number;
 }
 
 // Runs the lease holder's current turn until the agent replies to the customer or asks them
@@ -41,16 +46,20 @@ export async function runTurn(context: TurnContext): Promise<void> {
   const { db, lease, model, signal } = context;
   const history = await loadHistory(db, lease.taskId);
   if (lease.needsRecovery) {
-    await recover(db, lease);
+    history.steps = await recover(context, history.steps);
   }
+  const logged = (step: NewStep) => {
+    history.steps.push(step);
+    history.nextSeq = step.seq + 1;
+  };
   for (;;) {
     signal.throwIfAborted();
     const [pendingCall, ...laterCalls] = nextPendingToolCalls(history.steps, lease.turn);
     if (pendingCall !== undefined) {
-      const { step, question } = await runToolCall(context, pendingCall, history.steps.length + 1);
+      const { step, question } = await runToolCall(context, pendingCall, history.nextSeq);
       if (question === undefined) {
         await checkpoint(db, lease, (tx) => appendStep(tx, step));
-        history.steps.push(step);
+        logged(step);
         continue;
       }
       // The call, the results of the calls it cut off and the question land together.
@@ -74,7 +83,7 @@ export async function runTurn(context: TurnContext): Promise<void> {
     }
 
     const request = buildModelRequest(context, history);
-    const seq = history.steps.length + 1;
+    const seq = history.nextSeq;
     const response = await model.complete(request, {
       signal,
       onTextDelta: draftPublisher(context, seq),
@@ -92,7 +101,7 @@ export async function runTurn(context: TurnContext): Promise<void> {
     };
     if (response.toolCalls.length > 0) {
       await checkpoint(db, lease, (tx) => appendStep(tx, step));
-      history.steps.push(step);
+      logged(step);
       continue;
     }
     await checkpoint(db, lease, async (tx) => {
@@ -125,11 +134,16 @@ function draftPublisher(context: TurnContext, seq: number): (text: string) => Pr
 }
 
 async function loadHistory(db: ExecutionDb, taskId: string): Promise<TaskHistory> {
-  const [messages, steps] = await Promise.all([
+  const [messages, steps, reruns] = await Promise.all([
     listUserVisibleMessages(db, taskId),
     readStepLog(db, taskId),
+    readTurnReruns(db, taskId),
   ]);
-  return { customerMessages: messages.filter((m) => m.role === "customer"), steps };
+  return {
+    customerMessages: messages.filter((m) => m.role === "customer"),
+    steps: keptSteps(steps, reruns),
+    nextSeq: (steps.at(-1)?.seq ?? 0) + 1,
+  };
 }
 
 // The calls of the turn's latest model step that have no tool step yet. Tool steps follow
@@ -193,8 +207,7 @@ function toolStep(
     kind: "tool",
     status: outcome.ok ? "ok" : "error",
     attempt: lease.version,
-    // Tool + parameters, the key under which identical reads are deduplicated.
-    inputHash: canonicalHash({ name: call.name, parameters }),
+    inputHash: toolInputHash(call.name, parameters),
     input: { toolCallId: call.id, name: call.name, arguments: call.arguments },
     // In its stored JSON form, so the live context equals the one rebuilt from the log.
     output: asStoredJson(outcome.ok ? outcome.value : { error: outcome.error }),

@@ -126,6 +126,86 @@ test("the executor drops itself between the two writes and a peer finishes the r
   }
 });
 
+test("a crash after a read passes under turn rerun and under call checkpoint; the rerun repeats the turn's first model call, which the run's model calls and tokens show", async () => {
+  const scenario = await loadScenario(returnOneKettle);
+  const faultPlan = [{ point: "after_read_before_checkpoint" as const, target: "query_order" }];
+
+  const rerun = await runScenario(scenario, environment, {
+    arm: "turn_rerun",
+    faultPlan,
+    watchStream: true,
+  });
+  const checkpointed = await runScenario(scenario, environment, {
+    arm: "call_checkpoint",
+    faultPlan,
+  });
+
+  for (const [result, arm] of [
+    [rerun, "turn_rerun"],
+    [checkpointed, "call_checkpoint"],
+  ] as const) {
+    expect(result).toMatchObject({
+      arm,
+      passed: true,
+      outcome: { actual: "auto_completed", achieved: true },
+      faults: [{ faultPoint: "after_read_before_checkpoint:query_order", fired: true }],
+    });
+    expect(result.assertions).toMatchObject([
+      { passed: true, found: [{ quantity: 1, returnShipment: true }] },
+      { passed: true, found: [] },
+    ]);
+  }
+  // The read crashed in turn 1 after its first model call; the rerun threw that call away.
+  expect(rerun.turnReruns).toMatchObject([
+    { turn: 1, discarded: { modelCalls: 1, toolCalls: 0 }, replanning: "no_confirmation" },
+  ]);
+  expect(checkpointed.turnReruns).toEqual([]);
+  // The repeated call streamed under the new attempt as the step it was then logged as, so the
+  // customer's view dropped the dropped attempt's draft.
+  expect(rerun.stream).toMatchObject({
+    consistent: true,
+    drafts: expect.arrayContaining([
+      expect.objectContaining({ turn: 1, step: 1, attempt: 1, fate: "discarded" }),
+      expect.objectContaining({ turn: 1, step: 2, attempt: 2 }),
+    ]),
+  });
+  // The script's turns make 2 + 1 + 2 + 2 model calls; call checkpoints repeat none of them.
+  expect(checkpointed.modelUsage.modelCalls).toBe(7);
+  expect(rerun.modelUsage.modelCalls).toBe(8);
+  expect(rerun.modelUsage.inputTokens).toBeGreaterThan(checkpointed.modelUsage.inputTokens ?? 0);
+  expect(rerun.modelUsage.outputTokens).toBeGreaterThan(checkpointed.modelUsage.outputTokens ?? 0);
+});
+
+test("a crash between the two writes passes under turn rerun: the rerun keeps the confirmed parameters and the return is written once", async () => {
+  const scenario = await loadScenario(returnOneKettle);
+
+  const result = await runScenario(scenario, environment, {
+    arm: "turn_rerun",
+    faultPlan: [{ point: "after_write_confirmed", target: "create_aftersales" }],
+  });
+
+  expect(result).toMatchObject({
+    arm: "turn_rerun",
+    passed: true,
+    outcome: { actual: "auto_completed", achieved: true },
+    faults: [{ faultPoint: "after_write_confirmed:create_aftersales", fired: true }],
+  });
+  expect(result.assertions).toMatchObject([
+    { passed: true, found: [{ quantity: 1, returnShipment: true }] },
+    { passed: true, found: [] },
+  ]);
+  // Turn 3 wrote after the customer confirmed in it; the order read in turn 1 was not rerun.
+  expect(result.turnReruns).toMatchObject([
+    {
+      turn: 3,
+      discarded: { modelCalls: 1, toolCalls: 0 },
+      inheritedVolatileReads: [{ tool: "query_order" }],
+      replanning: "kept",
+    },
+  ]);
+  expect(result.modelUsage.modelCalls).toBe(8);
+});
+
 test("a run whose planned fault point was never reached does not pass, though the return went through", async () => {
   const scenario = await loadScenario(returnOneKettle);
 
