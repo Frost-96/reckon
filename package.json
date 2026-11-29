@@ -17,6 +17,7 @@
     "lint": "biome ci .",
     "format": "biome check --write .",
     "test": "vitest run",
+    "test:scenarios": "node apps/evaluator/src/scenario-suite.ts",
     "check": "pnpm typecheck && pnpm lint && pnpm db:up && pnpm test"
   },
   "devDependencies": {
