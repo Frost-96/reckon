@@ -1,12 +1,15 @@
 import { parseArgs } from "node:util";
 import {
+  arms,
   connectExecutionDb,
   faultPointNames,
   type PlannedFault,
   parseFaultPointLabel,
 } from "@reckon/kernel";
 import pg from "pg";
+import { z } from "zod";
 import { connectBusinessReader } from "./business-assertions.ts";
+import { type BusinessFaults, businessFaultsSchema } from "./business-faults.ts";
 import { defaultFreezeOptions, describeFreezeChange, verifyFreezeBeforeRun } from "./freeze.ts";
 import { runScenario } from "./run-scenario.ts";
 import { InvalidScenarioError, loadScenario } from "./scenario.ts";
@@ -17,11 +20,18 @@ import { InvalidScenarioError, loadScenario } from "./scenario.ts";
 // Defaults reach a stack started by `docker compose --profile experiment` with the same port
 // variables. Each --fault adds a fault point to the run's fault plan, e.g.
 // --fault after_write_confirmed:create_aftersales (point, then optionally the tool or operation).
+// --unavailable and --response-delay set the business mock's fault modes for the run, e.g.
+// --unavailable writes:2000 (503 for 2 s from the first write) or --response-delay reads:5000:2000
+// (reads arriving within 2 s of the first one are answered 5 s late).
 // --watch-stream follows the task's event stream as the customer's client would and reports the
 // drafts it showed; the run then passes only if the view ended as the written conversation.
 
-const usage = `Usage: pnpm scenario <scenario.json> [--fault <point>[:<target>]]... [--watch-stream]
-Fault points: ${faultPointNames.join(", ")}`;
+const usage = `Usage: pnpm scenario <scenario.json> [--arm <arm>] [--fault <point>[:<target>]]...
+  [--unavailable <scope>:<durationMs>] [--response-delay <scope>:<delayMs>:<durationMs>]
+  [--watch-stream]
+Arms: ${arms.join(", ")}
+Fault points: ${faultPointNames.join(", ")}
+Scopes: reads, writes, all`;
 
 function fail(message: string): never {
   console.error(`${message}\n${usage}`);
@@ -32,7 +42,10 @@ function parseCommandLine() {
   return parseArgs({
     allowPositionals: true,
     options: {
+      arm: { type: "string" },
       fault: { type: "string", multiple: true, default: [] },
+      unavailable: { type: "string" },
+      "response-delay": { type: "string" },
       "watch-stream": { type: "boolean", default: false },
     },
   });
@@ -55,6 +68,29 @@ const faultPlan: PlannedFault[] = args.values.fault.map((label) => {
     return fail(`Unknown fault point ${label}.`);
   }
 });
+
+const parsedArm = z.enum(arms).optional().safeParse(args.values.arm);
+const arm = parsedArm.success ? parsedArm.data : fail(`Unknown arm ${args.values.arm}.`);
+
+// Each flag is colon-separated numbers after the scope.
+function businessFaultsOf(unavailable?: string, responseDelay?: string): BusinessFaults {
+  const fields = (flag: string) => {
+    const [scope, ...numbers] = flag.split(":");
+    return { scope, numbers: numbers.map(Number) };
+  };
+  const faults: Record<string, unknown> = {};
+  if (unavailable !== undefined) {
+    const { scope, numbers } = fields(unavailable);
+    faults.unavailability = { scope, durationMs: numbers[0] };
+  }
+  if (responseDelay !== undefined) {
+    const { scope, numbers } = fields(responseDelay);
+    faults.responseDelay = { scope, delayMs: numbers[0], durationMs: numbers[1] };
+  }
+  const parsed = businessFaultsSchema.safeParse(faults);
+  return parsed.success ? parsed.data : fail(`Invalid business fault: ${parsed.error.message}`);
+}
+const businessFaults = businessFaultsOf(args.values.unavailable, args.values["response-delay"]);
 
 const env = process.env;
 const postgres = `localhost:${env.POSTGRES_PORT ?? "5432"}`;
@@ -97,7 +133,12 @@ try {
       executionDb: connectExecutionDb(executionPool),
       business,
     },
-    { faultPlan, watchStream: args.values["watch-stream"] },
+    {
+      faultPlan,
+      businessFaults,
+      watchStream: args.values["watch-stream"],
+      ...(arm === undefined ? {} : { arm }),
+    },
   );
   console.log(JSON.stringify(result, null, 2));
   process.exitCode = result.passed ? 0 : 1;

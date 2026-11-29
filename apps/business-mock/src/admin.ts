@@ -16,6 +16,7 @@ import {
   returnShipments,
 } from "./db/schema.ts";
 import { parseRequest, timestamp } from "./errors.ts";
+import { responseDelaySchema, unavailabilitySchema } from "./faults.ts";
 
 // The business initial data of a scenario, sent by the evaluator (which never writes the database).
 const fixtureSchema = z.object({
@@ -64,6 +65,9 @@ const configPatchSchema = z
     idempotencyMode: z.enum(idempotencyModes),
     checkFee: z.boolean(),
     processingDelayMs: z.int().nonnegative(),
+    // Fault modes: null switches one off; setting one again starts a fresh window.
+    unavailability: unavailabilitySchema.nullable(),
+    responseDelay: responseDelaySchema.nullable(),
   })
   .partial()
   .strict();
@@ -113,6 +117,14 @@ export function registerAdminRoutes(app: FastifyInstance, db: BusinessDb): void 
         idempotencyMode: patch.idempotencyMode ?? current.idempotencyMode,
         checkFee: patch.checkFee ?? current.checkFee,
         processingDelayMs: patch.processingDelayMs ?? current.processingDelayMs,
+        unavailability:
+          patch.unavailability === undefined
+            ? current.unavailability
+            : patch.unavailability && { ...patch.unavailability, openedAt: null },
+        responseDelay:
+          patch.responseDelay === undefined
+            ? current.responseDelay
+            : patch.responseDelay && { ...patch.responseDelay, openedAt: null },
       };
       await writeMockConfig(tx, config);
       return config;

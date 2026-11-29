@@ -9,6 +9,7 @@ import { hasValidConfirmation } from "./confirmations.ts";
 import type { ExecutionDb } from "./db/database.ts";
 import type { FaultPointHook } from "./fault-points.ts";
 import { checkpoint, type Lease } from "./lease.ts";
+import { backOff, type RetryPolicy, ServiceUnavailableError } from "./retry.ts";
 import { asStoredJson } from "./stored-json.ts";
 import {
   listWriteIntents,
@@ -26,6 +27,8 @@ export interface WriteContext {
   now: () => Date;
   // Δ: how long the business service has to commit a write before it must refuse it.
   writeDeadlineMs: number;
+  // For requests the business service turns away before handling them.
+  retryPolicy: RetryPolicy;
   onFaultPoint: FaultPointHook;
 }
 
@@ -147,36 +150,57 @@ async function write(context: WriteContext, pending: PendingWrite): Promise<Oper
       await checkpoint(db, lease, (tx) => replacePreparedParameters(tx, operationId, parameters));
     }
   }
-  const deadline = new Date(context.now().getTime() + context.writeDeadlineMs);
-  await checkpoint(db, lease, (tx) =>
-    transitionWriteIntent(tx, operationId, { from: "PREPARED", to: "SENT", deadline }),
-  );
-  const outcome = await operation.send({
-    parameters,
-    operationId,
-    deadline,
-    signal: context.signal,
-  });
-  switch (outcome.status) {
-    case "done": {
-      const result = asStoredJson(outcome.result);
-      await checkpoint(db, lease, (tx) =>
-        transitionWriteIntent(tx, operationId, { from: "SENT", to: "CONFIRMED", result }),
-      );
-      await context.onFaultPoint({
-        name: "after_write_confirmed",
-        taskId: lease.taskId,
-        operation: operation.name,
-        operationId,
-      });
-      return { ok: true, result };
-    }
-    case "rejected": {
-      const { error } = outcome;
-      await checkpoint(db, lease, (tx) =>
-        transitionWriteIntent(tx, operationId, { from: "SENT", to: "REJECTED", error }),
-      );
-      return { ok: false, error };
+  return sendWithRetries(context, pending);
+}
+
+// Sends the PREPARED operation until the business service handles it, within the retry policy.
+async function sendWithRetries(
+  context: WriteContext,
+  pending: PendingWrite,
+): Promise<OperationOutcome> {
+  const { db, lease, retryPolicy } = context;
+  const { operation, operationId, parameters } = pending;
+  for (let attempt = 1; ; attempt++) {
+    const deadline = new Date(context.now().getTime() + context.writeDeadlineMs);
+    await checkpoint(db, lease, (tx) =>
+      transitionWriteIntent(tx, operationId, { from: "PREPARED", to: "SENT", deadline }),
+    );
+    const outcome = await operation.send({
+      parameters,
+      operationId,
+      deadline,
+      signal: context.signal,
+    });
+    switch (outcome.status) {
+      case "done": {
+        const result = asStoredJson(outcome.result);
+        await checkpoint(db, lease, (tx) =>
+          transitionWriteIntent(tx, operationId, { from: "SENT", to: "CONFIRMED", result }),
+        );
+        await context.onFaultPoint({
+          name: "after_write_confirmed",
+          taskId: lease.taskId,
+          operation: operation.name,
+          operationId,
+        });
+        return { ok: true, result };
+      }
+      case "rejected": {
+        const { error } = outcome;
+        await checkpoint(db, lease, (tx) =>
+          transitionWriteIntent(tx, operationId, { from: "SENT", to: "REJECTED", error }),
+        );
+        return { ok: false, error };
+      }
+      case "unavailable": {
+        await checkpoint(db, lease, (tx) =>
+          transitionWriteIntent(tx, operationId, { from: "SENT", to: "PREPARED", deadline: null }),
+        );
+        if (attempt >= retryPolicy.maxAttempts) {
+          throw new ServiceUnavailableError(operation.name, attempt, outcome.error);
+        }
+        await backOff(retryPolicy, attempt, context.signal);
+      }
     }
   }
 }

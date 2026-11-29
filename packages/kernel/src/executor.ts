@@ -4,6 +4,8 @@ import type { ExecutionDb } from "./db/database.ts";
 import type { FaultPointHook } from "./fault-points.ts";
 import { claimTask, type Lease, LeaseLostError, renewLease } from "./lease.ts";
 import type { ModelClient } from "./model.ts";
+import { defaultRetryPolicy, type RetryPolicy } from "./retry.ts";
+import { getRun } from "./runs.ts";
 import { createToolRegistry } from "./tool-registry.ts";
 
 // Chooses the model for a claimed task, e.g. the scripted fake its run brings (modelOfRun).
@@ -25,6 +27,9 @@ export interface ExecutorOptions {
   now?: () => Date;
   // Δ, the deadline a write request carries, counted from when it is sent.
   writeDeadlineMs?: number;
+  // For requests the business service turns away or does not answer in time, for tasks outside
+  // any run. A run's tasks follow the run's own policy, so every arm of an experiment shares it.
+  retryPolicy?: RetryPolicy;
   // Called at each named fault point; throwing there drops the turn like a crash.
   onFaultPoint?: FaultPointHook;
   // How long `start` waits before claiming again when nothing was READY.
@@ -68,6 +73,7 @@ export function createExecutor(options: ExecutorOptions): Executor {
         typeof options.model === "function"
           ? await options.model({ taskId: lease.taskId, runId: lease.runId })
           : options.model;
+      const run = lease.runId === null ? undefined : await getRun(options.db, lease.runId);
       await runTurn({
         db: options.db,
         lease,
@@ -77,6 +83,7 @@ export function createExecutor(options: ExecutorOptions): Executor {
         signal: controller.signal,
         now: options.now ?? (() => new Date()),
         writeDeadlineMs: options.writeDeadlineMs ?? 5000,
+        retryPolicy: run?.config.retryPolicy ?? options.retryPolicy ?? defaultRetryPolicy,
         onFaultPoint: options.onFaultPoint ?? (() => {}),
       });
       return { taskId: lease.taskId, result: "waiting_user" };

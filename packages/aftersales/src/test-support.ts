@@ -8,6 +8,7 @@ import {
   listUserVisibleMessages,
   type ModelRequest,
   postCustomerMessage,
+  type RetryPolicy,
   type ScriptedModel,
   type ScriptedStep,
 } from "@reckon/kernel";
@@ -26,9 +27,9 @@ export interface AftersalesUnderTest {
 }
 
 export async function startAftersalesUnderTest(
-  options: { now?: () => Date } = {},
+  options: { now?: () => Date; retryPolicy?: RetryPolicy } = {},
 ): Promise<AftersalesUnderTest> {
-  const mock = await startBusinessMock(options);
+  const mock = await startBusinessMock(options.now === undefined ? {} : { now: options.now });
   await mock.app.listen({ host: "127.0.0.1", port: 0 });
   const businessServiceUrl = `http://127.0.0.1:${(mock.app.server.address() as AddressInfo).port}`;
   const database = await startExecutionTestDatabase();
@@ -41,6 +42,7 @@ export async function startAftersalesUnderTest(
       owner: "executor-1",
       businessPackage: createAftersalesPackage({ businessServiceUrl }),
       model,
+      ...(options.retryPolicy === undefined ? {} : { retryPolicy: options.retryPolicy }),
     });
     await executor.runOnce();
     return model;

@@ -4,6 +4,7 @@ import type { ExecutionDb, ExecutionQueries } from "./db/database.ts";
 import { runs } from "./db/schema.ts";
 import type { ModelForTask } from "./executor.ts";
 import { plannedFaultSchema } from "./fault-points.ts";
+import { retryPolicySchema } from "./retry.ts";
 import { createTurnScriptedModel } from "./scripted-model.ts";
 
 const scriptedToolCall = z
@@ -21,15 +22,29 @@ const scriptedResponse = z
   })
   .strict();
 
+// How a run recovers from a fault (实验组): A turn_rerun, B call_checkpoint, C handoff_on_failure,
+// and the ablations of B without verification or without recheck.
+export const arms = [
+  "turn_rerun",
+  "call_checkpoint",
+  "handoff_on_failure",
+  "no_verify",
+  "no_recheck",
+] as const;
+export type Arm = (typeof arms)[number];
+
 // What the executors serving a run's tasks need to know about the run.
 export const runConfigSchema = z
   .object({
+    arm: z.enum(arms).default("call_checkpoint"),
     // The scripted fake model: per turn, the responses to that turn's model calls in order.
     model: z
       .object({ kind: z.literal("scripted"), turns: z.array(z.array(scriptedResponse)) })
       .strict(),
     // Where the executor serving the run drops itself, each point at most once in the run.
     faultPlan: z.array(plannedFaultSchema).default([]),
+    // For a business service that is briefly unavailable; the same for every arm.
+    retryPolicy: retryPolicySchema.prefault({}),
   })
   .strict();
 

@@ -4,6 +4,7 @@ export {
   defineWriteOperation,
   defineWriteTool,
   type ReadToolDeclaration,
+  type ServiceUnavailable,
   type ToolContext,
   type ToolDeclaration,
   type ToolError,
@@ -55,6 +56,15 @@ export type {
   ModelUsage,
 } from "./model.ts";
 export {
+  defaultRetryPolicy,
+  type RetryPolicy,
+  type RetryPolicyInput,
+  retryPolicySchema,
+  ServiceUnavailableError,
+} from "./retry.ts";
+export {
+  type Arm,
+  arms,
   createRun,
   getRun,
   modelOfRun,

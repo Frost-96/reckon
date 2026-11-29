@@ -16,6 +16,7 @@ import {
   postCustomerMessage,
   readStepLog,
   type ScriptedStep,
+  ServiceUnavailableError,
   type ToolError,
   type WriteIntent,
 } from "./index.ts";
@@ -47,14 +48,24 @@ interface SentWrite {
 interface BookingServiceOptions {
   // Business rejections by operation name.
   rejections?: Record<string, ToolError>;
+  // How many requests of an operation, by name, are turned away (503) before it goes through.
+  unavailable?: Record<string, number>;
   // Runs as a request arrives, before the service answers it.
   onSend?: (operation: string) => Promise<void>;
 }
 
+const serviceUnavailable: ToolError = {
+  code: "SERVICE_UNAVAILABLE",
+  message: "The service is temporarily unavailable; retry later",
+};
+
 // A domain-neutral write service the test controls: holding a room, then issuing a voucher for
 // the hold. It records every request it receives.
-function bookingService({ rejections = {}, onSend }: BookingServiceOptions = {}) {
+function bookingService({ rejections = {}, unavailable = {}, onSend }: BookingServiceOptions = {}) {
   const sent: SentWrite[] = [];
+  // Counts the request just recorded.
+  const turnedAway = (operation: string) =>
+    sent.filter((write) => write.operation === operation).length <= (unavailable[operation] ?? 0);
   const businessPackage: BusinessPackage = {
     systemPrompt: "You book rooms.",
     tools: [
@@ -75,6 +86,9 @@ function bookingService({ rejections = {}, onSend }: BookingServiceOptions = {})
             async send({ parameters, operationId, deadline }) {
               sent.push({ operation: "hold_room", operationId, parameters, deadline });
               await onSend?.("hold_room");
+              if (turnedAway("hold_room")) {
+                return { status: "unavailable", error: serviceUnavailable };
+              }
               const rejection = rejections.hold_room;
               return rejection === undefined
                 ? { status: "done", result: { holdId: `H-${operationId.slice(0, 8)}` } }
@@ -89,6 +103,9 @@ function bookingService({ rejections = {}, onSend }: BookingServiceOptions = {})
             async send({ parameters, operationId, deadline }) {
               sent.push({ operation: "issue_voucher", operationId, parameters, deadline });
               await onSend?.("issue_voucher");
+              if (turnedAway("issue_voucher")) {
+                return { status: "unavailable", error: serviceUnavailable };
+              }
               const rejection = rejections.issue_voucher;
               return rejection === undefined
                 ? { status: "done", result: { voucherId: `V-${operationId.slice(0, 8)}` } }
@@ -306,6 +323,92 @@ test("a business rejection ends the write: the intent is REJECTED and the model 
   expect(sent.map((write) => write.operation)).toEqual(["hold_room"]);
   expect(await listWriteIntents(db, taskId)).toMatchObject([
     { operation: "hold_room", state: "REJECTED", error: rejection },
+  ]);
+});
+
+// Fast enough for tests; the experiment's policy comes from the run config.
+const quickRetries = {
+  maxAttempts: 3,
+  initialBackoffMs: 50,
+  backoffMultiplier: 2,
+  requestTimeoutMs: 1000,
+};
+
+// Timers may fire a millisecond before the wall clock says the wait is over.
+const timerSlackMs = 2;
+
+test("a write turned away with 503 is resent under the same operation ID with a fresh deadline after backing off", async () => {
+  const { sent, businessPackage } = bookingService({ unavailable: { hold_room: 2 } });
+  const taskId = await confirmedTask(businessPackage, booking);
+
+  const { model } = await runTurnWith(
+    businessPackage,
+    [{ toolCalls: [{ name: "book_room", arguments: booking }] }, { content: "Booked." }],
+    { retryPolicy: quickRetries },
+  );
+
+  expect(sent.map((write) => write.operation)).toEqual([
+    "hold_room",
+    "hold_room",
+    "hold_room",
+    "issue_voucher",
+  ]);
+  const [first, second, third] = sent;
+  expect(new Set([first, second, third].map((write) => write?.operationId)).size).toBe(1);
+  // Each attempt carries its own deadline, Δ from when it was sent: 50 ms, then 100 ms apart.
+  const deadlineOf = (write: SentWrite | undefined) => write?.deadline.getTime() ?? Number.NaN;
+  expect(deadlineOf(second) - deadlineOf(first)).toBeGreaterThanOrEqual(50 - timerSlackMs);
+  expect(deadlineOf(third) - deadlineOf(second)).toBeGreaterThanOrEqual(100 - timerSlackMs);
+  // The model sees only the outcome of the call, not the attempts.
+  expect(model.requests).toHaveLength(2);
+  expect(lastToolResult(model.requests[1])).toEqual({
+    hold_room: { holdId: `H-${first?.operationId.slice(0, 8)}` },
+    issue_voucher: { voucherId: `V-${sent[3]?.operationId.slice(0, 8)}` },
+  });
+  expect((await listWriteIntents(db, taskId)).map((intent) => intent.state)).toEqual([
+    "CONFIRMED",
+    "CONFIRMED",
+  ]);
+});
+
+test("a write still turned away at its last attempt fails the turn unsent; after the lease runs out the next holder sends it", async () => {
+  const { sent, businessPackage } = bookingService({ unavailable: { hold_room: 3 } });
+  const taskId = await confirmedTask(businessPackage, booking);
+  const givingUp = createExecutor({
+    db,
+    owner: "executor-1",
+    businessPackage,
+    model: createScriptedModel([{ toolCalls: [{ name: "book_room", arguments: booking }] }]),
+    retryPolicy: quickRetries,
+    ...shortLease,
+  });
+
+  await expect(givingUp.runOnce()).rejects.toThrow(ServiceUnavailableError);
+
+  expect(sent.map((write) => write.operation)).toEqual(["hold_room", "hold_room", "hold_room"]);
+  expect(await listWriteIntents(db, taskId)).toMatchObject([
+    { operation: "hold_room", state: "PREPARED", deadline: null },
+  ]);
+  // Left for its lease to run out, as after a crash.
+  expect(await getTask(db, taskId)).toMatchObject({ state: "RUNNING" });
+
+  await sweepUntilExpired(db, taskId);
+  await runTurnWith(businessPackage, [{ content: "Booked." }], {
+    owner: "executor-2",
+    retryPolicy: quickRetries,
+  });
+
+  expect(sent.map((write) => write.operation)).toEqual([
+    "hold_room",
+    "hold_room",
+    "hold_room",
+    "hold_room",
+    "issue_voucher",
+  ]);
+  expect(new Set(sent.slice(0, 4).map((write) => write.operationId)).size).toBe(1);
+  expect((await listWriteIntents(db, taskId)).map((intent) => intent.state)).toEqual([
+    "CONFIRMED",
+    "CONFIRMED",
   ]);
 });
 

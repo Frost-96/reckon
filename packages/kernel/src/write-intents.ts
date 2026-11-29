@@ -24,7 +24,10 @@ export type WriteIntentTransition =
   // Persisted before the request goes out, with the deadline the request carries.
   | { from: "PREPARED"; to: "SENT"; deadline: Date }
   | { from: "SENT"; to: "CONFIRMED"; result: unknown }
-  | { from: "SENT"; to: "REJECTED"; error: ToolError };
+  | { from: "SENT"; to: "REJECTED"; error: ToolError }
+  // Turned away before being handled (503), so certainly not committed; resent after a backoff
+  // with a new deadline.
+  | { from: "SENT"; to: "PREPARED"; deadline: null };
 
 export async function prepareWriteIntent(
   db: ExecutionQueries,

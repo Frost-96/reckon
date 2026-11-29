@@ -4,6 +4,7 @@ import { registerAdminRoutes } from "./admin.ts";
 import { findAftersales } from "./aftersales.ts";
 import { connectBusinessDb } from "./db/database.ts";
 import { Rejection } from "./errors.ts";
+import { registerFaults } from "./faults.ts";
 import { findAftersalesRules, findOrders } from "./orders.ts";
 import { registerWriteRoutes } from "./writes.ts";
 
@@ -35,6 +36,8 @@ export function buildApp({
     }
     throw error;
   });
+
+  registerFaults(app, db, now);
 
   app.get("/health", async (_request, reply) => {
     try {

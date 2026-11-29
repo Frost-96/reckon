@@ -19,7 +19,7 @@ export interface MessageView {
 
 async function call(
   baseUrl: string,
-  method: "GET" | "POST",
+  method: "GET" | "POST" | "PATCH",
   path: string,
   expectedStatus: number,
   body?: unknown,
@@ -68,4 +68,13 @@ export async function resetBusinessMock(
   input: { seed: string; fixture: unknown },
 ): Promise<void> {
   await call(baseUrl, "POST", "/admin/reset", 204, input);
+}
+
+// Sets switches and fault modes of the business mock; returns its whole config.
+export async function configureBusinessMock(baseUrl: string, patch: unknown): Promise<unknown> {
+  return call(baseUrl, "PATCH", "/admin/config", 200, patch);
+}
+
+export async function readBusinessMockConfig(baseUrl: string): Promise<unknown> {
+  return call(baseUrl, "GET", "/admin/config", 200);
 }
