@@ -1,3 +1,4 @@
+import { canonicalHash } from "@reckon/shared";
 import { asc, eq } from "drizzle-orm";
 import type { ExecutionQueries } from "./db/database.ts";
 import { type stepStatuses, steps } from "./db/schema.ts";
@@ -35,6 +36,12 @@ export interface ToolStep extends StepBase {
 
 export type NewStep = ModelStep | ToolStep;
 export type Step = NewStep & { createdAt: Date };
+
+// A tool step's input hash: tool + parameters (as parsed by the tool's schema), the key under
+// which identical reads are deduplicated.
+export function toolInputHash(tool: string, parameters: unknown): string {
+  return canonicalHash({ name: tool, parameters });
+}
 
 export async function appendStep(db: ExecutionQueries, step: NewStep): Promise<void> {
   await db.insert(steps).values({ ...step, input: step.kind === "tool" ? step.input : null });

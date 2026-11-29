@@ -1,5 +1,12 @@
 import { setTimeout as sleep } from "node:timers/promises";
-import { createRun, type ExecutionDb, type PlannedFault } from "@reckon/kernel";
+import {
+  type Arm,
+  createRun,
+  type ExecutionDb,
+  listTurnReruns,
+  type PlannedFault,
+  type TurnRerun,
+} from "@reckon/kernel";
 import { canonicalJson } from "@reckon/shared";
 import {
   type AssertionResult,
@@ -8,6 +15,7 @@ import {
 } from "./business-assertions.ts";
 import { type DraftRecord, viewOf } from "./customer-view.ts";
 import { type MessageView, resetBusinessMock, taskApi } from "./http.ts";
+import { type ModelUsageReport, reportModelUsage } from "./model-usage.ts";
 import { type FaultReport, reportFaults } from "./recovery-timings.ts";
 import { businessFixture, type OutcomeCategory, type Scenario } from "./scenario.ts";
 import { type Conversation, converse } from "./simulated-user.ts";
@@ -26,10 +34,12 @@ export interface ScenarioEnvironment {
   turnTimeoutMs?: number;
 }
 
-// How this run of the scenario is disturbed.
+// How this run of the scenario is disturbed, how it recovers and what is watched.
 export interface RunOptions {
   // Where the executor serving the run drops itself, each point at most once.
   faultPlan?: PlannedFault[];
+  // The run config's default (call_checkpoint) when not given.
+  arm?: Arm;
   // Follow the task's event stream as the customer's client would, and judge what it showed.
   watchStream?: boolean;
 }
@@ -44,6 +54,7 @@ export interface StreamReport {
 export interface ScenarioResult {
   scenario: string;
   runId: string;
+  arm: Arm;
   // The expected end category was reached, every business assertion holds, every planned fault
   // fired (a run that was never disturbed proves nothing about recovery), and a watched stream
   // ended consistent.
@@ -52,6 +63,11 @@ export interface ScenarioResult {
   conversation: Conversation;
   assertions: AssertionResult[];
   faults: FaultReport[];
+  modelUsage: ModelUsageReport;
+  // Turn rerun arm only: each rerun, what it repeated, the earlier-turn volatile reads it relied
+  // on without a recheck, and whether its replanned write kept the confirmed parameters
+  // (the replanning deviation rate is deviated / (kept + deviated) over runs).
+  turnReruns: TurnRerun[];
   // Only when the stream was watched.
   stream?: StreamReport;
 }
@@ -69,7 +85,11 @@ export async function runScenario(
   });
   const run = await createRun(environment.executionDb, {
     scenario: scenario.name,
-    config: { model: { kind: "scripted", turns: scenario.model.turns }, faultPlan },
+    config: {
+      model: { kind: "scripted", turns: scenario.model.turns },
+      faultPlan,
+      ...(options.arm === undefined ? {} : { arm: options.arm }),
+    },
   });
   const watched: { stream?: TaskStream } = {};
   let conversation: Conversation;
@@ -104,6 +124,7 @@ export async function runScenario(
   return {
     scenario: scenario.name,
     runId: run.id,
+    arm: run.config.arm,
     passed:
       achieved &&
       assertions.every((result) => result.passed) &&
@@ -113,6 +134,8 @@ export async function runScenario(
     conversation,
     assertions,
     faults,
+    modelUsage: await reportModelUsage(environment.executionDb, run.id),
+    turnReruns: await listTurnReruns(environment.executionDb, conversation.taskId),
     ...(stream === undefined ? {} : { stream }),
   };
 }

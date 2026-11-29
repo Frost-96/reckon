@@ -36,6 +36,7 @@ export {
   verifyFreeze,
   verifyFreezeBeforeRun,
 } from "./freeze.ts";
+export { type ModelUsageReport, reportModelUsage } from "./model-usage.ts";
 export { type FaultReport, type RecoveryTimings, reportFaults } from "./recovery-timings.ts";
 export {
   type RunOptions,

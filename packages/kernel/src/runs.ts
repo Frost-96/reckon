@@ -21,6 +21,19 @@ const scriptedResponse = z
   })
   .strict();
 
+// How a run's tasks recover after a takeover (实验组): turn_rerun (A) reruns the interrupted turn
+// from its start; call_checkpoint (B) goes on from the last logged step; handoff_on_failure (C)
+// verifies and hands off; no_verify and no_recheck are B without verification or recheck.
+export const arms = [
+  "turn_rerun",
+  "call_checkpoint",
+  "handoff_on_failure",
+  "no_verify",
+  "no_recheck",
+] as const;
+
+export type Arm = (typeof arms)[number];
+
 // What the executors serving a run's tasks need to know about the run.
 export const runConfigSchema = z
   .object({
@@ -30,6 +43,9 @@ export const runConfigSchema = z
       .strict(),
     // Where the executor serving the run drops itself, each point at most once in the run.
     faultPlan: z.array(plannedFaultSchema).default([]),
+    // The only setting that differs between arms: the model, prompt, tools and executor settings
+    // (retries, budget) are the same whichever arm a run is in.
+    arm: z.enum(arms).default("call_checkpoint"),
   })
   .strict();
 
@@ -69,6 +85,12 @@ export async function createRun(
 export async function getRun(db: ExecutionQueries, runId: string): Promise<Run | undefined> {
   const [run] = await db.select().from(runs).where(eq(runs.id, runId));
   return run === undefined ? undefined : { ...run, config: runConfigSchema.parse(run.config) };
+}
+
+// The arm a task recovers under. A task outside any run recovers from call checkpoints.
+export async function armOfRun(db: ExecutionQueries, runId: string | null): Promise<Arm> {
+  const run = runId === null ? undefined : await getRun(db, runId);
+  return run?.config.arm ?? "call_checkpoint";
 }
 
 // The model each task's run brings. A task outside any run has none, so it cannot be served.

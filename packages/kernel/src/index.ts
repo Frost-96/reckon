@@ -55,6 +55,9 @@ export type {
   ModelUsage,
 } from "./model.ts";
 export {
+  type Arm,
+  armOfRun,
+  arms,
   createRun,
   getRun,
   modelOfRun,
@@ -106,6 +109,7 @@ export {
   type UserVisibleMessage,
 } from "./tasks.ts";
 export { modelToolDefinitions } from "./tool-registry.ts";
+export { type InheritedRead, listTurnReruns, type TurnRerun } from "./turn-reruns.ts";
 export {
   createWatchdog,
   type ExpiredLease,

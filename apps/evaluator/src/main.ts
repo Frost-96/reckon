@@ -1,5 +1,7 @@
 import { parseArgs } from "node:util";
 import {
+  type Arm,
+  arms,
   connectExecutionDb,
   faultPointNames,
   type PlannedFault,
@@ -19,8 +21,10 @@ import { InvalidScenarioError, loadScenario } from "./scenario.ts";
 // --fault after_write_confirmed:create_aftersales (point, then optionally the tool or operation).
 // --watch-stream follows the task's event stream as the customer's client would and reports the
 // drafts it showed; the run then passes only if the view ended as the written conversation.
+// --arm picks how the run recovers (default call_checkpoint).
 
-const usage = `Usage: pnpm scenario <scenario.json> [--fault <point>[:<target>]]... [--watch-stream]
+const usage = `Usage: pnpm scenario <scenario.json> [--arm <arm>] [--fault <point>[:<target>]]... [--watch-stream]
+Arms: ${arms.join(", ")}
 Fault points: ${faultPointNames.join(", ")}`;
 
 function fail(message: string): never {
@@ -33,6 +37,7 @@ function parseCommandLine() {
     allowPositionals: true,
     options: {
       fault: { type: "string", multiple: true, default: [] },
+      arm: { type: "string" },
       "watch-stream": { type: "boolean", default: false },
     },
   });
@@ -55,6 +60,11 @@ const faultPlan: PlannedFault[] = args.values.fault.map((label) => {
     return fail(`Unknown fault point ${label}.`);
   }
 });
+const armOption = args.values.arm;
+const arm: Arm | undefined =
+  armOption === undefined
+    ? undefined
+    : (arms.find((known) => known === armOption) ?? fail(`Unknown arm ${armOption}.`));
 
 const env = process.env;
 const postgres = `localhost:${env.POSTGRES_PORT ?? "5432"}`;
@@ -97,7 +107,11 @@ try {
       executionDb: connectExecutionDb(executionPool),
       business,
     },
-    { faultPlan, watchStream: args.values["watch-stream"] },
+    {
+      faultPlan,
+      watchStream: args.values["watch-stream"],
+      ...(arm === undefined ? {} : { arm }),
+    },
   );
   console.log(JSON.stringify(result, null, 2));
   process.exitCode = result.passed ? 0 : 1;

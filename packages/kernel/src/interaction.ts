@@ -47,6 +47,8 @@ export const askUser = defineInteractionTool({
   },
 });
 
+export const requestConfirmationName = "request_confirmation";
+
 // Offered once the business package has write tools: the customer confirms the normalized
 // parameters of one write tool, and only then may that tool write with them.
 export function requestConfirmation(writeTools: readonly WriteToolDeclaration[]): InteractionTool {
@@ -62,7 +64,7 @@ export function requestConfirmation(writeTools: readonly WriteToolDeclaration[])
   }
   return defineInteractionTool({
     kind: "interaction",
-    name: "request_confirmation",
+    name: requestConfirmationName,
     description:
       "调用写工具之前，请顾客确认这组参数，然后结束本轮、等待顾客确认。参数一变，原确认即失效。",
     parameters: rest.length === 0 ? first : z.discriminatedUnion("tool", [first, ...rest]),
