@@ -84,6 +84,9 @@ async function startExecutor(
     pollIntervalMs: 20,
     leaseSeconds: 0.5,
     heartbeatIntervalMs: 100,
+    // Short, so verifying a write whose response was lost waits a fraction of a second.
+    writeDeadlineMs: 300,
+    verificationMarginMs: 200,
     onFaultPoint: faultPlanOfRun({
       db,
       owner,

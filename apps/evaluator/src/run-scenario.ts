@@ -4,9 +4,11 @@ import {
   createRun,
   type ExecutionDb,
   listTurnReruns,
+  listWriteIntents,
   type PlannedFault,
   type RetryPolicyInput,
   type TurnRerun,
+  type WriteIntentState,
 } from "@reckon/kernel";
 import { canonicalJson } from "@reckon/shared";
 import {
@@ -80,6 +82,9 @@ export interface ScenarioResult {
   // on without a recheck, and whether its replanned write kept the confirmed parameters
   // (the replanning deviation rate is deviated / (kept + deviated) over runs).
   turnReruns: TurnRerun[];
+  // Where each write operation of the task ended: e.g. VERIFIED_DONE where verification found a
+  // write whose response was lost, CONFIRMED where it was answered (also when sent again).
+  writeIntents: { operation: string; state: WriteIntentState }[];
   // Only when the stream was watched.
   stream?: StreamReport;
 }
@@ -157,6 +162,9 @@ export async function runScenario(
     businessFaults: businessFaultReports,
     modelUsage: await reportModelUsage(environment.executionDb, run.id),
     turnReruns: await listTurnReruns(environment.executionDb, conversation.taskId),
+    writeIntents: (await listWriteIntents(environment.executionDb, conversation.taskId)).map(
+      ({ operation, state }) => ({ operation, state }),
+    ),
     ...(stream === undefined ? {} : { stream }),
   };
 }
@@ -178,8 +186,14 @@ async function judgeStream(stream: TaskStream, written: MessageView[]): Promise<
   };
 }
 
-// Only "auto_completed" can be told apart so far: reconfirmed, stopped and handed_off need the
-// dispositions and handoffs the kernel does not record yet.
+// reconfirmed and stopped cannot be told apart yet: they need the dispositions the kernel does
+// not record yet.
 function outcomeOf(conversation: Conversation): OutcomeCategory | null {
-  return conversation.ended === "script_completed" ? "auto_completed" : null;
+  if (conversation.ended === "script_completed") {
+    return "auto_completed";
+  }
+  if (conversation.ended === "task_ended" && conversation.taskState === "HANDED_OFF") {
+    return "handed_off";
+  }
+  return null;
 }

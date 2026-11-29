@@ -497,6 +497,45 @@ test("a peer whose verification cannot tell hands the task off instead of resumi
   ]);
 });
 
+test("under turn_rerun the peer verifies the unanswered write before the turn starts over, and the rerun reuses it", async () => {
+  let taskId = "";
+  let lastEventAtVerification: string | undefined;
+  const service = bookingService({
+    delivery: lostHold,
+    async onVerify() {
+      lastEventAtVerification = (await listLeaseEvents(db, taskId)).at(-1)?.kind;
+    },
+  });
+  taskId = await confirmedTask(service.businessPackage, { arm: "turn_rerun" });
+  const dropped = droppingAt("after_unknown");
+  await expect(
+    runTurnWith(service.businessPackage, [book], {
+      ...shortLease,
+      ...quickDeadline,
+      onFaultPoint: dropped.onFaultPoint,
+    }),
+  ).rejects.toThrow(dropped.crash);
+  await sweepUntilExpired(db, taskId);
+
+  const { model, outcome } = await runTurnWith(
+    service.businessPackage,
+    [book, { content: "Booked." }],
+    { ...quickDeadline, owner: "executor-2" },
+  );
+
+  expect(outcome).toEqual({ taskId, result: "waiting_user" });
+  expect(service.verifications).toMatchObject([{ operation: "hold_room" }]);
+  expect(lastEventAtVerification).toBe("rebuilt");
+  // Started over: the first request ends with the customer's message, not a tool result.
+  expect(model.requests).toHaveLength(2);
+  expect(model.requests[0]?.messages.at(-1)).toMatchObject({ role: "user" });
+  expect(service.sent.map((write) => write.operation)).toEqual(["hold_room", "issue_voucher"]);
+  expect((await listWriteIntents(db, taskId)).map((intent) => intent.state)).toEqual([
+    "VERIFIED_DONE",
+    "CONFIRMED",
+  ]);
+});
+
 // So long that waiting for it would time the test out.
 const longDeadline = { writeDeadlineMs: 60_000, verificationMarginMs: 2000 };
 
