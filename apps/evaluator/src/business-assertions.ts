@@ -22,7 +22,8 @@ export interface FoundAftersales {
   status: string;
   returnFeeCents: number;
   clientRef: string | null;
-  returnShipment: boolean;
+  // Counted, so a duplicate shows instead of passing for "has one".
+  returnShipments: number;
 }
 
 export interface AssertionResult {
@@ -32,7 +33,16 @@ export interface AssertionResult {
   found: FoundAftersales[];
 }
 
-const checkedFields = ["quantity", "returnFeeCents", "status", "returnShipment"] as const;
+const checkedFields = ["quantity", "returnFeeCents", "status"] as const;
+
+// `returnShipment` asks for exactly one return shipment (true) or none (false).
+function shipmentFailure(record: FoundAftersales, wanted: boolean | undefined): string | undefined {
+  const expected = wanted === undefined ? undefined : wanted ? 1 : 0;
+  if (expected === undefined || record.returnShipments === expected) {
+    return undefined;
+  }
+  return `${record.id}: has ${record.returnShipments} return shipments, expected ${expected === 1 ? "exactly 1" : "none"}`;
+}
 
 async function checkAftersales(
   db: NodePgDatabase,
@@ -46,10 +56,12 @@ async function checkAftersales(
       status: aftersalesOrders.status,
       returnFeeCents: aftersalesOrders.returnFeeCents,
       clientRef: aftersalesOrders.clientRef,
-      returnShipmentId: returnShipments.id,
+      returnShipments: db.$count(
+        returnShipments,
+        eq(returnShipments.aftersalesId, aftersalesOrders.id),
+      ),
     })
     .from(aftersalesOrders)
-    .leftJoin(returnShipments, eq(returnShipments.aftersalesId, aftersalesOrders.id))
     .where(
       and(
         eq(aftersalesOrders.orderId, assertion.orderId),
@@ -57,12 +69,7 @@ async function checkAftersales(
       ),
     )
     .orderBy(asc(aftersalesOrders.createdAt), asc(aftersalesOrders.id));
-  const found = rows
-    .filter((record) => assertion.includeSeeded || !seededIds.has(record.id))
-    .map(({ returnShipmentId, ...record }) => ({
-      ...record,
-      returnShipment: returnShipmentId !== null,
-    }));
+  const found = rows.filter((record) => assertion.includeSeeded || !seededIds.has(record.id));
   const failures: string[] = [];
   if (found.length !== assertion.count) {
     failures.push(`expected ${assertion.count} aftersales orders, found ${found.length}`);
@@ -73,6 +80,10 @@ async function checkAftersales(
       if (expected !== undefined && record[field] !== expected) {
         failures.push(`${record.id}: ${field} is ${record[field]}, expected ${expected}`);
       }
+    }
+    const shipments = shipmentFailure(record, assertion.returnShipment);
+    if (shipments !== undefined) {
+      failures.push(shipments);
     }
   }
   return { assertion, passed: failures.length === 0, failures, found };

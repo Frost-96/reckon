@@ -91,6 +91,7 @@ const aftersalesAssertion = z
     quantity: z.int().positive().optional(),
     returnFeeCents: z.int().nonnegative().optional(),
     status: z.enum(aftersalesStatuses).optional(),
+    // Exactly one return shipment (true) or none (false); a duplicate fails it.
     returnShipment: z.boolean().optional(),
   })
   .strict();

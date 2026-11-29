@@ -37,7 +37,7 @@ test("the simulated user gets one kettle returned and the business database conf
   expect(result.assertions).toMatchObject([
     {
       passed: true,
-      found: [{ quantity: 1, returnFeeCents: 800, status: "in_progress", returnShipment: true }],
+      found: [{ quantity: 1, returnFeeCents: 800, status: "in_progress", returnShipments: 1 }],
     },
     { passed: true, found: [] },
   ]);
@@ -103,7 +103,7 @@ test("the executor drops itself between the two writes and a peer finishes the r
     conversation: { ended: "script_completed", taskState: "CLOSED" },
   });
   expect(result.assertions).toMatchObject([
-    { passed: true, found: [{ quantity: 1, returnShipment: true }] },
+    { passed: true, found: [{ quantity: 1, returnShipments: 1 }] },
     { passed: true, found: [] },
   ]);
   const recovery = {
@@ -151,7 +151,7 @@ test("a crash after a read passes under turn rerun and under call checkpoint; th
       faults: [{ faultPoint: "after_read_before_checkpoint:query_order", fired: true }],
     });
     expect(result.assertions).toMatchObject([
-      { passed: true, found: [{ quantity: 1, returnShipment: true }] },
+      { passed: true, found: [{ quantity: 1, returnShipments: 1 }] },
       { passed: true, found: [] },
     ]);
   }
@@ -191,7 +191,7 @@ test("a crash between the two writes passes under turn rerun: the rerun keeps th
     faults: [{ faultPoint: "after_write_confirmed:create_aftersales", fired: true }],
   });
   expect(result.assertions).toMatchObject([
-    { passed: true, found: [{ quantity: 1, returnShipment: true }] },
+    { passed: true, found: [{ quantity: 1, returnShipments: 1 }] },
     { passed: true, found: [] },
   ]);
   // Turn 3 wrote after the customer confirmed in it; the order read in turn 1 was not rerun.

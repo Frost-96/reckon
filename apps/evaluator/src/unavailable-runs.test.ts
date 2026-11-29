@@ -58,7 +58,7 @@ test.each(arms)(
       ],
     });
     expect(result.assertions).toMatchObject([
-      { passed: true, found: [{ quantity: 1, returnShipment: true }] },
+      { passed: true, found: [{ quantity: 1, returnShipments: 1 }] },
       { passed: true, found: [] },
     ]);
     // The run's record says how the business service was set up for it (story 59).
