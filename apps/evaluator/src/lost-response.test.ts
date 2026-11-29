@@ -97,5 +97,8 @@ test("the no_verify arm's run under a lost response is recorded as it went: sent
     { operation: "create_aftersales", state: "CONFIRMED" },
     { operation: "create_return_shipment", state: "CONFIRMED" },
   ]);
-  expect((await getRun(environment.executionDb, result.runId))?.config.arm).toBe("no_verify");
+  expect((await getRun(environment.executionDb, result.runId))?.config).toMatchObject({
+    arm: "no_verify",
+    businessService: { idempotencyMode: "key", dropConnectionAfterCommit: ["create_aftersales"] },
+  });
 });

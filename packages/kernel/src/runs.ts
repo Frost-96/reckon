@@ -49,6 +49,9 @@ export const runConfigSchema = z
     // The only setting that differs between arms: the model, prompt, tools and executor settings
     // (retries, budget) are the same whichever arm a run is in.
     arm: z.enum(arms).default("call_checkpoint"),
+    // How the run's business service was set up (its mode and fault settings), in its own terms.
+    // Recorded with the run; no executor reads it.
+    businessService: z.record(z.string(), z.unknown()).optional(),
   })
   .strict();
 
