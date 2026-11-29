@@ -39,8 +39,8 @@ async function present(
 ): Promise<TaskEvent | undefined> {
   switch (notification.kind) {
     case "draft": {
-      const { turn, step, attempt, index, text } = notification;
-      return { event: "draft", data: { turn, step, attempt, index, text } };
+      const { turn, stepSeq, attempt, index, text } = notification;
+      return { event: "draft", data: { turn, stepSeq, attempt, index, text } };
     }
     case "message": {
       const message = await getUserVisibleMessage(db, notification);
@@ -147,7 +147,7 @@ export function createTaskEventHub(
 }
 
 // GET /tasks/:taskId/events: a server-sent event stream of what happens to the task from now on.
-// `draft`: a text fragment of a model call in progress {turn, step, attempt, index, text}.
+// `draft`: a text fragment of a model call in progress {turn, stepSeq, attempt, index, text}.
 // `message`: a message written to the conversation, as GET /tasks/:taskId/messages shows it.
 export function registerTaskEventRoutes(
   app: FastifyInstance,

@@ -71,7 +71,7 @@ test("the agent's reply goes out as draft fragments carrying task, step and atte
 
   await executor([{ content: "您好，请问是哪一笔订单？" }]).runOnce();
 
-  const draft = { kind: "draft", taskId, turn: 1, step: 1, attempt: 1 };
+  const draft = { kind: "draft", taskId, turn: 1, stepSeq: 1, attempt: 1 };
   await vi.waitFor(() =>
     expect(notificationsOf(taskId)).toEqual([
       { kind: "message", taskId, turn: 1, seq: 0 },
@@ -106,7 +106,7 @@ test("while the reply is still streaming only drafts are out: neither its step n
 
   await vi.waitFor(() =>
     expect(draftsOf(taskId)).toEqual([
-      { kind: "draft", taskId, turn: 1, step: 1, attempt: 1, index: 0, text: "您好，请" },
+      { kind: "draft", taskId, turn: 1, stepSeq: 1, attempt: 1, index: 0, text: "您好，请" },
     ]),
   );
   expect(await readStepLog(db, taskId)).toEqual([]);
@@ -140,7 +140,7 @@ test("a crash mid-stream leaves only drafts behind; the peer calls the model aga
   const peer = executor([{ content: reply }], { owner: "executor-2" });
   expect(await peer.runOnce()).toEqual({ taskId, result: "waiting_user" });
 
-  const draft = { kind: "draft", taskId, turn: 1, step: 1 };
+  const draft = { kind: "draft", taskId, turn: 1, stepSeq: 1 };
   await vi.waitFor(() =>
     expect(notificationsOf(taskId)).toEqual([
       { kind: "message", taskId, turn: 1, seq: 0 },

@@ -117,7 +117,8 @@ export {
   type UserVisibleMessage,
 } from "./tasks.ts";
 export { modelToolDefinitions } from "./tool-registry.ts";
-export { type InheritedRead, listTurnReruns, type TurnRerun } from "./turn-reruns.ts";
+export { listTurnReruns, type Replanning, type TurnRerun } from "./turn-rerun-report.ts";
+export type { InheritedRead } from "./turn-reruns.ts";
 export {
   createWatchdog,
   type ExpiredLease,

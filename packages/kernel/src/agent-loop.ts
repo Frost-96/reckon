@@ -139,7 +139,7 @@ export async function runTurn(context: TurnContext): Promise<TurnEnd> {
 // Pushes the text of the model call that will be logged as step `seq` as it streams in.
 function draftPublisher(context: TurnContext, seq: number): (text: string) => Promise<void> {
   const { db, lease } = context;
-  const draft = { taskId: lease.taskId, turn: lease.turn, step: seq, attempt: lease.version };
+  const draft = { taskId: lease.taskId, turn: lease.turn, stepSeq: seq, attempt: lease.version };
   let index = 0;
   return async (text) => {
     await notifyTask(db, { kind: "draft", ...draft, index, text });

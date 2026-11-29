@@ -4,7 +4,7 @@ import type { MessageView } from "./http.ts";
 export interface DraftEvent {
   turn: number;
   // The seq the call's step will take once the call is complete.
-  step: number;
+  stepSeq: number;
   // The lease version the call runs under; a takeover calls the model again under a new one.
   attempt: number;
   index: number;
@@ -29,7 +29,7 @@ export type DraftFate =
 
 export interface DraftRecord {
   turn: number;
-  step: number;
+  stepSeq: number;
   attempt: number;
   text: string;
   fate: DraftFate;
@@ -51,7 +51,7 @@ export function viewOf(events: readonly StreamEvent[]): CustomerView {
   const drafts: DraftRecord[] = [];
   let draft: DraftRecord | null = null;
   let latestAttempt = 0;
-  // Steps up to the latest agent message are written; a late draft of one is stale.
+  // Steps up to the latest agent message's seq are written; a late draft of one is stale.
   let writtenUpTo = 0;
   for (const { event, data } of events) {
     if (event === "message") {
@@ -61,17 +61,19 @@ export function viewOf(events: readonly StreamEvent[]): CustomerView {
       }
       if (data.role === "agent") {
         writtenUpTo = Math.max(writtenUpTo, data.seq);
-        if (draft !== null && draft.step <= data.seq) {
+        if (draft !== null && draft.stepSeq <= data.seq) {
           draft.fate = "replaced";
           draft = null;
         }
       }
       continue;
     }
-    if (data.attempt < latestAttempt || data.step <= writtenUpTo) {
+    if (data.attempt < latestAttempt || data.stepSeq <= writtenUpTo) {
       const ignored = drafts.findLast(
         (record) =>
-          record.fate === "ignored" && record.step === data.step && record.attempt === data.attempt,
+          record.fate === "ignored" &&
+          record.stepSeq === data.stepSeq &&
+          record.attempt === data.attempt,
       );
       if (ignored === undefined) {
         drafts.push({ ...pick(data), fate: "ignored" });
@@ -81,7 +83,7 @@ export function viewOf(events: readonly StreamEvent[]): CustomerView {
       continue;
     }
     latestAttempt = data.attempt;
-    if (draft !== null && draft.step === data.step && draft.attempt === data.attempt) {
+    if (draft !== null && draft.stepSeq === data.stepSeq && draft.attempt === data.attempt) {
       draft.text += data.text;
       continue;
     }
@@ -95,6 +97,6 @@ export function viewOf(events: readonly StreamEvent[]): CustomerView {
   return { messages: ordered, draft, drafts };
 }
 
-function pick({ turn, step, attempt, text }: DraftEvent) {
-  return { turn, step, attempt, text };
+function pick({ turn, stepSeq, attempt, text }: DraftEvent) {
+  return { turn, stepSeq, attempt, text };
 }
