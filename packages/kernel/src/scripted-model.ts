@@ -1,9 +1,11 @@
+import { canonicalJson } from "@reckon/shared";
 import type {
   ModelCallOptions,
   ModelClient,
   ModelRequest,
   ModelResponse,
   ModelToolCall,
+  ModelUsage,
 } from "./model.ts";
 
 export interface ScriptedToolCall {
@@ -44,7 +46,7 @@ export function createScriptedModel(script: readonly ScriptedStep[]): ScriptedMo
         throw new Error(`Scripted model has no response for request #${index + 1}`);
       }
       const scripted = typeof step === "function" ? await step(request, options) : step;
-      return stream(scripted, `call_${index + 1}`, options);
+      return stream(request, scripted, `call_${index + 1}`, options);
     },
   };
 }
@@ -66,12 +68,13 @@ export function createTurnScriptedModel(
       if (scripted === undefined) {
         throw new Error(`Scripted model has no response for call ${call} of turn ${turn}`);
       }
-      return stream(scripted, `call_${turn}_${call}`, options);
+      return stream(request, scripted, `call_${turn}_${call}`, options);
     },
   };
 }
 
 async function stream(
+  request: ModelRequest,
   scripted: ScriptedResponse,
   callIdPrefix: string,
   options: ModelCallOptions,
@@ -81,7 +84,21 @@ async function stream(
     await options.onTextDelta?.(fragment);
   }
   options.signal?.throwIfAborted();
-  return toResponse(scripted, callIdPrefix);
+  const response = toResponse(scripted, callIdPrefix);
+  return { ...response, usage: estimatedUsage(request, response) };
+}
+
+const charactersPerToken = 4;
+
+// Stands in for the token counts a real model reports, so arms can be compared by tokens with
+// the fake too: one token per four characters of the canonical request and reply. It grows with
+// the context, and the same request always costs the same.
+function estimatedUsage(request: ModelRequest, response: ModelResponse): ModelUsage {
+  const tokens = (json: string) => Math.ceil(Array.from(json).length / charactersPerToken);
+  return {
+    inputTokens: tokens(canonicalJson(request)),
+    outputTokens: tokens(canonicalJson(response)),
+  };
 }
 
 const fragmentLength = 4;

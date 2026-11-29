@@ -1,11 +1,39 @@
 import { canonicalHash } from "@reckon/shared";
-import { and, eq, ne, sql } from "drizzle-orm";
+import { and, asc, desc, eq, ne, sql } from "drizzle-orm";
 import type { ExecutionQueries } from "./db/database.ts";
 import { confirmations } from "./db/schema.ts";
+
+export type Confirmation = typeof confirmations.$inferSelect;
 
 // Binds a confirmation to the write tool and its normalized parameters.
 function confirmationHash(tool: string, parameters: unknown): string {
   return canonicalHash({ tool, parameters });
+}
+
+export async function listConfirmations(
+  db: ExecutionQueries,
+  taskId: string,
+): Promise<Confirmation[]> {
+  return db
+    .select()
+    .from(confirmations)
+    .where(eq(confirmations.taskId, taskId))
+    .orderBy(asc(confirmations.seq));
+}
+
+// The confirmation the customer gave and nothing has invalidated since, if any. A new request
+// invalidates the earlier ones, so there is at most one.
+export async function customerConfirmation(
+  db: ExecutionQueries,
+  taskId: string,
+): Promise<Confirmation | undefined> {
+  const [confirmed] = await db
+    .select()
+    .from(confirmations)
+    .where(and(eq(confirmations.taskId, taskId), eq(confirmations.status, "CONFIRMED")))
+    .orderBy(desc(confirmations.seq))
+    .limit(1);
+  return confirmed;
 }
 
 export async function hasValidConfirmation(

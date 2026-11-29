@@ -3,6 +3,7 @@ import {
   bigint,
   boolean,
   check,
+  foreignKey,
   index,
   integer,
   jsonb,
@@ -180,6 +181,35 @@ export const confirmations = pgTable(
     updatedAt: timestamptz().notNull().defaultNow(),
   },
   (t) => [primaryKey({ columns: [t.taskId, t.seq] })],
+);
+
+// Each time a holder under the turn_rerun arm took over and started the interrupted turn over.
+// The turn's steps of earlier attempts (attempt < version) stay in the log but leave the context.
+export const turnReruns = pgTable(
+  "turn_reruns",
+  {
+    taskId: uuid()
+      .notNull()
+      .references(() => tasks.id),
+    // The lease that reran the turn.
+    version: integer().notNull(),
+    turn: integer().notNull(),
+    // The confirmation the customer had given when the rerun began, if any: the parameters a
+    // replanned write should keep.
+    confirmationSeq: integer(),
+    // Volatile reads of earlier turns ({seq, tool}) the rerun kept in its context without running
+    // them again: this arm rechecks nothing, the business service's checks are what is left.
+    inheritedVolatileReads: jsonb().notNull(),
+    at: timestamptz().notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.taskId, t.version] }),
+    foreignKey({
+      name: "turn_reruns_confirmation_fkey",
+      columns: [t.taskId, t.confirmationSeq],
+      foreignColumns: [confirmations.taskId, confirmations.seq],
+    }),
+  ],
 );
 
 // One per write operation, keyed by its operation ID.

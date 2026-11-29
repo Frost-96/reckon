@@ -25,6 +25,7 @@ import { InvalidScenarioError, loadScenario } from "./scenario.ts";
 // (reads arriving within 2 s of the first one are answered 5 s late).
 // --watch-stream follows the task's event stream as the customer's client would and reports the
 // drafts it showed; the run then passes only if the view ended as the written conversation.
+// --arm picks how the run recovers (default call_checkpoint).
 
 const usage = `Usage: pnpm scenario <scenario.json> [--arm <arm>] [--fault <point>[:<target>]]...
   [--unavailable <scope>:<durationMs>] [--response-delay <scope>:<delayMs>:<durationMs>]
@@ -68,7 +69,6 @@ const faultPlan: PlannedFault[] = args.values.fault.map((label) => {
     return fail(`Unknown fault point ${label}.`);
   }
 });
-
 const parsedArm = z.enum(arms).optional().safeParse(args.values.arm);
 const arm = parsedArm.success ? parsedArm.data : fail(`Unknown arm ${args.values.arm}.`);
 
