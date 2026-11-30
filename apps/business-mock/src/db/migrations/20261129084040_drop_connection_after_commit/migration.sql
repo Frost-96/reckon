@@ -1,0 +1,1 @@
+ALTER TABLE "mock_config" ADD COLUMN "drop_connection_after_commit" text[] DEFAULT '{}'::text[] NOT NULL;

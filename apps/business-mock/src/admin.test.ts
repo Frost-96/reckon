@@ -79,9 +79,14 @@ test("reset wipes earlier writes and frees their idempotency keys", async () => 
   expect(reused.statusCode).toBe(201);
 });
 
-test("reset restores the default idempotency mode and switches", async () => {
+test("reset restores the default idempotency mode and switches, with every fault mode off", async () => {
   await mock.reset("seed-1");
-  await mock.configure({ checkFee: false, processingDelayMs: 250 });
+  await mock.configure({
+    checkFee: false,
+    processingDelayMs: 250,
+    unavailability: { scope: "writes", durationMs: 1_000 },
+    responseDelay: { scope: "reads", delayMs: 100, durationMs: 1_000 },
+  });
 
   await mock.reset("seed-2");
   const config = await mock.app.inject({ method: "GET", url: "/admin/config" });
@@ -91,6 +96,9 @@ test("reset restores the default idempotency mode and switches", async () => {
     idempotencyMode: "key",
     checkFee: true,
     processingDelayMs: 0,
+    dropConnectionAfterCommit: [],
+    unavailability: null,
+    responseDelay: null,
   });
 });
 

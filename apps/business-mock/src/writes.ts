@@ -168,6 +168,12 @@ function idempotencyKeyOf(request: FastifyRequest): string | undefined {
 }
 
 function sendOutcome(reply: FastifyReply, outcome: WriteOutcome): FastifyReply {
+  if (outcome.dropConnection) {
+    // The write is committed; the client gets no answer, as when a response is lost.
+    reply.hijack();
+    reply.raw.socket?.destroy();
+    return reply;
+  }
   if (outcome.replayed) {
     reply.header("idempotent-replayed", "true");
   }

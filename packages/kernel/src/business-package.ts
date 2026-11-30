@@ -1,0 +1,152 @@
+import type { z } from "zod";
+
+// What a business package plugs into the kernel. The kernel knows nothing about the business
+// beyond these declarations.
+
+export type Volatility = "stable" | "volatile";
+
+export interface ToolContext {
+  taskId: string;
+  customerId: string;
+  signal: AbortSignal;
+}
+
+export interface ToolError {
+  code: string;
+  message: string;
+  // For a write tool: the write operation the error is about.
+  operation?: string;
+}
+
+// An error outcome is passed to the model as a structured error, not thrown.
+export type ToolOutcome = { ok: true; value: unknown } | { ok: false; error: ToolError };
+
+// The business service turned the request away before handling it (e.g. HTTP 503), so nothing
+// happened: the kernel retries it under the run's retry policy.
+export interface ServiceUnavailable {
+  status: "unavailable";
+  error: ToolError;
+}
+
+export interface ReadToolDeclaration<Parameters extends z.ZodType = z.ZodType> {
+  kind: "read";
+  name: string;
+  description: string;
+  parameters: Parameters;
+  // Of the most volatile part of the result; a tool is not split to separate volatilities.
+  volatility: Volatility;
+  // The kernel aborts `context.signal` when the attempt runs past the retry policy's timeout,
+  // and then retries; so does it after ServiceUnavailable.
+  run(
+    parameters: z.output<Parameters>,
+    context: ToolContext,
+  ): Promise<ToolOutcome | ServiceUnavailable>;
+}
+
+export interface WriteRequest<Parameters = unknown> {
+  // This operation's own parameters, exactly as its write intent records them.
+  parameters: Parameters;
+  operationId: string;
+  // Business (logical) time after which the business service must not commit the write.
+  deadline: Date;
+  signal: AbortSignal;
+}
+
+export type WriteOutcome =
+  // Committed, by this request or by an earlier one with the same operation ID.
+  | { status: "done"; result: unknown }
+  // A business rule refused it; nothing was committed.
+  | { status: "rejected"; error: ToolError }
+  // Refused: the operation ID already stands for a write with other parameters. What took
+  // effect is not what this request asks for, so no automatic step can settle it.
+  | { status: "parameter_mismatch"; error: ToolError }
+  // No answer came, e.g. the connection dropped: the write may or may not have taken effect.
+  | { status: "unknown" }
+  | ServiceUnavailable;
+
+export interface VerificationRequest<Parameters = unknown> {
+  // The operation's parameters as its write intent records them.
+  parameters: Parameters;
+  operationId: string;
+  signal: AbortSignal;
+}
+
+export type VerificationOutcome =
+  // It took effect. The result is what the write returned, or would have returned.
+  | { status: "done"; result: unknown }
+  // It did not, and as its deadline has passed it never will.
+  | { status: "absent" }
+  // The business service could not tell, e.g. it did not answer.
+  | { status: "inconclusive" };
+
+export interface WriteOperationContext {
+  customerId: string;
+  // Results of the operations before this one, in order.
+  earlier: readonly unknown[];
+}
+
+export interface WriteOperationDeclaration<ToolParameters = unknown, Parameters = unknown> {
+  // The operation type, part of its operation ID.
+  name: string;
+  // This operation's own parameters, a JSON value: recorded in its intent and sent as recorded.
+  parameters(tool: ToolParameters, context: WriteOperationContext): Parameters;
+  send(request: WriteRequest<Parameters>): Promise<WriteOutcome>;
+  // Whether the write with this operation ID took effect. Asked only once the business service
+  // can no longer commit it (past its deadline and a margin), so that "absent" is final.
+  verify(request: VerificationRequest<Parameters>): Promise<VerificationOutcome>;
+}
+
+// One call writes through its operations in order, under one confirmation (ADR 0003).
+export interface WriteToolDeclaration<Parameters extends z.ZodType = z.ZodType> {
+  kind: "write";
+  name: string;
+  description: string;
+  parameters: Parameters;
+  // Brings parsed parameters to their one written form, e.g. collapsing whitespace: what the
+  // customer confirms, the confirmation binds, and operation IDs and write intents are made
+  // from. The parsed parameters as they are by default.
+  normalize?(parameters: z.output<Parameters>): z.output<Parameters>;
+  // Whether a call needs the customer's confirmation of its normalized parameters first;
+  // true by default.
+  requiresConfirmation?: boolean;
+  // What the first operation acts on. With the task and the operation type it derives that
+  // operation's ID; each later operation's ID derives from the one before it.
+  identity(parameters: z.output<Parameters>): unknown;
+  operations: readonly WriteOperationDeclaration<z.output<Parameters>>[];
+}
+
+export type ToolDeclaration = ReadToolDeclaration | WriteToolDeclaration;
+
+// A write tool's parameters as parsed by its schema, in their normalized form.
+export function normalizedParameters(tool: WriteToolDeclaration, parsed: unknown): unknown {
+  return tool.normalize === undefined ? parsed : tool.normalize(parsed);
+}
+
+export function requiresConfirmation(tool: WriteToolDeclaration): boolean {
+  return tool.requiresConfirmation ?? true;
+}
+
+export interface BusinessPackage {
+  systemPrompt: string;
+  tools: readonly ToolDeclaration[];
+}
+
+// Keeps the parameter type of `run` tied to the schema at the declaration site.
+export function defineReadTool<Parameters extends z.ZodType>(
+  declaration: ReadToolDeclaration<Parameters>,
+): ToolDeclaration {
+  return declaration;
+}
+
+export function defineWriteTool<Parameters extends z.ZodType>(
+  declaration: WriteToolDeclaration<Parameters>,
+): ToolDeclaration {
+  return declaration;
+}
+
+// Keeps the parameter type of `send` tied to what `parameters` produces.
+export function defineWriteOperation<ToolParameters, Parameters>(
+  declaration: WriteOperationDeclaration<ToolParameters, Parameters>,
+): WriteOperationDeclaration<ToolParameters> {
+  return declaration;
+}

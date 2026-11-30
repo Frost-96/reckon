@@ -1,0 +1,212 @@
+{
+  "type": "diff",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "70ff0643-4980-4a11-8733-b3ed8e267b93",
+  "prevIds": ["fe312f4d-bd44-47d9-be7a-6dd40120b60d"],
+  "footprints": [
+    {
+      "statementType": "create_table",
+      "statementTarget": ["table", "public", "turn_reruns"],
+      "writes": [
+        "s|tbl|public.turn_reruns",
+        "n|tbl|public.turn_reruns",
+        "e|tbl|public.turn_reruns",
+        "n|rel|public.turn_reruns",
+        "n|type|public.turn_reruns",
+        "n|rel|public.turn_reruns_pkey"
+      ],
+      "reads": ["n|sch|public"]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": ["table", "public", "turn_reruns"],
+      "writes": [
+        "s|fk|public.turn_reruns.turn_reruns_task_id_tasks_id_fkey",
+        "n|fk|public.turn_reruns.turn_reruns_task_id_tasks_id_fkey",
+        "e|fk|public.turn_reruns.turn_reruns_task_id_tasks_id_fkey",
+        "n|con|public.turn_reruns.turn_reruns_task_id_tasks_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.turn_reruns",
+        "n|sch|public",
+        "n|tbl|public.tasks",
+        "n|sch|public",
+        "n|col|public.turn_reruns.task_id",
+        "n|col|public.tasks.id",
+        "e|uniqueness|public.tasks.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": ["table", "public", "turn_reruns"],
+      "writes": [
+        "s|fk|public.turn_reruns.turn_reruns_confirmation_fkey",
+        "n|fk|public.turn_reruns.turn_reruns_confirmation_fkey",
+        "e|fk|public.turn_reruns.turn_reruns_confirmation_fkey",
+        "n|con|public.turn_reruns.turn_reruns_confirmation_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.turn_reruns",
+        "n|sch|public",
+        "n|tbl|public.confirmations",
+        "n|sch|public",
+        "n|col|public.turn_reruns.task_id",
+        "n|col|public.turn_reruns.confirmation_seq",
+        "n|col|public.confirmations.task_id",
+        "n|col|public.confirmations.seq",
+        "e|uniqueness|public.confirmations.seq.task_id"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "turn_reruns",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "turn_reruns",
+        "name": "task_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "turn_reruns",
+        "name": "version",
+        "type": "integer",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "turn_reruns",
+        "name": "turn",
+        "type": "integer",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "turn_reruns",
+        "name": "confirmation_seq",
+        "type": "integer",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "turn_reruns",
+        "name": "inherited_volatile_reads",
+        "type": "jsonb",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "turn_reruns",
+        "name": "at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "turn_reruns",
+        "name": "turn_reruns_task_id_tasks_id_fkey",
+        "nameExplicit": false,
+        "columns": ["task_id"],
+        "schemaTo": "public",
+        "tableTo": "tasks",
+        "columnsTo": ["id"],
+        "onUpdate": "NO ACTION",
+        "onDelete": "NO ACTION",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "turn_reruns",
+        "name": "turn_reruns_confirmation_fkey",
+        "nameExplicit": true,
+        "columns": ["task_id", "confirmation_seq"],
+        "schemaTo": "public",
+        "tableTo": "confirmations",
+        "columnsTo": ["task_id", "seq"],
+        "onUpdate": "NO ACTION",
+        "onDelete": "NO ACTION",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "turn_reruns",
+        "name": "turn_reruns_pkey",
+        "columns": ["task_id", "version"],
+        "nameExplicit": false,
+        "entityType": "pks"
+      }
+    }
+  ]
+}
