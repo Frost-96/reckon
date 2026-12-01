@@ -11,6 +11,7 @@ const businessReaderPassword = encodeURIComponent(
 export default defineConfig({
   test: {
     include: ["{packages,apps}/*/src/**/*.test.ts"],
+    globalSetup: ["./vitest.global-setup.ts"],
     env: {
       POSTGRES_ADMIN_URL: `postgres://postgres:${postgresPassword}@localhost:${postgresPort}/postgres`,
       EXECUTION_DATABASE_URL: `postgres://execution:${executionPassword}@localhost:${postgresPort}/execution`,

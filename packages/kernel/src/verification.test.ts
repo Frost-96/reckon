@@ -192,9 +192,11 @@ test("verification that cannot tell is asked again after a pause, and its later 
   expect(outcome).toEqual({ taskId, result: "waiting_user" });
   const [cannotTell, answered] = service.verifications;
   expect(service.verifications).toHaveLength(2);
+  // The pause is 100ms, but the timestamps are whole milliseconds of the wall clock and a timer
+  // may fire a millisecond early, so the gap can measure 99ms. 90 still shows the pause happened.
   expect(
     (answered?.at.getTime() ?? 0) - (cannotTell?.at.getTime() ?? Infinity),
-  ).toBeGreaterThanOrEqual(100);
+  ).toBeGreaterThanOrEqual(90);
   expect(service.sent.map((write) => write.operation)).toEqual(["hold_room", "issue_voucher"]);
   expect((await listWriteIntents(db, taskId)).map((intent) => intent.state)).toEqual([
     "VERIFIED_DONE",

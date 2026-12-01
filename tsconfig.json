@@ -23,6 +23,7 @@
     "apps/*/drizzle.config.ts",
     "packages/*/drizzle.config.ts",
     "scripts",
-    "vitest.config.ts"
+    "vitest.config.ts",
+    "vitest.global-setup.ts"
   ]
 }
