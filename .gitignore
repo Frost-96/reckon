@@ -29,3 +29,5 @@ desktop.ini
 *.swp
 *.swo
 *~
+
+test-results/

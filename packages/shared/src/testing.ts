@@ -7,6 +7,31 @@ export interface TestDatabase {
   drop(): Promise<void>;
 }
 
+// Fails fast, before any test file runs, when the database at `adminUrl` cannot be reached: a
+// stopped Docker would otherwise show up as a connection error in every test file.
+export async function assertPostgresReachable(adminUrl: string): Promise<void> {
+  const client = new pg.Client({ connectionString: adminUrl, connectionTimeoutMillis: 5000 });
+  try {
+    await client.connect();
+    await client.query("SELECT 1");
+  } catch (error) {
+    const { host } = new URL(adminUrl);
+    // Connecting to `localhost` tries every address it resolves to, and fails with an
+    // AggregateError whose message is empty.
+    const reason =
+      error instanceof AggregateError
+        ? error.errors.map((cause) => String(cause?.message ?? cause)).join("; ")
+        : error instanceof Error
+          ? error.message
+          : String(error);
+    throw new Error(
+      `PostgreSQL at ${host} is not reachable (${reason}). Start Docker, then run \`pnpm db:up\`.`,
+    );
+  } finally {
+    await client.end().catch(() => {});
+  }
+}
+
 // Creates a fresh database owned by the role in `roleUrl`, so each test file gets its own.
 // Needs POSTGRES_ADMIN_URL (a superuser) because the application roles cannot create databases.
 export async function createTestDatabase(roleUrl: string): Promise<TestDatabase> {
