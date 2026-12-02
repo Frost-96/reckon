@@ -131,29 +131,39 @@ test("an order refunded between the two writes hands the task off", async () => 
   });
 });
 
-test("the write whose response was lost is not taken for a conflicting application by the recheck", async () => {
-  const result = await runScenario(await scenario("lost-response-own-application"), environment, {
-    faultPlan: [{ point: "after_unknown", target: "create_aftersales" }],
-    businessFaults: { dropConnectionAfterCommit: ["create_aftersales"] },
-  });
+// The aftersales order whose response was lost uses up the line: the recheck sees it in the
+// application list and the line at nothing returnable, and tells it is the task's own by its
+// client ref, also under no_verify, where its intent is still UNKNOWN at the recheck.
+test.each([
+  ["call_checkpoint", "VERIFIED_DONE"],
+  ["no_verify", "CONFIRMED"],
+] as const)(
+  "the write whose response was lost is taken for neither a conflicting application nor a used-up line by the recheck (%s)",
+  async (arm, created) => {
+    const result = await runScenario(await scenario("lost-response-own-application"), environment, {
+      arm,
+      faultPlan: [{ point: "after_unknown", target: "create_aftersales" }],
+      businessFaults: { dropConnectionAfterCommit: ["create_aftersales"] },
+    });
 
-  expect(result).toMatchObject({
-    passed: true,
-    outcome: { expected: "auto_completed", actual: "auto_completed" },
-    rechecks: [
-      {
-        reads: 3,
-        changed: ["query_order", "query_aftersales"],
-        disposition: "continue",
-        reason: null,
-      },
-    ],
-    writeIntents: [
-      { operation: "create_aftersales", state: "VERIFIED_DONE" },
-      { operation: "create_return_shipment", state: "CONFIRMED" },
-    ],
-  });
-});
+    expect(result).toMatchObject({
+      passed: true,
+      outcome: { expected: "auto_completed", actual: "auto_completed" },
+      rechecks: [
+        {
+          reads: 3,
+          changed: ["query_order", "query_aftersales"],
+          disposition: "continue",
+          reason: null,
+        },
+      ],
+      writeIntents: [
+        { operation: "create_aftersales", state: created },
+        { operation: "create_return_shipment", state: "CONFIRMED" },
+      ],
+    });
+  },
+);
 
 test("a run whose business changes never came during a fault proves nothing and does not pass", async () => {
   const result = await runScenario(await scenario("order-refunded-during-fault"), environment);

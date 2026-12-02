@@ -1,6 +1,6 @@
 {
   "name": "lost-response-own-application",
-  "description": "专项用例：创建售后单已提交但响应丢失，执行进程随即崩溃。接管后核验找到这张售后单；复查看到它出现在售后申请列表里、并占用了可退数量，按客户端参考号认作本任务自己的写入，不当作冲突申请，退货照常完成。故障计划：after_unknown:create_aftersales，并对 create_aftersales 设置提交后断开连接。",
+  "description": "专项用例：创建售后单已提交但响应丢失，执行进程随即崩溃。电水壶只买了 1 件，这张售后单用尽了它的可退数量。接管后复查看到它出现在售后申请列表里、可退数量降为 0，按客户端参考号认作本任务自己的写入，不当作冲突申请，也不当作可退数量用尽而停止，退货照常完成；去掉核验组中写入意图仍为 UNKNOWN 时同样如此。故障计划：after_unknown:create_aftersales，并对 create_aftersales 设置提交后断开连接。",
   "seed": "lost-response-own-application",
   "business": {
     "policy": {
@@ -17,7 +17,7 @@
           {
             "id": "L1",
             "productName": "电水壶",
-            "quantity": 2
+            "quantity": 1
           },
           {
             "id": "L2",

@@ -1,9 +1,9 @@
 import type {
-  AssessedWrite,
   AssessInput,
   Disposition,
   ReadChange,
   ToolError,
+  WriteIntentState,
 } from "@reckon/kernel";
 import { z } from "zod";
 
@@ -18,10 +18,14 @@ import { z } from "zod";
 // - continue: anything else, e.g. a change to another order, or the fee after the aftersales order
 //   was created (ADR 0006).
 // The task's own writes are told by their client ref, the operation ID they were sent with
-// (ADR 0005): an aftersales order whose response was lost is not another party's application, and
-// what the task's own writes claim of a line still counts as returnable for it.
+// (ADR 0005), whatever their intents say (no_verify leaves a lost response UNKNOWN): an aftersales
+// order whose response was lost is not another party's application, it counts as in effect, and
+// what the task's own orders claim of a line still counts as returnable for it.
+// Before the customer confirmed anything, the task's concern is the orders it looked up by number.
 
-const tookEffect: ReadonlySet<string> = new Set(["CONFIRMED", "VERIFIED_DONE"]);
+const inEffect: ReadonlySet<WriteIntentState> = new Set(["CONFIRMED", "VERIFIED_DONE"]);
+// Aftersales orders in these statuses use up the line's returnable quantity.
+const claiming: ReadonlySet<string> = new Set(["in_progress", "completed"]);
 
 const orderView = z.looseObject({
   id: z.string(),
@@ -41,8 +45,10 @@ const aftersalesResult = z.looseObject({
       id: z.string(),
       orderId: z.string(),
       lineId: z.string(),
+      quantity: z.int(),
       status: z.string(),
       clientRef: z.string().nullable(),
+      returnShipment: z.looseObject({ clientRef: z.string() }).nullable().optional(),
     }),
   ),
 });
@@ -86,47 +92,89 @@ export function assessAftersales(input: AssessInput): Disposition {
     : { kind: "reconfirm", reason: reconfirm.reason };
 }
 
+// One of the task's own aftersales orders, known to exist.
+interface OwnAftersales {
+  orderId: string;
+  lineId: string;
+  quantity: number;
+}
+
 class TaskFacts {
   readonly subject: Subject | undefined;
   readonly ownRefs: ReadonlySet<string>;
   readonly anyWriteInEffect: boolean;
-  private readonly createdAftersales: AssessedWrite[];
+  // By client ref: seen in a reread application list, or created by an intent known in effect.
+  private readonly ownAftersales = new Map<string, OwnAftersales>();
 
-  constructor({ writeIntents, confirmation }: AssessInput) {
+  constructor({ writeIntents, confirmation, changes }: AssessInput) {
     const confirmed = confirmation?.tool === "submit_return" ? confirmation.parameters : undefined;
     const creating = writeIntents.find((intent) => intent.operation === "create_aftersales");
     this.subject = subjectSchema.safeParse(confirmed ?? creating?.parameters).data;
     this.ownRefs = new Set(writeIntents.map((intent) => intent.operationId));
-    this.anyWriteInEffect = writeIntents.some((intent) => tookEffect.has(intent.state));
-    this.createdAftersales = writeIntents.filter(
-      (intent) => intent.operation === "create_aftersales" && tookEffect.has(intent.state),
+    let ownShipmentSeen = false;
+    for (const change of changes) {
+      if (change.tool !== "query_aftersales") {
+        continue;
+      }
+      for (const record of aftersalesResult.safeParse(change.after).data?.aftersales ?? []) {
+        if (this.isOwn(record.clientRef) && claiming.has(record.status)) {
+          this.ownAftersales.set(record.clientRef, record);
+        }
+        ownShipmentSeen ||= this.isOwn(record.returnShipment?.clientRef);
+      }
+    }
+    for (const intent of writeIntents) {
+      const written = subjectSchema.safeParse(intent.parameters).data;
+      if (
+        intent.operation === "create_aftersales" &&
+        inEffect.has(intent.state) &&
+        written !== undefined &&
+        !this.ownAftersales.has(intent.operationId)
+      ) {
+        this.ownAftersales.set(intent.operationId, { ...written, quantity: written.quantity ?? 0 });
+      }
+    }
+    this.anyWriteInEffect =
+      ownShipmentSeen ||
+      this.ownAftersales.size > 0 ||
+      writeIntents.some((intent) => inEffect.has(intent.state));
+  }
+
+  isOwn(clientRef: string | null | undefined): clientRef is string {
+    return typeof clientRef === "string" && this.ownRefs.has(clientRef);
+  }
+
+  // The confirmed order; before any confirmation, the one the change's read named by number.
+  concernsOrder(orderId: string, change: ReadChange): boolean {
+    return this.subject === undefined
+      ? orderNamedBy(change) === orderId
+      : this.subject.orderId === orderId;
+  }
+
+  concernsLine(orderId: string, lineId: string, change: ReadChange): boolean {
+    return (
+      this.concernsOrder(orderId, change) &&
+      (this.subject === undefined || this.subject.lineId === lineId)
     );
-  }
-
-  // Without a subject, before the customer confirmed anything, every order the task looked at
-  // may be the one it is about.
-  concernsOrder(orderId: string): boolean {
-    return this.subject === undefined || this.subject.orderId === orderId;
-  }
-
-  concernsLine(orderId: string, lineId: string): boolean {
-    return this.concernsOrder(orderId) && (this.subject?.lineId ?? lineId) === lineId;
   }
 
   // The quantity of the line the task's own aftersales orders claim, which the business service
   // no longer counts as returnable.
   ownClaim(orderId: string, lineId: string): number {
-    return this.createdAftersales
-      .map((intent) => subjectSchema.safeParse(intent.parameters).data)
-      .filter((written) => written?.orderId === orderId && written.lineId === lineId)
-      .reduce((sum, written) => sum + (written?.quantity ?? 0), 0);
+    return [...this.ownAftersales.values()]
+      .filter((own) => own.orderId === orderId && own.lineId === lineId)
+      .reduce((sum, own) => sum + own.quantity, 0);
   }
 
   aftersalesCreated(orderId: string): boolean {
-    return this.createdAftersales.some(
-      (intent) => subjectSchema.safeParse(intent.parameters).data?.orderId === orderId,
-    );
+    return [...this.ownAftersales.values()].some((own) => own.orderId === orderId);
   }
+}
+
+const namedOrder = z.looseObject({ orderId: z.string() });
+
+function orderNamedBy(change: ReadChange): string | undefined {
+  return namedOrder.safeParse(change.parameters).data?.orderId;
 }
 
 function findingsOf(change: ReadChange, facts: TaskFacts): Finding[] {
@@ -148,20 +196,23 @@ function orderFindings(change: ReadChange, facts: TaskFacts): Finding[] {
   );
   const findings: Finding[] = [];
   for (const order of orderResult.safeParse(change.after).data ?? []) {
-    if (!facts.concernsOrder(order.id)) {
+    if (!facts.concernsOrder(order.id, change)) {
       continue;
     }
     if (order.status === "refunded" && before.get(order.id)?.status !== "refunded") {
       findings.push(stop("ORDER_REFUNDED", `订单 ${order.id} 已退款`));
       continue;
     }
+    const linesBefore = new Map(before.get(order.id)?.lines.map((line) => [line.id, line]));
     for (const line of order.lines) {
-      if (!facts.concernsLine(order.id, line.id)) {
+      if (!facts.concernsLine(order.id, line.id, change)) {
         continue;
       }
       const returnable = line.returnableQuantity + facts.ownClaim(order.id, line.id);
+      const returnableBefore = linesBefore.get(line.id)?.returnableQuantity ?? 0;
       const confirmed = facts.subject?.quantity;
-      if (returnable === 0) {
+      // Used up by this change: a line that had nothing left before is nothing new.
+      if (returnable === 0 && returnableBefore > 0) {
         findings.push(
           stop("NOTHING_RETURNABLE", `订单 ${order.id} 商品行 ${line.id} 的可退数量已降为 0`),
         );
@@ -190,7 +241,7 @@ function aftersalesFindings(change: ReadChange, facts: TaskFacts): Finding[] {
       record.status === "in_progress" &&
       !inProgressBefore.has(record.id) &&
       (record.clientRef === null || !facts.ownRefs.has(record.clientRef)) &&
-      facts.concernsLine(record.orderId, record.lineId),
+      facts.concernsLine(record.orderId, record.lineId, change),
   );
   return conflicting === undefined
     ? []
@@ -205,7 +256,7 @@ function aftersalesFindings(change: ReadChange, facts: TaskFacts): Finding[] {
 function rulesFindings(change: ReadChange, facts: TaskFacts): Finding[] {
   const before = rulesResult.safeParse(change.before).data;
   const after = rulesResult.safeParse(change.after).data;
-  if (before === undefined || after === undefined || !facts.concernsOrder(after.orderId)) {
+  if (before === undefined || after === undefined || !facts.concernsOrder(after.orderId, change)) {
     return [];
   }
   if (before.withinReturnWindow && !after.withinReturnWindow) {

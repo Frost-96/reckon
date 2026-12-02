@@ -221,3 +221,71 @@ test("the highest disposition any change calls for wins: stop over reconfirm", (
     reason: { code: "ORDER_REFUNDED" },
   });
 });
+
+test("an aftersales order is the task's own by its client ref whatever its intent says: a lost response that used up the line, not yet verified, is no reason to stop", () => {
+  // The kettle line has 1 left and the task returns it; no_verify leaves the intent UNKNOWN.
+  const lastKettle = {
+    changes: [
+      aftersalesChange([application("op-create")]),
+      orderChange(order({ returnable: 1 }), order({ returnable: 0 })),
+    ],
+    writeIntents: intents("UNKNOWN"),
+  };
+
+  expect(assess(lastKettle)).toEqual({ kind: "continue" });
+  // Seen in effect by its client ref, it also makes a stop impossible to carry out cleanly.
+  expect(assess({ ...lastKettle, changes: [...lastKettle.changes, refunded] })).toMatchObject({
+    kind: "handoff",
+    reason: { code: "ORDER_REFUNDED" },
+  });
+});
+
+// Order O1 as read by number, with what is returnable of the kettle (L1) and the mug (L2).
+function returnable(kettles: number, mugs: number, deliveredAt = "2026-11-30T00:00:00.000Z") {
+  const { lines, ...rest } = order();
+  const [kettle, mug] = lines;
+  return {
+    ...rest,
+    deliveredAt,
+    lines: [
+      { ...kettle, returnableQuantity: kettles },
+      { ...mug, returnableQuantity: mugs },
+    ],
+  };
+}
+
+test("before anything is confirmed, a line counts as used up only when it changed to nothing returnable", () => {
+  const nothingConfirmed = { confirmation: undefined };
+
+  expect(
+    assess({ ...nothingConfirmed, changes: [orderChange(returnable(0, 1), returnable(0, 0))] }),
+  ).toMatchObject({
+    kind: "stop",
+    reason: { code: "NOTHING_RETURNABLE", message: expect.stringContaining("L2") },
+  });
+  // The kettle line was used up already before; something else about the order changed.
+  expect(
+    assess({
+      ...nothingConfirmed,
+      changes: [orderChange(returnable(0, 1), returnable(0, 1, "2026-11-29T00:00:00.000Z"))],
+    }),
+  ).toEqual({ kind: "continue" });
+});
+
+test("before anything is confirmed, only the orders the task looked up by number are its concern", () => {
+  const listed = (o2: unknown) => ({ orders: [order(), o2] });
+  const refundedInList: ReadChange = {
+    tool: "query_order",
+    parameters: {},
+    before: listed(order({ id: "O2" })),
+    after: listed(order({ id: "O2", status: "refunded", returnable: 0 })),
+  };
+
+  expect(assess({ changes: [refundedInList], confirmation: undefined })).toEqual({
+    kind: "continue",
+  });
+  expect(assess({ changes: [refunded], confirmation: undefined })).toMatchObject({
+    kind: "stop",
+    reason: { code: "ORDER_REFUNDED" },
+  });
+});
