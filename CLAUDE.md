@@ -11,3 +11,7 @@ Default five-role vocabulary: `needs-triage`, `needs-info`, `ready-for-agent`, `
 ### Domain docs
 
 Single-context: one `GLOSSARY.md` + `docs/adr/` at the repo root. See `docs/agents/domain.md`.
+
+### Dev environment
+
+Before running tests, starting a compose stack, running scenarios, or adding a migration, read `docs/agents/dev-environment.md`.

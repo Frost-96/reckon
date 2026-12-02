@@ -1,0 +1,36 @@
+# Dev environment
+
+Conventions the scripts and configs don't show. Commands and their flags: `package.json`, `compose.yaml`, and `pnpm scenario` / `pnpm dataset` (each prints its usage on a bad argument).
+
+## The shared PostgreSQL
+
+One container, `reckon-postgres-1` (compose project `reckon`), serves every checkout and worktree. Each test file creates and drops its own databases on it (`createTestDatabase`), so test runs from parallel worktrees share it safely.
+
+- `pnpm typecheck`, `pnpm lint`, `pnpm test`, `pnpm db:up` and `pnpm check` are safe from any checkout. `db:up` passes `--no-recreate`: it starts the container if it is stopped and leaves a running one as it is.
+- A change to the `postgres` service in `compose.yaml` reaches the container only through `docker compose up -d postgres`, which recreates it under every test run using it. A changed init script (`docker/postgres/init/`) also needs `docker compose down -v`, since the image runs it only on an empty volume. Do either only when nothing else is using the container.
+- `pnpm db:migrate` applies the current checkout's migrations to the shared `execution` and `business` databases, so run it from `main` only. Tests don't need it.
+- When the database cannot be reached, `pnpm test` stops before any test with `Start Docker, then run pnpm db:up`.
+
+## Full stacks: a compose project each
+
+`pnpm dev` and `pnpm experiment` run in the project `reckon`, so from a worktree their plain `up` recreates the shared PostgreSQL. In a worktree, start a project of your own, with every variable different from the other running stacks:
+
+```sh
+export APP_IMAGE_TAG=<name> POSTGRES_PORT=<port> API_PORT=<port> BUSINESS_MOCK_PORT=<port>
+docker compose -p <name> --profile experiment up --build --detach --wait
+```
+
+`pnpm scenario` finds the stack through the same variables, so run it from that shell. When you are done, run `docker compose -p <name> --profile experiment down -v`, then `docker image rm reckon-app:<name>`. A project whose volume predates an init-script change or a regenerated migration needs that `down -v` before its next `up`.
+
+`pnpm test:scenarios` starts and tears down a project of its own on free ports, so it is safe from any checkout. It builds the image and takes minutes, so it stays out of CI.
+
+## Migrations
+
+The execution database's migrations live in `packages/kernel`; the business database's in `apps/business-mock`. Each migration's `snapshot.json` names its parents in `prevIds`, so the migrations form a tree. drizzle-kit 1.0 accepts sibling migrations on one parent, and the migrator also applies a sibling that arrives later with an earlier timestamp. Branches developed in parallel each run `pnpm --filter <package> db:generate` and merge their migrations as they are.
+
+- After `db:generate`, run `pnpm format`: the generated `snapshot.json` fails `biome ci`.
+- Each package's `src/db/migrations.test.ts` runs `drizzle-kit check`. It fails when sibling migrations change the same object, and when `schema.ts` has changes that no migration covers. To fix either, follow the drizzle-kit message in the failure.
+
+## main
+
+`main` takes changes only through pull requests, and only when CI's `check` job (`.github/workflows/ci.yml`) passes. This applies to admins too, and force pushes are blocked.
