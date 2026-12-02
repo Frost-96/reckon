@@ -105,6 +105,11 @@ const outcomeWasUnknown: ToolError = {
   message: "这个写操作没有收到应答，已核验并转人工",
 };
 
+const writeCancelled: ToolError = {
+  code: "WRITE_CANCELLED",
+  message: "恢复时复查发现业务条件已变化，处置为停止：这个写操作已作废，不会再提交",
+};
+
 interface PendingWrite {
   tool: string;
   operation: WriteOperationDeclaration;
@@ -201,6 +206,8 @@ async function write(context: WriteContext, pending: PendingWrite): Promise<Oper
           throw new Error(`Write intent ${operationId} was handed off without a reason`);
         }
         return { ok: false, error: intent.error, handOff: true };
+      case "CANCELLED":
+        return { ok: false, error: writeCancelled };
       default:
         throw new Error(
           `Write intent ${operationId} is ${intent.state}; resuming it is not supported yet`,

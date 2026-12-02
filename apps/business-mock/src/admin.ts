@@ -1,6 +1,7 @@
-import { sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
+import { type BusinessChange, businessChangesRequestSchema } from "./business-changes.ts";
 import {
   defaultMockConfig,
   type FaultWindow,
@@ -8,7 +9,7 @@ import {
   readMockConfig,
   writeMockConfig,
 } from "./config.ts";
-import type { BusinessDb } from "./db/database.ts";
+import type { BusinessDb, BusinessTx } from "./db/database.ts";
 import {
   aftersalesOrders,
   aftersalesPolicy,
@@ -20,7 +21,8 @@ import {
   orders,
   returnShipments,
 } from "./db/schema.ts";
-import { parseRequest, timestamp } from "./errors.ts";
+import { parseRequest, Rejection, timestamp } from "./errors.ts";
+import { readPolicy } from "./orders.ts";
 import { configPatchSchema, type UnavailabilitySetting } from "./settings.ts";
 
 // The business initial data of a scenario, sent by the evaluator (which never writes the database).
@@ -107,6 +109,17 @@ export function registerAdminRoutes(app: FastifyInstance, db: BusinessDb): void 
     return reply.code(204).send();
   });
 
+  // Someone else changes the business data, e.g. while the task's executor is down.
+  app.post("/admin/business-changes", async (request, reply) => {
+    const { changes } = parseRequest(businessChangesRequestSchema, request.body);
+    await db.transaction(async (tx) => {
+      for (const change of changes) {
+        await makeBusinessChange(tx, change);
+      }
+    });
+    return reply.code(204).send();
+  });
+
   app.get("/admin/config", async () => readMockConfig(db));
 
   app.patch("/admin/config", async (request) => {
@@ -128,4 +141,54 @@ export function registerAdminRoutes(app: FastifyInstance, db: BusinessDb): void 
       return config;
     });
   });
+}
+
+function changeRefused(message: string): Rejection {
+  return new Rejection(409, "BUSINESS_CHANGE_REFUSED", message);
+}
+
+async function makeBusinessChange(tx: BusinessTx, change: BusinessChange): Promise<void> {
+  switch (change.kind) {
+    case "other_application": {
+      const { kind: _, ...application } = change;
+      const [line] = await tx
+        .select({ id: orderLines.id })
+        .from(orderLines)
+        .where(and(eq(orderLines.orderId, change.orderId), eq(orderLines.id, change.lineId)));
+      if (line === undefined) {
+        throw changeRefused(`Order ${change.orderId} has no line ${change.lineId}`);
+      }
+      const [active] = await tx
+        .select({ id: aftersalesOrders.id })
+        .from(aftersalesOrders)
+        .where(
+          and(
+            eq(aftersalesOrders.orderId, change.orderId),
+            eq(aftersalesOrders.lineId, change.lineId),
+            eq(aftersalesOrders.status, "in_progress"),
+          ),
+        );
+      if (active !== undefined) {
+        throw changeRefused(`Aftersales order ${active.id} for this line is already in progress`);
+      }
+      const { returnFeeCents } = await readPolicy(tx);
+      await tx
+        .insert(aftersalesOrders)
+        .values({ ...application, status: "in_progress", returnFeeCents, clientRef: null });
+      return;
+    }
+    case "order_refunded": {
+      const refunded = await tx
+        .update(orders)
+        .set({ status: "refunded" })
+        .where(eq(orders.id, change.orderId))
+        .returning({ id: orders.id });
+      if (refunded.length === 0) {
+        throw changeRefused(`No order ${change.orderId}`);
+      }
+      return;
+    }
+    case "return_fee":
+      await tx.update(aftersalesPolicy).set({ returnFeeCents: change.returnFeeCents });
+  }
 }

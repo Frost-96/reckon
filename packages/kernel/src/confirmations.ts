@@ -75,15 +75,21 @@ export async function confirmByCustomer(
   return confirmed;
 }
 
+// Every confirmation of the task, given or still requested, stops counting: nothing is written
+// until the customer confirms again.
+export async function invalidateConfirmations(db: ExecutionQueries, taskId: string): Promise<void> {
+  await db
+    .update(confirmations)
+    .set({ status: "INVALIDATED", updatedAt: sql`now()` })
+    .where(and(eq(confirmations.taskId, taskId), ne(confirmations.status, "INVALIDATED")));
+}
+
 // A new request invalidates the task's earlier ones, so only the latest can be confirmed.
 export async function recordConfirmationRequest(
   db: ExecutionQueries,
   request: { taskId: string; seq: number; tool: string; parameters: unknown },
 ): Promise<void> {
-  await db
-    .update(confirmations)
-    .set({ status: "INVALIDATED", updatedAt: sql`now()` })
-    .where(and(eq(confirmations.taskId, request.taskId), ne(confirmations.status, "INVALIDATED")));
+  await invalidateConfirmations(db, request.taskId);
   await db.insert(confirmations).values({
     ...request,
     parametersHash: confirmationHash(request.tool, request.parameters),

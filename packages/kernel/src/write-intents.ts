@@ -39,7 +39,9 @@ export type WriteIntentTransition =
   | { from: "VERIFIED_ABSENT"; to: "PREPARED"; parameters: unknown }
   // Sent again with a fresh deadline without knowing whether the last send took effect: only the
   // no_verify ablation does this.
-  | { from: "SENT" | "UNKNOWN"; to: "SENT"; deadline: Date; parameters: unknown };
+  | { from: "SENT" | "UNKNOWN"; to: "SENT"; deadline: Date; parameters: unknown }
+  // Disposition stop: a write certainly not in effect is never sent.
+  | { from: "PREPARED" | "VERIFIED_ABSENT"; to: "CANCELLED" };
 
 export async function prepareWriteIntent(
   db: ExecutionQueries,

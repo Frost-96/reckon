@@ -5,6 +5,7 @@ import { tasks } from "./db/schema.ts";
 import { type HandoffContext, handOff, handoffReasonOf, leaseExpired } from "./handoff.ts";
 import { checkpoint } from "./lease.ts";
 import { recordLeaseEvent } from "./lease-events.ts";
+import { type RecheckContext, recheck, rechecksOnRecovery } from "./recheck.ts";
 import type { Arm } from "./runs.ts";
 import type { NewStep } from "./step-log.ts";
 import type { ToolRegistry } from "./tool-registry.ts";
@@ -12,10 +13,11 @@ import { type InheritedRead, keptSteps, recordTurnRerun } from "./turn-reruns.ts
 import { type VerificationContext, verifyWriteIntent } from "./verification.ts";
 import { listWriteIntents, type WriteIntent } from "./write-intents.ts";
 
-export interface RecoveryContext extends VerificationContext, HandoffContext {
+export interface RecoveryContext extends VerificationContext, HandoffContext, RecheckContext {
   tools: ToolRegistry;
   // turn_rerun starts the interrupted turn over; no_verify leaves writes whose outcome is unknown
-  // to be sent again as they come up; handoff_on_failure hands the task off once it is verified.
+  // to be sent again as they come up; handoff_on_failure hands the task off once it is verified;
+  // no_recheck goes on with the old read results.
   arm: Arm;
 }
 
@@ -75,6 +77,9 @@ export async function recover(
   // verified, the task goes to a human. Nothing after verification (no recheck) applies to it.
   if (context.arm === "handoff_on_failure") {
     await checkpoint(db, lease, (tx) => handOff(tx, context, leaseExpired, leaseExpired));
+    return { handedOff: true };
+  }
+  if (rechecksOnRecovery(context.arm) && (await recheck(context, steps)).handedOff) {
     return { handedOff: true };
   }
   await checkpoint(db, lease, async (tx) => {

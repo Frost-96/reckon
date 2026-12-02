@@ -14,8 +14,9 @@ import {
   unique,
   uuid,
 } from "drizzle-orm/pg-core";
-import type { ToolError } from "../business-package.ts";
+import type { ReadChange, ToolError } from "../business-package.ts";
 import type { HandoffInfo } from "../handoff.ts";
+import type { RecheckedRead } from "../recheck.ts";
 import type { ToolCallInput } from "../step-log.ts";
 import type { MessagePayload } from "../tasks.ts";
 import type { InheritedRead } from "../turn-reruns.ts";
@@ -30,6 +31,8 @@ export const stepKinds = ["model", "tool"] as const;
 export const stepStatuses = ["ok", "error"] as const;
 export const messageRoles = ["customer", "agent"] as const;
 export const confirmationStatuses = ["REQUESTED", "CONFIRMED", "INVALIDATED"] as const;
+// What recovery does about changed business conditions (处置), from the business package's assess.
+export const dispositionKinds = ["continue", "reconfirm", "stop", "handoff"] as const;
 export const writeIntentStates = [
   "PREPARED",
   "SENT",
@@ -220,6 +223,39 @@ export const turnReruns = pgTable(
       columns: [t.taskId, t.confirmationSeq],
       foreignColumns: [confirmations.taskId, confirmations.seq],
     }),
+  ],
+);
+
+// Each recheck a holder ran while recovering a task (ADR 0004), what it found and the disposition
+// the kernel enforced. A disposition other than continue also puts a notice into the model's
+// context, right after the step logged last before the recheck.
+export const rechecks = pgTable(
+  "rechecks",
+  {
+    taskId: uuid()
+      .notNull()
+      .references(() => tasks.id),
+    // The lease that rechecked.
+    version: integer().notNull(),
+    turn: integer().notNull(),
+    // The last step logged before the recheck; 0 when there was none.
+    afterSeq: integer().notNull(),
+    // The volatile reads run again ({seq, tool, changed}), deduplicated by tool and parameters:
+    // what the recheck cost.
+    reads: jsonb().$type<RecheckedRead[]>().notNull(),
+    // The reads whose result changed, with the result before and after.
+    changes: jsonb().$type<ReadChange[]>().notNull(),
+    disposition: text({ enum: dispositionKinds }).notNull(),
+    // Why, in the business package's terms; null for continue.
+    reason: jsonb().$type<ToolError>(),
+    at: timestamptz().notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.taskId, t.version] }),
+    check(
+      "rechecks_reason_unless_continue",
+      sql`(${t.disposition} = 'continue') = (${t.reason} IS NULL)`,
+    ),
   ],
 );
 

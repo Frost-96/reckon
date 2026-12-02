@@ -1,0 +1,370 @@
+import { afterAll, beforeAll, expect, test } from "vitest";
+import { z } from "zod";
+import {
+  type Arm,
+  type AssessInput,
+  type BusinessPackage,
+  createExecutor,
+  createRun,
+  createScriptedModel,
+  createTask,
+  type Disposition,
+  defineReadTool,
+  type ExecutionDb,
+  type ExecutorOptions,
+  type FaultPoint,
+  getTask,
+  listRechecks,
+  listUserVisibleMessages,
+  listWriteIntents,
+  type ModelMessage,
+  type ModelRequest,
+  postCustomerMessage,
+  type ScriptedStep,
+} from "./index.ts";
+import {
+  bookingService,
+  type Delivery,
+  type ExecutionTestDatabase,
+  lastToolResult,
+  startExecutionTestDatabase,
+  sweepUntilExpired,
+} from "./testing.ts";
+
+let database: ExecutionTestDatabase;
+let db: ExecutionDb;
+
+beforeAll(async () => {
+  database = await startExecutionTestDatabase();
+  db = database.db;
+});
+
+afterAll(async () => {
+  await database.close();
+});
+
+// The booking service with a volatile read of a room's nightly rate, which the test changes
+// while the executor is down, and an assess hook that answers what the test tells it to.
+function roomPackage(
+  options: { disposition?: Disposition; withAssess?: boolean; delivery?: typeof lostHold } = {},
+) {
+  const rates: Record<string, number> = { R7: 100 };
+  const rateLookups: string[] = [];
+  const assessed: AssessInput[] = [];
+  const service = bookingService(
+    options.delivery === undefined ? {} : { delivery: options.delivery },
+  );
+  const businessPackage: BusinessPackage = {
+    ...service.businessPackage,
+    tools: [
+      defineReadTool({
+        kind: "read",
+        name: "look_up_rate",
+        description: "Nightly rate of one room",
+        parameters: z.object({ roomId: z.string() }),
+        volatility: "volatile",
+        async run({ roomId }) {
+          rateLookups.push(roomId);
+          return { ok: true, value: { roomId, rate: rates[roomId] } };
+        },
+      }),
+      ...service.businessPackage.tools,
+    ],
+    ...(options.withAssess === false
+      ? {}
+      : {
+          assess(input: AssessInput): Disposition {
+            assessed.push(structuredClone(input));
+            return options.disposition ?? { kind: "continue" };
+          },
+        }),
+  };
+  return { rates, rateLookups, assessed, service, businessPackage };
+}
+
+const booking = { roomId: "R7", nights: 2 };
+const lookUpRate = { toolCalls: [{ name: "look_up_rate", arguments: { roomId: "R7" } }] };
+const askToConfirm = (parameters: unknown) => ({
+  toolCalls: [
+    {
+      name: "request_confirmation",
+      arguments: { tool: "book_room", parameters, message: "Book R7?" },
+    },
+  ],
+});
+const book = (parameters: unknown = booking) => ({
+  toolCalls: [{ name: "book_room", arguments: parameters }],
+});
+
+// A dropped executor's lease runs out soon, and its writes can be verified at once.
+const shortLease = { leaseSeconds: 0.5, heartbeatIntervalMs: 100, writeDeadlineMs: 0 };
+
+async function runTurnWith(
+  businessPackage: BusinessPackage,
+  script: ScriptedStep[],
+  options: Partial<ExecutorOptions> = {},
+) {
+  const model = createScriptedModel(script);
+  const executor = createExecutor({ db, owner: "executor-1", businessPackage, model, ...options });
+  const outcome = await executor.runOnce();
+  return { model, outcome };
+}
+
+async function confirmLatest(taskId: string): Promise<void> {
+  const request = (await listUserVisibleMessages(db, taskId)).at(-1);
+  if (request?.payload?.kind !== "confirmation_request") {
+    throw new Error("No confirmation was requested");
+  }
+  await postCustomerMessage(db, taskId, "yes", { confirms: request.seq });
+}
+
+// Turn 1 looks up the rate and asks to confirm the booking; the customer confirms, which starts
+// turn 2. Then turn 2 calls book_room and its executor drops itself at `dropAt`, leaving its
+// lease to run out for a peer.
+async function droppedWhileBooking(
+  businessPackage: BusinessPackage,
+  dropAt: FaultPoint["name"],
+  arm?: Arm,
+): Promise<string> {
+  const run =
+    arm === undefined
+      ? undefined
+      : await createRun(db, {
+          scenario: "rooms",
+          config: { model: { kind: "scripted", turns: [] }, arm },
+        });
+  const task = await createTask(db, {
+    customerId: "C1",
+    ...(run === undefined ? {} : { runId: run.id }),
+  });
+  await postCustomerMessage(db, task.id, "book R7 for two nights");
+  await runTurnWith(businessPackage, [lookUpRate, askToConfirm(booking)]);
+  await confirmLatest(task.id);
+  const crash = new Error(`executor dropped at ${dropAt}`);
+  await expect(
+    runTurnWith(businessPackage, [book()], {
+      ...shortLease,
+      onFaultPoint(point) {
+        if (point.name === dropAt) {
+          throw crash;
+        }
+      },
+    }),
+  ).rejects.toThrow(crash);
+  await sweepUntilExpired(db, task.id);
+  return task.id;
+}
+
+function systemMessagesAfterTheFirst(request: ModelRequest | undefined) {
+  return (request?.messages ?? []).slice(1).filter((message) => message.role === "system");
+}
+
+test("a peer reruns the task's volatile reads after a takeover and, when nothing changed, adds nothing to the model's context", async () => {
+  const rooms = roomPackage();
+  const taskId = await droppedWhileBooking(rooms.businessPackage, "after_prepared");
+
+  const { model, outcome } = await runTurnWith(rooms.businessPackage, [{ content: "Booked." }]);
+
+  expect(outcome).toEqual({ taskId, result: "waiting_user" });
+  expect(rooms.rateLookups).toEqual(["R7", "R7"]);
+  expect(rooms.assessed).toEqual([]);
+  expect(systemMessagesAfterTheFirst(model.requests[0])).toEqual([]);
+  expect(await listRechecks(db, taskId)).toMatchObject([
+    {
+      version: 3,
+      reads: [{ tool: "look_up_rate", changed: false }],
+      changes: [],
+      disposition: "continue",
+      reason: null,
+    },
+  ]);
+  expect((await listWriteIntents(db, taskId)).map((intent) => intent.state)).toEqual([
+    "CONFIRMED",
+    "CONFIRMED",
+  ]);
+});
+
+function lostHold(operation: string, n: number): Delivery {
+  return operation === "hold_room" && n === 1 ? "lose" : "answer";
+}
+
+const rateChanged = { code: "RATE_CHANGED", message: "The nightly rate changed" };
+const rateBefore = { roomId: "R7", rate: 100 };
+const rateAfter = { roomId: "R7", rate: 120 };
+const rateChange = {
+  tool: "look_up_rate",
+  parameters: { roomId: "R7" },
+  before: rateBefore,
+  after: rateAfter,
+};
+
+// The structured message a disposition other than continue puts into the model's context.
+function parsedNotice(message: ModelMessage | undefined) {
+  expect(message?.role).toBe("system");
+  return JSON.parse(message?.content ?? "null");
+}
+
+function notice(disposition: string, reason: unknown) {
+  return {
+    recheck: { disposition, reason, instruction: expect.any(String), changes: [rateChange] },
+  };
+}
+
+test("a change goes to assess with the task's write intents and confirmation; reconfirm invalidates the confirmation and tells the model, and the write later goes out with the newly confirmed parameters under its original operation ID", async () => {
+  const rooms = roomPackage({ disposition: { kind: "reconfirm", reason: rateChanged } });
+  const taskId = await droppedWhileBooking(rooms.businessPackage, "after_prepared");
+  const [prepared] = await listWriteIntents(db, taskId);
+  rooms.rates.R7 = 120;
+
+  const threeNights = { roomId: "R7", nights: 3 };
+  const peer = await runTurnWith(rooms.businessPackage, [askToConfirm(threeNights)]);
+
+  expect(peer.outcome).toEqual({ taskId, result: "waiting_user" });
+  expect(rooms.assessed).toEqual([
+    {
+      customerId: "C1",
+      changes: [rateChange],
+      writeIntents: [
+        {
+          operationId: prepared?.operationId,
+          tool: "book_room",
+          operation: "hold_room",
+          state: "PREPARED",
+          parameters: { customerId: "C1", ...booking },
+        },
+      ],
+      confirmation: { tool: "book_room", parameters: booking },
+    },
+  ]);
+  // The interrupted call ran into the invalidated confirmation; then the model was told why.
+  const messages = peer.model.requests[0]?.messages ?? [];
+  expect(JSON.parse(messages.at(-2)?.content ?? "null")).toEqual({
+    error: { code: "CONFIRMATION_REQUIRED", message: expect.any(String) },
+  });
+  expect(parsedNotice(messages.at(-1))).toEqual(notice("reconfirm", rateChanged));
+  expect(rooms.service.sent).toEqual([]);
+  expect(await listRechecks(db, taskId)).toMatchObject([
+    { disposition: "reconfirm", reason: rateChanged, reads: [{ changed: true }] },
+  ]);
+
+  await confirmLatest(taskId);
+  const next = await runTurnWith(rooms.businessPackage, [
+    book(threeNights),
+    { content: "Booked." },
+  ]);
+
+  expect(next.outcome).toEqual({ taskId, result: "waiting_user" });
+  expect(rooms.service.sent).toMatchObject([
+    {
+      operation: "hold_room",
+      operationId: prepared?.operationId,
+      parameters: { customerId: "C1", ...threeNights },
+    },
+    { operation: "issue_voucher" },
+  ]);
+  // The notice stays in the context where it was given.
+  expect(systemMessagesAfterTheFirst(next.model.requests[0])).toEqual([messages.at(-1)]);
+});
+
+test("stop cancels the writes not yet sent and invalidates the confirmation: the model is told, and nothing is ever written", async () => {
+  const stopped = { code: "ROOM_WITHDRAWN", message: "The room is no longer offered" };
+  const rooms = roomPackage({ disposition: { kind: "stop", reason: stopped } });
+  const taskId = await droppedWhileBooking(rooms.businessPackage, "after_prepared");
+  rooms.rates.R7 = 120;
+
+  const peer = await runTurnWith(rooms.businessPackage, [{ content: "Sorry, R7 is gone." }]);
+
+  expect(peer.outcome).toEqual({ taskId, result: "waiting_user" });
+  expect(parsedNotice(peer.model.requests[0]?.messages.at(-1))).toEqual(notice("stop", stopped));
+  expect((await listWriteIntents(db, taskId)).map((intent) => intent.state)).toEqual(["CANCELLED"]);
+
+  // Even confirmed again, the cancelled write is not sent.
+  await postCustomerMessage(db, taskId, "try again");
+  await runTurnWith(rooms.businessPackage, [askToConfirm(booking)]);
+  await confirmLatest(taskId);
+  const retried = await runTurnWith(rooms.businessPackage, [book(), { content: "Not booked." }]);
+
+  expect(lastToolResult(retried.model.requests[1])).toEqual({
+    error: { code: "WRITE_CANCELLED", message: expect.any(String), operation: "hold_room" },
+  });
+  expect(rooms.service.sent).toEqual([]);
+});
+
+test("handoff hands the task to a human at once: no more model calls or writes", async () => {
+  const handoff = { code: "ROOM_WITHDRAWN_AFTER_HOLD", message: "Held, then withdrawn" };
+  const rooms = roomPackage({ disposition: { kind: "handoff", reason: handoff } });
+  const taskId = await droppedWhileBooking(rooms.businessPackage, "after_write_confirmed");
+  rooms.rates.R7 = 120;
+
+  const peer = await runTurnWith(rooms.businessPackage, []);
+
+  expect(peer.outcome).toEqual({ taskId, result: "handed_off" });
+  expect(peer.model.requests).toEqual([]);
+  expect(rooms.assessed[0]?.writeIntents.map((intent) => intent.state)).toEqual(["CONFIRMED"]);
+  expect(rooms.service.sent.map((write) => write.operation)).toEqual(["hold_room"]);
+  expect(await getTask(db, taskId)).toMatchObject({
+    state: "HANDED_OFF",
+    handoffReason: "RECHECK_HANDOFF",
+  });
+  expect(await listRechecks(db, taskId)).toMatchObject([
+    { disposition: "handoff", reason: handoff },
+  ]);
+});
+
+test("a change assess takes as continue, or a change without an assess hook, adds nothing to the model's context", async () => {
+  for (const rooms of [roomPackage(), roomPackage({ withAssess: false })]) {
+    const taskId = await droppedWhileBooking(rooms.businessPackage, "after_prepared");
+    rooms.rates.R7 = 120;
+
+    const peer = await runTurnWith(rooms.businessPackage, [{ content: "Booked." }]);
+
+    expect(peer.outcome).toEqual({ taskId, result: "waiting_user" });
+    expect(systemMessagesAfterTheFirst(peer.model.requests[0])).toEqual([]);
+    expect(await listRechecks(db, taskId)).toMatchObject([
+      { disposition: "continue", changes: [rateChange] },
+    ]);
+  }
+});
+
+test("assess sees the writes as verification settled them: the recheck comes after verification", async () => {
+  const rooms = roomPackage({ delivery: lostHold });
+  await droppedWhileBooking(rooms.businessPackage, "after_unknown");
+  rooms.rates.R7 = 120;
+
+  await runTurnWith(rooms.businessPackage, [{ content: "Booked." }], {
+    writeDeadlineMs: 0,
+    verificationMarginMs: 0,
+  });
+
+  expect(rooms.assessed[0]?.writeIntents.map((intent) => intent.state)).toEqual(["VERIFIED_DONE"]);
+});
+
+test("the no_recheck arm goes on with the old read results: nothing is read again or assessed", async () => {
+  const rooms = roomPackage({ disposition: { kind: "stop", reason: rateChanged } });
+  const taskId = await droppedWhileBooking(rooms.businessPackage, "after_prepared", "no_recheck");
+  rooms.rates.R7 = 120;
+
+  const peer = await runTurnWith(rooms.businessPackage, [{ content: "Booked." }]);
+
+  expect(peer.outcome).toEqual({ taskId, result: "waiting_user" });
+  expect(rooms.rateLookups).toEqual(["R7"]);
+  expect(rooms.assessed).toEqual([]);
+  expect(await listRechecks(db, taskId)).toEqual([]);
+  expect((await listWriteIntents(db, taskId)).map((intent) => intent.state)).toEqual([
+    "CONFIRMED",
+    "CONFIRMED",
+  ]);
+});
+
+test("a later turn without a takeover rechecks nothing", async () => {
+  const rooms = roomPackage();
+  const task = await createTask(db, { customerId: "C1" });
+  await postCustomerMessage(db, task.id, "rate of R7?");
+  await runTurnWith(rooms.businessPackage, [lookUpRate, { content: "100." }]);
+  await postCustomerMessage(db, task.id, "thanks");
+
+  await runTurnWith(rooms.businessPackage, [{ content: "You're welcome." }]);
+
+  expect(rooms.rateLookups).toEqual(["R7"]);
+  expect(await listRechecks(db, task.id)).toEqual([]);
+});

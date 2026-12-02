@@ -1,10 +1,15 @@
 export {
+  type AssessedWrite,
+  type AssessInput,
   type BusinessPackage,
+  type Disposition,
+  type DispositionKind,
   defineReadTool,
   defineWriteOperation,
   defineWriteTool,
   type HandoffSituation,
   type HandoffWriteIntent,
+  type ReadChange,
   type ReadToolDeclaration,
   type ServiceUnavailable,
   type ToolContext,
@@ -68,6 +73,12 @@ export type {
   ModelToolDefinition,
   ModelUsage,
 } from "./model.ts";
+export {
+  listRechecks,
+  type Recheck,
+  type RecheckedRead,
+  recheckHandoff,
+} from "./recheck.ts";
 export {
   defaultRetryPolicy,
   type RetryPolicy,
