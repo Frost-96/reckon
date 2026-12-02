@@ -58,6 +58,7 @@ export {
   type HandoffInfo,
   leaseExpired,
   modelCallBudgetExceeded,
+  recheckHandoff,
   retriesExhausted,
   writeOutcomeUnknown,
 } from "./handoff.ts";
@@ -77,7 +78,6 @@ export {
   listRechecks,
   type Recheck,
   type RecheckedRead,
-  recheckHandoff,
 } from "./recheck.ts";
 export {
   defaultRetryPolicy,

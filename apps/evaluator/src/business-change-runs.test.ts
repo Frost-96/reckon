@@ -128,6 +128,15 @@ test("an order refunded between the two writes hands the task off", async () => 
     outcome: { expected: "handed_off", actual: "handed_off" },
     rechecks: [{ disposition: "handoff", reason: "ORDER_REFUNDED" }],
     conversation: { taskState: "HANDED_OFF" },
+    // The handoff information agrees with the business database: one aftersales order, created.
+    handoff: {
+      consistent: true,
+      info: {
+        reason: "RECHECK_HANDOFF",
+        trigger: "LEASE_EXPIRED",
+        detail: { code: "ORDER_REFUNDED" },
+      },
+    },
   });
 });
 

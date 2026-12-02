@@ -4,6 +4,7 @@ import {
   createTask,
   type ExecutorOptions,
   type FaultPoint,
+  getHandoff,
   getTask,
   listRechecks,
   listWriteIntents,
@@ -194,4 +195,12 @@ test("an order refunded between the two writes hands the task off: the return ca
     handoffReason: "RECHECK_HANDOFF",
   });
   expect(await aftersalesOf("C1")).toMatchObject([{ returnShipment: null }]);
+  // The next step names the change, instead of finishing a return the refund overtook.
+  const handoff = await getHandoff(env.db, taskId);
+  expect(handoff?.info).toMatchObject({
+    reason: "RECHECK_HANDOFF",
+    detail: { code: "ORDER_REFUNDED" },
+    nextStep: expect.stringContaining("订单 O1 已退款"),
+  });
+  expect(handoff?.info.nextStep).not.toContain("生成寄回单");
 });

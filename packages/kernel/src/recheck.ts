@@ -10,7 +10,7 @@ import type {
 import { customerConfirmation, invalidateConfirmations } from "./confirmations.ts";
 import type { ExecutionDb, ExecutionQueries, ExecutionTx } from "./db/database.ts";
 import { rechecks } from "./db/schema.ts";
-import { handOff } from "./handoff.ts";
+import { type HandoffContext, handOff, leaseExpired, recheckHandoff } from "./handoff.ts";
 import { checkpoint, type Lease } from "./lease.ts";
 import type { ModelMessage } from "./model.ts";
 import { type ReadContext, runReadTool } from "./read-tool.ts";
@@ -29,7 +29,7 @@ import { listWriteIntents, transitionWriteIntent, type WriteIntentState } from "
 
 export type Assess = (input: AssessInput) => Disposition;
 
-export interface RecheckContext extends ReadContext {
+export interface RecheckContext extends ReadContext, HandoffContext {
   db: ExecutionDb;
   tools: ToolRegistry;
   // The business package's hook; every change counts as continue without one.
@@ -45,14 +45,12 @@ export interface RecheckedRead {
 
 export type Recheck = typeof rechecks.$inferSelect;
 
-// Why a task a recheck handed off went to a human; the business reason is on the recheck.
-export const recheckHandoff = "RECHECK_HANDOFF";
-
-// Whether the arm's recovery rechecks. turn_rerun reruns the interrupted turn's reads anyway and
-// leaves earlier turns' to the business service's own checks (ADR 0007); no_recheck is the
-// ablation that goes on with the old read results.
+// Whether the arm's recovery rechecks: call_checkpoint (B) and its no_verify ablation do.
+// turn_rerun reruns the interrupted turn's reads anyway and leaves earlier turns' to the business
+// service's own checks (ADR 0007); handoff_on_failure hands the task off right after
+// verification; no_recheck is the ablation that goes on with the old read results.
 export function rechecksOnRecovery(arm: Arm): boolean {
-  return arm !== "turn_rerun" && arm !== "no_recheck";
+  return arm === "call_checkpoint" || arm === "no_verify";
 }
 
 // Runs between verification and resuming. `steps` is the context the turn goes on from. Either
@@ -88,7 +86,7 @@ export async function recheck(
       disposition: disposition.kind,
       reason: disposition.kind === "continue" ? null : disposition.reason,
     });
-    await enforce(tx, lease, disposition);
+    await enforce(tx, context, disposition);
   });
   return { handedOff: disposition.kind === "handoff" };
 }
@@ -153,12 +151,18 @@ function cancellable(
 }
 
 // Inside the checkpoint that records the recheck.
-async function enforce(tx: ExecutionTx, lease: Lease, disposition: Disposition): Promise<void> {
+async function enforce(
+  tx: ExecutionTx,
+  context: RecheckContext,
+  disposition: Disposition,
+): Promise<void> {
+  const { lease } = context;
   switch (disposition.kind) {
     case "continue":
       return;
     case "handoff":
-      await handOff(tx, lease, recheckHandoff);
+      // Recheck runs only after a takeover so far: the lease running out set it off.
+      await handOff(tx, context, recheckHandoff, leaseExpired, disposition.reason);
       return;
     case "stop":
       // Writes not known to be in effect are never sent (again); one in effect would have made it

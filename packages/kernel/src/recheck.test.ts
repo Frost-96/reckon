@@ -14,6 +14,7 @@ import {
   type ExecutionDb,
   type ExecutorOptions,
   type FaultPoint,
+  getHandoff,
   getTask,
   listRechecks,
   listUserVisibleMessages,
@@ -317,6 +318,16 @@ test("handoff hands the task to a human at once: no more model calls or writes",
   expect(await listRechecks(db, taskId)).toMatchObject([
     { disposition: "handoff", reason: handoff },
   ]);
+  // The human is told why: the takeover set it off, and the business package's reason says what.
+  expect(await getHandoff(db, taskId)).toMatchObject({
+    info: {
+      reason: "RECHECK_HANDOFF",
+      trigger: "LEASE_EXPIRED",
+      detail: handoff,
+      writeIntents: [{ operation: "hold_room", state: "CONFIRMED", tookEffect: true }],
+    },
+    summary: expect.stringContaining("ROOM_WITHDRAWN_AFTER_HOLD：Held, then withdrawn"),
+  });
 });
 
 test("a change assess takes as continue, or a change without an assess hook, adds nothing to the model's context", async () => {

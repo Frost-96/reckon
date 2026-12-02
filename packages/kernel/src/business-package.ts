@@ -149,6 +149,9 @@ export interface HandoffWriteIntent {
 export interface HandoffSituation {
   // A code such as LEASE_EXPIRED or VERIFICATION_INCONCLUSIVE.
   reason: string;
+  // What the reason stands for in the business's terms, where the business gave it: for
+  // RECHECK_HANDOFF, the reason the assess hook handed the task off with.
+  detail?: ToolError;
   writeIntents: readonly HandoffWriteIntent[];
 }
 
