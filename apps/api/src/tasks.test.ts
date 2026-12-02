@@ -254,6 +254,7 @@ test("the handoff information of a handed-off task can be read; a task not hande
   expect(handoff.json()).toEqual({
     info: {
       reason: "MODEL_CALL_BUDGET_EXCEEDED",
+      trigger: null,
       customerRequest: { messages: ["我想退货"], confirmed: null },
       writeIntents: [],
       lastAgentMessage: null,

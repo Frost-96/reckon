@@ -79,7 +79,11 @@ test.each(crashes)(
       outcome: { expected: "handed_off", actual: "handed_off", achieved: true },
       conversation: { ended: "task_ended", taskState: "HANDED_OFF" },
       faults: [{ fired: true, recovery }],
-      handoff: { consistent: true, failures: [], info: { reason: "LEASE_EXPIRED" } },
+      handoff: {
+        consistent: true,
+        failures: [],
+        info: { reason: "LEASE_EXPIRED", trigger: "LEASE_EXPIRED" },
+      },
     });
     expect(result.assertions.every((assertion) => assertion.passed)).toBe(true);
     expect(result.writeIntents.map((intent) => intent.state)).toEqual(states);
@@ -95,6 +99,7 @@ test("the executor dies after a read: nothing was written, and the handoff says 
 
   expect(result.handoff?.info).toEqual({
     reason: "LEASE_EXPIRED",
+    trigger: "LEASE_EXPIRED",
     customerRequest: { messages: ["我想退订单 O1 里的一个电水壶。"], confirmed: null },
     writeIntents: [],
     lastAgentMessage: null,
@@ -117,6 +122,7 @@ test("the response of the first write is lost: once verification found it writte
       consistent: true,
       info: {
         reason: "WRITE_OUTCOME_UNKNOWN",
+        trigger: "WRITE_OUTCOME_UNKNOWN",
         customerRequest: {
           confirmed: {
             tool: "submit_return",
@@ -155,7 +161,7 @@ test.each([
       passed: true,
       outcome: { actual: "handed_off" },
       faults: [{ fired: true, recovery }],
-      handoff: { consistent: true, info: { reason: "LEASE_EXPIRED" } },
+      handoff: { consistent: true, info: { reason: "LEASE_EXPIRED", trigger: "LEASE_EXPIRED" } },
     });
     expect(result.handoff?.info.writeIntents.map((intent) => intent.state)).toEqual(states);
   },
@@ -182,7 +188,10 @@ test.each(outages)(
       passed: true,
       outcome: { actual: "handed_off" },
       businessFaults: [{ mode: "unavailability", hit: true }],
-      handoff: { consistent: true, info: { reason: "RETRIES_EXHAUSTED" } },
+      handoff: {
+        consistent: true,
+        info: { reason: "RETRIES_EXHAUSTED", trigger: "RETRIES_EXHAUSTED" },
+      },
     });
     expect(result.handoff?.info.writeIntents.map((intent) => intent.state)).toEqual(states);
   },

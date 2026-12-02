@@ -6,6 +6,7 @@ import type { ExecutionQueries, ExecutionTx } from "./db/database.ts";
 import { handoffs } from "./db/schema.ts";
 import { type Lease, releaseLeases } from "./lease.ts";
 import { listUserVisibleMessages } from "./tasks.ts";
+import { inconclusive } from "./verification.ts";
 import { listWriteIntents, type WriteIntent } from "./write-intents.ts";
 
 // Why a task went to a human, recorded on the task. A write intent handed off gives its own
@@ -13,7 +14,9 @@ import { listWriteIntents, type WriteIntent } from "./write-intents.ts";
 export const modelCallBudgetExceeded = "MODEL_CALL_BUDGET_EXCEEDED";
 // handoff_on_failure (arm C) hands off on each of these failures, once it has verified the
 // task's writes: the holder's lease ran out (e.g. its process died), a write was left without
-// an answer, or the business service stayed unavailable through the retry policy.
+// an answer, or the business service stayed unavailable through the retry policy. As a
+// handoff's trigger they also name the failure behind a handoff given another reason, e.g. a
+// verification that could not tell.
 export const leaseExpired = "LEASE_EXPIRED";
 export const writeOutcomeUnknown = "WRITE_OUTCOME_UNKNOWN";
 export const retriesExhausted = "RETRIES_EXHAUSTED";
@@ -23,9 +26,14 @@ const reasonTexts: Record<string, string> = {
   [leaseExpired]: "执行进程失联，租约过期",
   [writeOutcomeUnknown]: "写入没有收到应答，结果不确定",
   [retriesExhausted]: "业务服务持续不可用，重试已用尽",
-  VERIFICATION_INCONCLUSIVE: "核验无法判断写入是否生效",
+  [inconclusive.code]: "核验无法判断写入是否生效",
   IDEMPOTENCY_KEY_PARAMETER_MISMATCH: "操作标识已被另一组参数的写入占用",
 };
+
+function withText(code: string): string {
+  const text = reasonTexts[code];
+  return text === undefined ? code : `${code}（${text}）`;
+}
 
 // The reason a write intent handed off gives for its task.
 export function handoffReasonOf(intent: WriteIntent): string {
@@ -43,6 +51,10 @@ export const checkWritesFirst: NextStepHook = () =>
 
 // What a human taking over the task is given (交接信息), besides its summary.
 export interface HandoffInfo extends HandoffSituation {
+  // The failure that set the handoff off (LEASE_EXPIRED, WRITE_OUTCOME_UNKNOWN or
+  // RETRIES_EXHAUSTED), kept where the reason is another, e.g. VERIFICATION_INCONCLUSIVE; null
+  // when no failure did, e.g. for MODEL_CALL_BUDGET_EXCEEDED.
+  trigger: string | null;
   // The customer's own words, in order, and the parameters they confirmed, if any.
   customerRequest: {
     messages: string[];
@@ -73,6 +85,7 @@ export async function handOff(
   tx: ExecutionTx,
   { lease, suggestNextStep }: HandoffContext,
   reason: string,
+  trigger: string | null,
 ): Promise<void> {
   const { taskId } = lease;
   // One after another: a transaction runs on one connection.
@@ -81,6 +94,7 @@ export async function handOff(
   const writeIntents = (await listWriteIntents(tx, taskId)).map(handoffWriteIntent);
   const info: HandoffInfo = {
     reason,
+    trigger,
     customerRequest: {
       messages: messages.filter((m) => m.role === "customer").map((m) => m.content),
       confirmed:
@@ -90,10 +104,20 @@ export async function handOff(
     },
     writeIntents,
     lastAgentMessage: messages.findLast((m) => m.role === "agent")?.content ?? null,
-    nextStep: suggestNextStep({ reason, writeIntents }),
+    nextStep: nextStepOf(suggestNextStep, { reason, writeIntents }),
   };
   await tx.insert(handoffs).values({ taskId, info, summary: handoffSummary(info) });
   await releaseLeases(tx, [taskId], { state: "HANDED_OFF", handoffReason: reason });
+}
+
+// A hook that fails must not keep the task from a human: the handoff would not commit, and every
+// later holder would fail the same way. The domain-neutral suggestion stands in.
+function nextStepOf(hook: NextStepHook, situation: HandoffSituation): string {
+  try {
+    return hook(situation);
+  } catch {
+    return checkWritesFirst(situation);
+  }
 }
 
 export async function getHandoff(
@@ -119,7 +143,7 @@ function handoffWriteIntent(intent: WriteIntent): HandoffWriteIntent {
         ? "done"
         : state === "VERIFIED_ABSENT"
           ? "absent"
-          : state === "HANDOFF" && error?.code === "VERIFICATION_INCONCLUSIVE"
+          : state === "HANDOFF" && error?.code === inconclusive.code
             ? "inconclusive"
             : null,
     tookEffect: tookEffect(intent),
@@ -155,9 +179,9 @@ const verificationTexts = {
 
 function handoffSummary(info: HandoffInfo): string {
   const { customerRequest, writeIntents } = info;
-  const reasonText = reasonTexts[info.reason];
   const lines = [
-    `转人工原因：${info.reason}${reasonText === undefined ? "" : `（${reasonText}）`}`,
+    `转人工原因：${withText(info.reason)}`,
+    ...(info.trigger === null ? [] : [`故障触发：${withText(info.trigger)}`]),
     `顾客诉求：${customerRequest.messages.join(" / ") || "（顾客还没有说话）"}`,
   ];
   if (customerRequest.confirmed !== null) {

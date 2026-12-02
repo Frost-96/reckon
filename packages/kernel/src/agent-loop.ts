@@ -7,6 +7,7 @@ import {
   handOff,
   modelCallBudgetExceeded,
   retriesExhausted,
+  writeOutcomeUnknown,
 } from "./handoff.ts";
 import { notExecuted, type Question } from "./interaction.ts";
 import { checkpoint, type Lease, releaseToCustomer } from "./lease.ts";
@@ -32,7 +33,8 @@ import {
 } from "./tasks.ts";
 import type { RegisteredTool, ToolRegistry } from "./tool-registry.ts";
 import { keptSteps, readTurnReruns } from "./turn-reruns.ts";
-import { runWriteTool, type WriteContext, type WriteToolOutcome } from "./write-tool.ts";
+import { inconclusive } from "./verification.ts";
+import { runWriteTool, type WriteContext } from "./write-tool.ts";
 
 export interface TurnContext extends WriteContext, HandoffContext {
   systemPrompt: string;
@@ -77,10 +79,10 @@ export async function runTurn(context: TurnContext): Promise<TurnEnd> {
       const { step, question } = executed;
       if (executed.handOff !== undefined) {
         // The model is not called again: the call's outcome is logged as the turn's last step.
-        const reason = executed.handOff;
+        const { reason, trigger } = executed.handOff;
         await checkpoint(db, lease, async (tx) => {
           await appendStep(tx, step);
-          await handOff(tx, context, reason);
+          await handOff(tx, context, reason, trigger);
         });
         return "handed_off";
       }
@@ -110,7 +112,7 @@ export async function runTurn(context: TurnContext): Promise<TurnEnd> {
     }
 
     if (modelCallsOfTurn(history.steps, lease.turn) >= context.executionBudget.modelCallsPerTurn) {
-      await checkpoint(db, lease, (tx) => handOff(tx, context, modelCallBudgetExceeded));
+      await checkpoint(db, lease, (tx) => handOff(tx, context, modelCallBudgetExceeded, null));
       return "handed_off";
     }
     const request = buildModelRequest(context, history);
@@ -198,9 +200,21 @@ interface ExecutedToolCall {
   step: ToolStep;
   // Set when the call ended the turn to wait for the customer.
   question?: Question;
-  // Set when the call hands the task over to a human: why.
-  handOff?: string;
+  // Set when the call hands the task over to a human: why, and the failure behind it if any.
+  handOff?: { reason: string; trigger: string | null };
 }
+
+// The failure that set off a handoff a tool call ends in. Verification is only ever of a write
+// left without an answer, so one that cannot tell was set off by that.
+function failureBehind(reason: string): string | null {
+  if (reason === writeOutcomeUnknown || reason === inconclusive.code) {
+    return writeOutcomeUnknown;
+  }
+  return reason === retriesExhausted ? retriesExhausted : null;
+}
+
+// A tool's outcome, or the task going to a human instead of the model being told.
+type OutcomeOrHandOff = ToolOutcome | { ok: false; error: ToolError; handOff: true };
 
 async function runToolCall(
   context: TurnContext,
@@ -225,7 +239,11 @@ async function runToolCall(
   );
   if (tool.kind === "write" || "handOff" in outcome) {
     const step = toolStep(lease, call, seq, parameters, outcome);
-    return "handOff" in outcome ? { step, handOff: outcome.error.code } : { step };
+    if (!("handOff" in outcome)) {
+      return { step };
+    }
+    const reason = outcome.error.code;
+    return { step, handOff: { reason, trigger: failureBehind(reason) } };
   }
   await context.onFaultPoint({
     name: "after_read_before_checkpoint",
@@ -241,8 +259,8 @@ async function runToolCall(
 // left without an answer while a turn goes on (an unknown outcome is handed off at once).
 async function handOffWhenRetriesRunOut(
   context: TurnContext,
-  run: () => Promise<WriteToolOutcome>,
-): Promise<WriteToolOutcome> {
+  run: () => Promise<OutcomeOrHandOff>,
+): Promise<OutcomeOrHandOff> {
   try {
     return await run();
   } catch (error) {

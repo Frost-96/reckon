@@ -95,6 +95,26 @@ test.each([
     nextStep:
       "业务系统拒绝了订单 O1 商品行 L1 的退货（RETURN_WINDOW_EXPIRED：已超过售后期限）：向顾客说明原因，不要重复提交",
   },
+  // What a write left behind is not what this hook expects: it never throws, it says to look
+  // the write up instead.
+  {
+    case: "an aftersales order written with no id in its result",
+    writeIntents: [intent("create_aftersales", { result: { status: "in_progress" } })],
+    nextStep:
+      "订单 O1 商品行 L1 的售后单已创建，但记下的结果里没有单号：先在业务系统按客户端参考号 op-create_aftersales 查询，再决定是否补办，不要直接重新提交",
+  },
+  {
+    case: "a return shipment written with no id in its result",
+    writeIntents: [created, intent("create_return_shipment", { result: null })],
+    nextStep:
+      "订单 O1 商品行 L1 的售后单 AS-1 与寄回单均已生成，但记下的结果里没有寄回单号：先在业务系统按客户端参考号 op-create_return_shipment 查询，再决定是否补办，不要直接重新提交",
+  },
+  {
+    case: "a return whose parameters are not a return's",
+    writeIntents: [intent("create_aftersales", { parameters: { orderId: 7 } })],
+    nextStep:
+      "操作标识 op-create_aftersales 的退货记录读不出订单与商品行：先在业务系统按客户端参考号 op-create_aftersales 查询，再决定是否补办，不要直接重新提交",
+  },
 ])("$case", ({ writeIntents, nextStep }) => {
   expect(suggestNextStep?.({ reason: "LEASE_EXPIRED", writeIntents })).toBe(nextStep);
 });

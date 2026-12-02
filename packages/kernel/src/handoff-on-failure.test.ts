@@ -147,6 +147,7 @@ test("a write whose response was lost is verified once its deadline and the marg
     taskId,
     info: {
       reason: "WRITE_OUTCOME_UNKNOWN",
+      trigger: "WRITE_OUTCOME_UNKNOWN",
       customerRequest: {
         messages: ["book R7 for two nights", "yes"],
         confirmed: { tool: "book_room", parameters: booking },
@@ -214,6 +215,7 @@ test("a peer taking over from an executor that died between the two writes hands
   const handoff = await getHandoff(db, taskId);
   expect(handoff?.info).toMatchObject({
     reason: "LEASE_EXPIRED",
+    trigger: "LEASE_EXPIRED",
     writeIntents: [
       { operation: "hold_room", state: "CONFIRMED", verification: null, tookEffect: true },
     ],
@@ -263,23 +265,77 @@ test("a peer taking over a write left without an answer verifies it only once it
   });
 });
 
-test("when verification cannot tell, the task is handed off with the write marked as unknown", async () => {
+const cannotTellQuickly = {
+  writeDeadlineMs: 0,
+  verificationMarginMs: 0,
+  verificationRetryDelaysMs: [10],
+};
+
+test("when verification cannot tell, the task is handed off with the write marked as unknown, keeping the failure that set it off", async () => {
   const service = bookingWithHook({ delivery: lostHold, cannotTell: () => true });
   const taskId = await confirmedTask(service.businessPackage);
 
-  const { outcome } = await runTurnWith(service.businessPackage, [book], {
-    writeDeadlineMs: 0,
-    verificationMarginMs: 0,
-    verificationRetryDelaysMs: [10],
+  const { outcome } = await runTurnWith(service.businessPackage, [book], cannotTellQuickly);
+
+  expect(outcome).toEqual({ taskId, result: "handed_off" });
+  const handoff = await getHandoff(db, taskId);
+  expect(handoff?.info).toMatchObject({
+    reason: "VERIFICATION_INCONCLUSIVE",
+    trigger: "WRITE_OUTCOME_UNKNOWN",
+    writeIntents: [
+      { operation: "hold_room", state: "HANDOFF", verification: "inconclusive", tookEffect: null },
+    ],
+  });
+  expect(handoff?.summary).toContain("故障触发：WRITE_OUTCOME_UNKNOWN");
+});
+
+test("when a peer's verification cannot tell, the handoff keeps the lease expiry that set it off", async () => {
+  const service = bookingWithHook({ delivery: lostHold, cannotTell: () => true });
+  const taskId = await confirmedTask(service.businessPackage);
+  const dropped = droppingAt("after_unknown");
+  await expect(
+    runTurnWith(service.businessPackage, [book], {
+      ...shortLease,
+      ...cannotTellQuickly,
+      onFaultPoint: dropped.onFaultPoint,
+    }),
+  ).rejects.toThrow(dropped.crash);
+  await sweepUntilExpired(db, taskId);
+
+  const { outcome } = await runTurnWith(service.businessPackage, [], {
+    ...cannotTellQuickly,
+    owner: "executor-2",
   });
 
   expect(outcome).toEqual({ taskId, result: "handed_off" });
   expect((await getHandoff(db, taskId))?.info).toMatchObject({
     reason: "VERIFICATION_INCONCLUSIVE",
-    writeIntents: [
-      { operation: "hold_room", state: "HANDOFF", verification: "inconclusive", tookEffect: null },
-    ],
+    trigger: "LEASE_EXPIRED",
   });
+});
+
+test("a handoff hook that throws does not keep the task from a human: the kernel's own suggestion stands in", async () => {
+  const service = bookingWithHook();
+  const businessPackage: BusinessPackage = {
+    ...service.businessPackage,
+    suggestNextStep() {
+      throw new Error("the hook could not read a write result");
+    },
+  };
+  const taskId = await confirmedTask(businessPackage);
+  const dropped = droppingAt("after_write_confirmed", "hold_room");
+  await expect(
+    runTurnWith(businessPackage, [book], { ...shortLease, onFaultPoint: dropped.onFaultPoint }),
+  ).rejects.toThrow(dropped.crash);
+  await sweepUntilExpired(db, taskId);
+
+  const { outcome } = await runTurnWith(businessPackage, [], { owner: "executor-2" });
+
+  expect(outcome).toEqual({ taskId, result: "handed_off" });
+  expect(await getTask(db, taskId)).toMatchObject({ state: "HANDED_OFF" });
+  expect((await getHandoff(db, taskId))?.info.nextStep).toBe(
+    "先在业务系统中逐一核对上列写入意图是否已生效，再接着处理顾客的诉求",
+  );
 });
 
 test("once the business service has turned a write away through every attempt of the retry policy, the task is handed off instead of failing like a crash", async () => {
@@ -302,6 +358,7 @@ test("once the business service has turned a write away through every attempt of
   });
   expect((await getHandoff(db, taskId))?.info).toMatchObject({
     reason: "RETRIES_EXHAUSTED",
+    trigger: "RETRIES_EXHAUSTED",
     writeIntents: [
       { operation: "hold_room", state: "PREPARED", verification: null, tookEffect: false },
     ],

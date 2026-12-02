@@ -67,14 +67,14 @@ export async function recover(
     const verified = await verifyWriteIntent(context, operationOf(context.tools, intent), intent);
     if (verified.state === "HANDOFF") {
       const reason = handoffReasonOf(verified);
-      await checkpoint(db, lease, (tx) => handOff(tx, context, reason));
+      await checkpoint(db, lease, (tx) => handOff(tx, context, reason, leaseExpired));
       return { handedOff: true };
     }
   }
   // handoff_on_failure (arm C) does not go on after its executor failed: with the writes
   // verified, the task goes to a human. Nothing after verification (no recheck) applies to it.
   if (context.arm === "handoff_on_failure") {
-    await checkpoint(db, lease, (tx) => handOff(tx, context, leaseExpired));
+    await checkpoint(db, lease, (tx) => handOff(tx, context, leaseExpired, leaseExpired));
     return { handedOff: true };
   }
   await checkpoint(db, lease, async (tx) => {

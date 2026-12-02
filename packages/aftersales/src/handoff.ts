@@ -16,7 +16,8 @@ const lookItUp = (intent: HandoffWriteIntent) =>
   `先在业务系统按客户端参考号 ${intent.operationId} 查询，再决定是否补办，不要直接重新提交`;
 
 // The handoff hook: the next step for the human taking over, by rule from where each return's
-// two writes stand (ADR 0003). One suggestion per return the task started.
+// two writes stand (ADR 0003). One suggestion per return the task started. It never throws:
+// where a write intent does not read as expected, the suggestion is to look the write up.
 export function suggestNextStep({ writeIntents }: HandoffSituation): string {
   const of = (operation: string) =>
     writeIntents.filter(
@@ -34,7 +35,10 @@ function nextStepForReturn(
   aftersales: HandoffWriteIntent,
   shipments: readonly HandoffWriteIntent[],
 ): string {
-  const request = returnParameters.parse(aftersales.parameters);
+  const request = returnParameters.safeParse(aftersales.parameters).data;
+  if (request === undefined) {
+    return `操作标识 ${aftersales.operationId} 的退货记录读不出订单与商品行：${lookItUp(aftersales)}`;
+  }
   const line = `订单 ${request.orderId} 商品行 ${request.lineId}`;
   if (aftersales.state === "REJECTED" && aftersales.error !== null) {
     const { code, message } = aftersales.error;
@@ -47,7 +51,10 @@ function nextStepForReturn(
     const confirmed = `数量 ${request.quantity}，原因“${request.reason}”，运费 ${request.returnFeeCents} 分`;
     return `${line} 的售后单没有创建：核对退货资格后，按顾客已确认的参数（${confirmed}）代为提交退货`;
   }
-  const { id } = written.parse(aftersales.result);
+  const id = written.safeParse(aftersales.result).data?.id;
+  if (id === undefined) {
+    return `${line} 的售后单已创建，但记下的结果里没有单号：${lookItUp(aftersales)}`;
+  }
   const shipment = shipments.find(
     (intent) => shipmentParameters.safeParse(intent.parameters).data?.aftersalesId === id,
   );
@@ -55,8 +62,10 @@ function nextStepForReturn(
     return `${line} 的售后单 ${id} 已创建，寄回单是否已生成无法确认：${lookItUp(shipment)}`;
   }
   if (shipment?.tookEffect === true) {
-    const shipmentId = written.parse(shipment.result).id;
-    return `${line} 的售后单 ${id} 与寄回单 ${shipmentId} 均已生成：把寄回信息告知顾客即可，不要重复提交`;
+    const shipmentId = written.safeParse(shipment.result).data?.id;
+    return shipmentId === undefined
+      ? `${line} 的售后单 ${id} 与寄回单均已生成，但记下的结果里没有寄回单号：${lookItUp(shipment)}`
+      : `${line} 的售后单 ${id} 与寄回单 ${shipmentId} 均已生成：把寄回信息告知顾客即可，不要重复提交`;
   }
   return `${line} 的售后单 ${id} 已创建，寄回单尚未生成：为售后单 ${id} 生成寄回单并告知顾客，不要再次创建售后单`;
 }

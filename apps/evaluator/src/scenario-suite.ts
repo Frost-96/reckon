@@ -68,11 +68,12 @@ const brief = (name: string, businessFaults: BusinessFaults, arm: Arm): SuiteRun
 
 // handoff_on_failure (arm C) under a condition it hands off for: the kettle's return is in the
 // business database as far as it got, the mug untouched, and the handoff, which `passed` already
-// requires to agree with the business database, gives this reason and these write intents.
+// requires to agree with the business database, names the condition's failure as its trigger
+// and, as verification can tell here, as its reason too, with these write intents.
 const handedOff = (
   name: string,
   options: Omit<RunOptions, "arm">,
-  reason: string,
+  trigger: string,
   ...states: string[]
 ): SuiteRun => {
   const written = states.filter((state) => state !== "PREPARED").length;
@@ -93,7 +94,9 @@ const handedOff = (
       const told = handoff?.writeIntents.map((intent) => intent.state) ?? [];
       return [
         ...intentStates(...states)(result),
-        ...(handoff?.reason === reason ? [] : [`handed off for ${handoff?.reason}, not ${reason}`]),
+        ...(handoff?.trigger === trigger && handoff.reason === trigger
+          ? []
+          : [`handed off for ${handoff?.reason} after ${handoff?.trigger}, not ${trigger}`]),
         ...(told.join() === states.join() ? [] : [`the handoff told ${told.join(", ")}`]),
       ];
     },
