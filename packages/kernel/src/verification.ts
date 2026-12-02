@@ -57,7 +57,7 @@ export async function verifyWriteIntent(
   );
 }
 
-const inconclusive: ToolError = {
+export const inconclusive: ToolError = {
   code: "VERIFICATION_INCONCLUSIVE",
   message: "核验无法判断这个写操作是否已生效，已转人工",
 };

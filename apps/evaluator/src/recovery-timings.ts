@@ -1,6 +1,6 @@
 import { type ExecutionDb, faultPointLabel, type PlannedFault } from "@reckon/kernel";
-import { executorStarts, faultFirings, leaseEvents } from "@reckon/kernel/schema";
-import { and, type Column, eq, gt, gte, sql } from "drizzle-orm";
+import { executorStarts, faultFirings, handoffs, leaseEvents } from "@reckon/kernel/schema";
+import { and, type Column, eq, gt, gte, type SQL, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 
 // Milliseconds between the kernel's database timestamps; null where the later event never happened.
@@ -11,7 +11,7 @@ export interface RecoveryTimings {
   claimMs: number | null;
   // Claimed -> the peer rebuilt the task's progress from the step log.
   rebuildMs: number | null;
-  // Rebuilt -> recovery over, execution resumed.
+  // Rebuilt -> recovery over: execution resumed, or the task handed off instead.
   resumeMs: number | null;
 }
 
@@ -33,7 +33,7 @@ const resumed = alias(leaseEvents, "resumed");
 const dead = alias(executorStarts, "dead");
 const restarted = alias(executorStarts, "restarted");
 
-function msBetween(from: Column, to: Column) {
+function msBetween(from: Column, to: Column | SQL) {
   return sql<number | null>`(extract(epoch from ${to} - ${from}) * 1000)::float8`;
 }
 
@@ -62,7 +62,7 @@ export async function reportFaults(
       detectionMs: msBetween(faultFirings.firedAt, expired.at),
       claimMs: msBetween(expired.at, claimed.at),
       rebuildMs: msBetween(claimed.at, rebuilt.at),
-      resumeMs: msBetween(rebuilt.at, resumed.at),
+      resumeMs: msBetween(rebuilt.at, sql`coalesce(${resumed.at}, ${handoffs.createdAt})`),
     })
     .from(faultFirings)
     .leftJoin(
@@ -77,6 +77,11 @@ export async function reportFaults(
     .leftJoin(claimed, eventOfTakeover(claimed, "claimed"))
     .leftJoin(rebuilt, eventOfTakeover(rebuilt, "rebuilt"))
     .leftJoin(resumed, eventOfTakeover(resumed, "resumed"))
+    // A task is handed off at most once, and then never taken over again.
+    .leftJoin(
+      handoffs,
+      and(eq(handoffs.taskId, rebuilt.taskId), gte(handoffs.createdAt, rebuilt.at)),
+    )
     .where(eq(faultFirings.runId, runId));
   const restarts = await db
     .select({

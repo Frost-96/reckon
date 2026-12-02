@@ -15,6 +15,7 @@ import {
   uuid,
 } from "drizzle-orm/pg-core";
 import type { ToolError } from "../business-package.ts";
+import type { HandoffInfo } from "../handoff.ts";
 import type { ToolCallInput } from "../step-log.ts";
 import type { MessagePayload } from "../tasks.ts";
 import type { InheritedRead } from "../turn-reruns.ts";
@@ -246,3 +247,15 @@ export const writeIntents = pgTable(
   },
   (t) => [index("write_intents_by_task").on(t.taskId, t.createdAt)],
 );
+
+// What a human taking over a handed-off task is given, written as the task is handed off: at
+// most one per task, since no executor takes a handed-off task again.
+export const handoffs = pgTable("handoffs", {
+  taskId: uuid()
+    .primaryKey()
+    .references(() => tasks.id),
+  info: jsonb().$type<HandoffInfo>().notNull(),
+  // The same, as a text for a person to read.
+  summary: text().notNull(),
+  createdAt: timestamptz().notNull().defaultNow(),
+});

@@ -1,4 +1,5 @@
 import type { z } from "zod";
+import type { WriteIntentState } from "./write-intents.ts";
 
 // What a business package plugs into the kernel. The kernel knows nothing about the business
 // beyond these declarations.
@@ -126,9 +127,36 @@ export function requiresConfirmation(tool: WriteToolDeclaration): boolean {
   return tool.requiresConfirmation ?? true;
 }
 
+// A write intent as a human taking over a task is told about it.
+export interface HandoffWriteIntent {
+  tool: string;
+  operation: string;
+  operationId: string;
+  state: WriteIntentState;
+  parameters: unknown;
+  // What the business service returned, once the write is known to have taken effect.
+  result: unknown;
+  // The business rejection, or why the intent itself was handed off.
+  error: ToolError | null;
+  // What verification concluded, for a write that was verified; null for one never verified.
+  verification: "done" | "absent" | "inconclusive" | null;
+  // Whether the write is in the business service: null where nobody can tell.
+  tookEffect: boolean | null;
+}
+
+// What a task looks like as it goes to a human.
+export interface HandoffSituation {
+  // A code such as LEASE_EXPIRED or VERIFICATION_INCONCLUSIVE.
+  reason: string;
+  writeIntents: readonly HandoffWriteIntent[];
+}
+
 export interface BusinessPackage {
   systemPrompt: string;
   tools: readonly ToolDeclaration[];
+  // The handoff hook: the next step a human should take, by business rules from the write
+  // intents and the reason, never by the model. A domain-neutral suggestion when absent.
+  suggestNextStep?(situation: HandoffSituation): string;
 }
 
 // Keeps the parameter type of `run` tied to the schema at the declaration site.

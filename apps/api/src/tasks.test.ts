@@ -231,3 +231,38 @@ test("the customer reads a confirmation request and confirms it", async () => {
     payload: { kind: "confirmation", seq, tool: "book_room", parameters: { roomId: "R7" } },
   });
 });
+
+test("the handoff information of a handed-off task can be read; a task not handed off has none", async () => {
+  const handedOff = await startTask();
+  await sendMessage(handedOff, "我想退货");
+  // One model call per turn: the second the turn needs hands it off.
+  const executor = createExecutor({
+    db: database.db,
+    owner: "executor-1",
+    businessPackage: { systemPrompt: "", tools: [] },
+    model: createScriptedModel(Array(10).fill({ toolCalls: [{ name: "look", arguments: {} }] })),
+    executionBudget: { modelCallsPerTurn: 1 },
+  });
+  // Other tests leave READY tasks behind; serve them all.
+  while (await executor.runOnce()) {}
+  const notHandedOff = await startTask();
+
+  const handoff = await app.inject({ method: "GET", url: `/tasks/${handedOff}/handoff` });
+  const none = await app.inject({ method: "GET", url: `/tasks/${notHandedOff}/handoff` });
+
+  expect(handoff.statusCode).toBe(200);
+  expect(handoff.json()).toEqual({
+    info: {
+      reason: "MODEL_CALL_BUDGET_EXCEEDED",
+      trigger: null,
+      customerRequest: { messages: ["我想退货"], confirmed: null },
+      writeIntents: [],
+      lastAgentMessage: null,
+      nextStep: expect.any(String),
+    },
+    summary: expect.stringContaining("转人工原因：MODEL_CALL_BUDGET_EXCEEDED"),
+    createdAt: expect.any(String),
+  });
+  expect(none.statusCode).toBe(404);
+  expect(none.json()).toMatchObject({ error: { code: "HANDOFF_NOT_FOUND" } });
+});

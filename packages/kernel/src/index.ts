@@ -3,6 +3,8 @@ export {
   defineReadTool,
   defineWriteOperation,
   defineWriteTool,
+  type HandoffSituation,
+  type HandoffWriteIntent,
   type ReadToolDeclaration,
   type ServiceUnavailable,
   type ToolContext,
@@ -45,7 +47,15 @@ export {
   type PlannedFault,
   parseFaultPointLabel,
 } from "./fault-points.ts";
-export { modelCallBudgetExceeded } from "./handoff.ts";
+export {
+  getHandoff,
+  type Handoff,
+  type HandoffInfo,
+  leaseExpired,
+  modelCallBudgetExceeded,
+  retriesExhausted,
+  writeOutcomeUnknown,
+} from "./handoff.ts";
 export { LeaseLostError } from "./lease.ts";
 export { type LeaseEvent, type LeaseEventKind, listLeaseEvents } from "./lease-events.ts";
 export type {
