@@ -2,6 +2,7 @@ import { runTurn, type TurnEnd } from "./agent-loop.ts";
 import type { BusinessPackage } from "./business-package.ts";
 import type { ExecutionDb } from "./db/database.ts";
 import type { FaultPointHook } from "./fault-points.ts";
+import { checkWritesFirst } from "./handoff.ts";
 import { claimTask, type Lease, LeaseLostError, renewLease } from "./lease.ts";
 import type { ModelClient } from "./model.ts";
 import { defaultRetryPolicy, type RetryPolicy } from "./retry.ts";
@@ -65,6 +66,8 @@ export function createExecutor(options: ExecutorOptions): Executor {
   const pollIntervalMs = options.pollIntervalMs ?? 500;
   const onError = options.onError ?? ((error: unknown) => console.error(error));
   const tools = createToolRegistry(options.businessPackage);
+  const suggestNextStep =
+    options.businessPackage.suggestNextStep?.bind(options.businessPackage) ?? checkWritesFirst;
 
   async function runClaimed(lease: Lease): Promise<TurnOutcome> {
     const controller = new AbortController();
@@ -85,6 +88,7 @@ export function createExecutor(options: ExecutorOptions): Executor {
         lease,
         arm: run?.config.arm ?? "call_checkpoint",
         systemPrompt: options.businessPackage.systemPrompt,
+        suggestNextStep,
         tools,
         model,
         signal: controller.signal,

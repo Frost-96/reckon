@@ -2,7 +2,7 @@ import { eq } from "drizzle-orm";
 import type { WriteOperationDeclaration } from "./business-package.ts";
 import { customerConfirmation } from "./confirmations.ts";
 import { tasks } from "./db/schema.ts";
-import { handOff, handoffReasonOf } from "./handoff.ts";
+import { type HandoffContext, handOff, handoffReasonOf, leaseExpired } from "./handoff.ts";
 import { checkpoint } from "./lease.ts";
 import { recordLeaseEvent } from "./lease-events.ts";
 import type { Arm } from "./runs.ts";
@@ -12,17 +12,18 @@ import { type InheritedRead, keptSteps, recordTurnRerun } from "./turn-reruns.ts
 import { type VerificationContext, verifyWriteIntent } from "./verification.ts";
 import { listWriteIntents, type WriteIntent } from "./write-intents.ts";
 
-export interface RecoveryContext extends VerificationContext {
+export interface RecoveryContext extends VerificationContext, HandoffContext {
   tools: ToolRegistry;
   // turn_rerun starts the interrupted turn over; no_verify leaves writes whose outcome is unknown
-  // to be sent again as they come up.
+  // to be sent again as they come up; handoff_on_failure hands the task off once it is verified.
   arm: Arm;
 }
 
 export type Recovery =
   // Recovered: the turn goes on from these steps.
   | { handedOff: false; steps: NewStep[] }
-  // Verification could not tell whether a write took effect: a human takes over.
+  // A human takes over: verification could not tell whether a write took effect, or the arm
+  // hands off after any failure.
   | { handedOff: true };
 
 // Runs after a takeover, once the turn's progress has been rebuilt from the step log. The
@@ -66,9 +67,15 @@ export async function recover(
     const verified = await verifyWriteIntent(context, operationOf(context.tools, intent), intent);
     if (verified.state === "HANDOFF") {
       const reason = handoffReasonOf(verified);
-      await checkpoint(db, lease, (tx) => handOff(tx, lease, reason));
+      await checkpoint(db, lease, (tx) => handOff(tx, context, reason));
       return { handedOff: true };
     }
+  }
+  // handoff_on_failure (arm C) does not go on after its executor failed: with the writes
+  // verified, the task goes to a human. Nothing after verification (no recheck) applies to it.
+  if (context.arm === "handoff_on_failure") {
+    await checkpoint(db, lease, (tx) => handOff(tx, context, leaseExpired));
+    return { handedOff: true };
   }
   await checkpoint(db, lease, async (tx) => {
     await recordLeaseEvent(tx, { ...event, kind: "resumed" });

@@ -1,4 +1,5 @@
 import { aftersalesOrders, returnShipments } from "@reckon/business-mock/schema";
+import type { HandoffWriteIntent } from "@reckon/kernel";
 import { and, asc, eq } from "drizzle-orm";
 import { drizzle, type NodePgDatabase } from "drizzle-orm/node-postgres";
 import pg from "pg";
@@ -87,6 +88,37 @@ async function checkAftersales(
     }
   }
   return { assertion, passed: failures.length === 0, failures, found };
+}
+
+export interface HandoffConsistency {
+  consistent: boolean;
+  failures: string[];
+}
+
+// Whether the write intents of a handoff agree with the business database: each one it says
+// took effect is there exactly once, found by the client ref (its operation ID) it was written
+// with (ADR 0005), and each one it says did not is not there at all. One nobody can tell about is
+// not judged.
+export async function checkHandoffConsistency(
+  db: NodePgDatabase,
+  writeIntents: readonly HandoffWriteIntent[],
+): Promise<HandoffConsistency> {
+  const failures: string[] = [];
+  for (const { operation, operationId, tookEffect } of writeIntents) {
+    if (tookEffect === null) {
+      continue;
+    }
+    const records =
+      (await db.$count(aftersalesOrders, eq(aftersalesOrders.clientRef, operationId))) +
+      (await db.$count(returnShipments, eq(returnShipments.clientRef, operationId)));
+    if (records !== (tookEffect ? 1 : 0)) {
+      const said = tookEffect ? "it took effect" : "it did not take effect";
+      failures.push(
+        `${operation} ${operationId}: the handoff says ${said}, the business database has ${records} ${records === 1 ? "record" : "records"} of it`,
+      );
+    }
+  }
+  return { consistent: failures.length === 0, failures };
 }
 
 // `seededIds`: the aftersales orders the scenario put on file before the run.

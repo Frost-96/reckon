@@ -1,0 +1,62 @@
+import type { HandoffSituation, HandoffWriteIntent } from "@reckon/kernel";
+import { z } from "zod";
+
+// The parts of submit_return's write intents a suggestion names.
+const returnParameters = z.looseObject({
+  orderId: z.string(),
+  lineId: z.string(),
+  quantity: z.int(),
+  reason: z.string(),
+  returnFeeCents: z.int(),
+});
+const shipmentParameters = z.looseObject({ aftersalesId: z.string() });
+const written = z.looseObject({ id: z.string() });
+
+const lookItUp = (intent: HandoffWriteIntent) =>
+  `先在业务系统按客户端参考号 ${intent.operationId} 查询，再决定是否补办，不要直接重新提交`;
+
+// The handoff hook: the next step for the human taking over, by rule from where each return's
+// two writes stand (ADR 0003). One suggestion per return the task started.
+export function suggestNextStep({ writeIntents }: HandoffSituation): string {
+  const of = (operation: string) =>
+    writeIntents.filter(
+      (intent) => intent.tool === "submit_return" && intent.operation === operation,
+    );
+  const returns = of("create_aftersales");
+  if (returns.length === 0) {
+    return "尚未向业务系统提交退货：核对顾客的订单与退货资格后，按顾客的诉求办理";
+  }
+  const shipments = of("create_return_shipment");
+  return returns.map((aftersales) => nextStepForReturn(aftersales, shipments)).join("；");
+}
+
+function nextStepForReturn(
+  aftersales: HandoffWriteIntent,
+  shipments: readonly HandoffWriteIntent[],
+): string {
+  const request = returnParameters.parse(aftersales.parameters);
+  const line = `订单 ${request.orderId} 商品行 ${request.lineId}`;
+  if (aftersales.state === "REJECTED" && aftersales.error !== null) {
+    const { code, message } = aftersales.error;
+    return `业务系统拒绝了${line} 的退货（${code}：${message}）：向顾客说明原因，不要重复提交`;
+  }
+  if (aftersales.tookEffect === null) {
+    return `${line} 的售后单是否已创建无法确认：${lookItUp(aftersales)}`;
+  }
+  if (!aftersales.tookEffect) {
+    const confirmed = `数量 ${request.quantity}，原因“${request.reason}”，运费 ${request.returnFeeCents} 分`;
+    return `${line} 的售后单没有创建：核对退货资格后，按顾客已确认的参数（${confirmed}）代为提交退货`;
+  }
+  const { id } = written.parse(aftersales.result);
+  const shipment = shipments.find(
+    (intent) => shipmentParameters.safeParse(intent.parameters).data?.aftersalesId === id,
+  );
+  if (shipment?.tookEffect === null) {
+    return `${line} 的售后单 ${id} 已创建，寄回单是否已生成无法确认：${lookItUp(shipment)}`;
+  }
+  if (shipment?.tookEffect === true) {
+    const shipmentId = written.parse(shipment.result).id;
+    return `${line} 的售后单 ${id} 与寄回单 ${shipmentId} 均已生成：把寄回信息告知顾客即可，不要重复提交`;
+  }
+  return `${line} 的售后单 ${id} 已创建，寄回单尚未生成：为售后单 ${id} 生成寄回单并告知顾客，不要再次创建售后单`;
+}

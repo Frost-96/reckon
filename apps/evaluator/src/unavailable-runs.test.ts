@@ -11,9 +11,9 @@ import {
 import { type StackUnderTest, startStackUnderTest } from "./test-support.ts";
 
 // Condition "短暂超时或不可用": the business service is briefly unavailable or slow, and the
-// bounded retry policy, the same for every arm, rides it out. It runs under every arm built so
-// far; handoff_on_failure (arm C, #13) adds itself here once it has behaviour of its own.
-const arms = ["call_checkpoint", "turn_rerun"] as const;
+// bounded retry policy, the same for every arm, rides it out: handoff_on_failure (arm C) hands
+// off only once the retries run out, so here it completes like the others.
+const arms = ["call_checkpoint", "turn_rerun", "handoff_on_failure"] as const;
 
 let stack: StackUnderTest;
 let environment: ScenarioEnvironment;

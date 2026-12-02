@@ -2,12 +2,18 @@ import { canonicalHash, canonicalJson } from "@reckon/shared";
 import { z } from "zod";
 import { normalizedParameters, type ToolError, type ToolOutcome } from "./business-package.ts";
 import type { ExecutionDb } from "./db/database.ts";
-import { handOff, modelCallBudgetExceeded } from "./handoff.ts";
+import {
+  type HandoffContext,
+  handOff,
+  modelCallBudgetExceeded,
+  retriesExhausted,
+} from "./handoff.ts";
 import { notExecuted, type Question } from "./interaction.ts";
 import { checkpoint, type Lease, releaseToCustomer } from "./lease.ts";
 import type { ModelClient, ModelMessage, ModelRequest, ModelToolCall } from "./model.ts";
 import { runReadTool } from "./read-tool.ts";
 import { recover } from "./recovery.ts";
+import { ServiceUnavailableError } from "./retry.ts";
 import type { ExecutionBudget } from "./runs.ts";
 import {
   appendStep,
@@ -26,9 +32,9 @@ import {
 } from "./tasks.ts";
 import type { RegisteredTool, ToolRegistry } from "./tool-registry.ts";
 import { keptSteps, readTurnReruns } from "./turn-reruns.ts";
-import { runWriteTool, type WriteContext } from "./write-tool.ts";
+import { runWriteTool, type WriteContext, type WriteToolOutcome } from "./write-tool.ts";
 
-export interface TurnContext extends WriteContext {
+export interface TurnContext extends WriteContext, HandoffContext {
   systemPrompt: string;
   tools: ToolRegistry;
   model: ModelClient;
@@ -74,7 +80,7 @@ export async function runTurn(context: TurnContext): Promise<TurnEnd> {
         const reason = executed.handOff;
         await checkpoint(db, lease, async (tx) => {
           await appendStep(tx, step);
-          await handOff(tx, lease, reason);
+          await handOff(tx, context, reason);
         });
         return "handed_off";
       }
@@ -104,7 +110,7 @@ export async function runTurn(context: TurnContext): Promise<TurnEnd> {
     }
 
     if (modelCallsOfTurn(history.steps, lease.turn) >= context.executionBudget.modelCallsPerTurn) {
-      await checkpoint(db, lease, (tx) => handOff(tx, lease, modelCallBudgetExceeded));
+      await checkpoint(db, lease, (tx) => handOff(tx, context, modelCallBudgetExceeded));
       return "handed_off";
     }
     const request = buildModelRequest(context, history);
@@ -212,18 +218,40 @@ async function runToolCall(
     const outcome: ToolOutcome = { ok: true, value: question.result };
     return { step: toolStep(lease, call, seq, parameters, outcome), question };
   }
-  if (tool.kind === "write") {
-    const outcome = await runWriteTool(context, tool, parameters);
+  const outcome = await handOffWhenRetriesRunOut(context, () =>
+    tool.kind === "write"
+      ? runWriteTool(context, tool, parameters)
+      : runReadTool(context, tool, parameters),
+  );
+  if (tool.kind === "write" || "handOff" in outcome) {
     const step = toolStep(lease, call, seq, parameters, outcome);
     return "handOff" in outcome ? { step, handOff: outcome.error.code } : { step };
   }
-  const outcome = await runReadTool(context, tool, parameters);
   await context.onFaultPoint({
     name: "after_read_before_checkpoint",
     taskId: lease.taskId,
     tool: tool.name,
   });
   return { step: toolStep(lease, call, seq, parameters, outcome) };
+}
+
+// The other arms let the turn fail like a crash when the business service stays unavailable
+// through the retry policy; handoff_on_failure hands the task off instead. It has nothing to
+// verify first: a write turned away was certainly not committed, and under this arm no write is
+// left without an answer while a turn goes on (an unknown outcome is handed off at once).
+async function handOffWhenRetriesRunOut(
+  context: TurnContext,
+  run: () => Promise<WriteToolOutcome>,
+): Promise<WriteToolOutcome> {
+  try {
+    return await run();
+  } catch (error) {
+    if (context.arm !== "handoff_on_failure" || !(error instanceof ServiceUnavailableError)) {
+      throw error;
+    }
+    const message = `业务服务持续不可用：${error.target} 尝试 ${error.attempts} 次均未成功，已转人工`;
+    return { ok: false, error: { code: retriesExhausted, message }, handOff: true };
+  }
 }
 
 function toolStep(

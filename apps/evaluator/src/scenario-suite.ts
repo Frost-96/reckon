@@ -7,7 +7,7 @@ import type { Arm } from "@reckon/kernel";
 import type { BusinessFaults } from "./business-faults.ts";
 import type { DraftFate } from "./customer-view.ts";
 import { type RunOptions, runScenario, type ScenarioResult } from "./run-scenario.ts";
-import { loadScenario } from "./scenario.ts";
+import { loadScenario, type Scenario } from "./scenario.ts";
 import { connectToStack } from "./stack-environment.ts";
 
 // Test seam A on real containers: brings up an isolated `experiment` stack (its own compose
@@ -18,6 +18,8 @@ import { connectToStack } from "./stack-environment.ts";
 interface SuiteRun {
   name: string;
   scenario: "return-one-kettle" | "order-status-streamed";
+  // In place of the scenario's own, e.g. for a run that arm C hands off.
+  expected?: Scenario["expected"];
   options: RunOptions;
   // What the run must show beyond passing; each string is a failure.
   check?: (result: ScenarioResult) => string[];
@@ -63,6 +65,43 @@ const brief = (name: string, businessFaults: BusinessFaults, arm: Arm): SuiteRun
   scenario: "return-one-kettle",
   options: { arm, businessFaults },
 });
+
+// handoff_on_failure (arm C) under a condition it hands off for: the kettle's return is in the
+// business database as far as it got, the mug untouched, and the handoff, which `passed` already
+// requires to agree with the business database, gives this reason and these write intents.
+const handedOff = (
+  name: string,
+  options: Omit<RunOptions, "arm">,
+  reason: string,
+  ...states: string[]
+): SuiteRun => {
+  const written = states.filter((state) => state !== "PREPARED").length;
+  const kettle = written === 0 ? { count: 0 } : { count: 1, returnShipment: written === 2 };
+  return {
+    name,
+    scenario: "return-one-kettle",
+    expected: {
+      outcome: "handed_off",
+      business: [
+        { kind: "aftersales", orderId: "O1", lineId: "L1", includeSeeded: true, ...kettle },
+        { kind: "aftersales", orderId: "O1", lineId: "L2", includeSeeded: true, count: 0 },
+      ],
+    },
+    options: { ...options, arm: "handoff_on_failure" },
+    check: (result) => {
+      const handoff = result.handoff?.info;
+      const told = handoff?.writeIntents.map((intent) => intent.state) ?? [];
+      return [
+        ...intentStates(...states)(result),
+        ...(handoff?.reason === reason ? [] : [`handed off for ${handoff?.reason}, not ${reason}`]),
+        ...(told.join() === states.join() ? [] : [`the handoff told ${told.join(", ")}`]),
+      ];
+    },
+  };
+};
+
+// Long past the default retry policy's four attempts (1 + 2 + 4 s of backoff).
+const outage = { unavailability: { scope: "writes", durationMs: 60_000 } } as const;
 
 const suite: SuiteRun[] = [
   {
@@ -116,7 +155,55 @@ const suite: SuiteRun[] = [
         : [`the rerun's replanning was ${result.turnReruns[0]?.replanning}, expected kept`]),
     ],
   },
-  ...(["call_checkpoint", "turn_rerun"] as const).flatMap((arm) => [
+  {
+    name: "no fault",
+    scenario: "return-one-kettle",
+    options: { arm: "handoff_on_failure" },
+    check: intentStates("CONFIRMED", "CONFIRMED"),
+  },
+  handedOff(
+    "crash after a read",
+    { faultPlan: [{ point: "after_read_before_checkpoint", target: "query_order" }] },
+    "LEASE_EXPIRED",
+  ),
+  handedOff(
+    "crash between the two writes",
+    { faultPlan: [{ point: "after_write_confirmed", target: "create_aftersales" }] },
+    "LEASE_EXPIRED",
+    "CONFIRMED",
+  ),
+  handedOff(
+    "response of create_aftersales lost",
+    { businessFaults: { dropConnectionAfterCommit: ["create_aftersales"] } },
+    "WRITE_OUTCOME_UNKNOWN",
+    "VERIFIED_DONE",
+  ),
+  handedOff(
+    "response of create_aftersales lost, then crash",
+    {
+      faultPlan: [{ point: "after_unknown", target: "create_aftersales" }],
+      businessFaults: { dropConnectionAfterCommit: ["create_aftersales"] },
+    },
+    "LEASE_EXPIRED",
+    "VERIFIED_DONE",
+  ),
+  handedOff(
+    "response of create_return_shipment lost, then crash",
+    {
+      faultPlan: [{ point: "after_unknown", target: "create_return_shipment" }],
+      businessFaults: { dropConnectionAfterCommit: ["create_return_shipment"] },
+    },
+    "LEASE_EXPIRED",
+    "CONFIRMED",
+    "VERIFIED_DONE",
+  ),
+  handedOff(
+    "writes turned away past the retries",
+    { businessFaults: outage },
+    "RETRIES_EXHAUSTED",
+    "PREPARED",
+  ),
+  ...(["call_checkpoint", "turn_rerun", "handoff_on_failure"] as const).flatMap((arm) => [
     brief(
       "writes turned away for 2 s",
       { unavailability: { scope: "writes", durationMs: 2000 } },
@@ -221,7 +308,8 @@ try {
       const started = Date.now();
       let failures: string[];
       try {
-        const scenario = await loadScenario(join(scenarios, `${suiteRun.scenario}.json`));
+        const loaded = await loadScenario(join(scenarios, `${suiteRun.scenario}.json`));
+        const scenario = { ...loaded, expected: suiteRun.expected ?? loaded.expected };
         const result = await runScenario(scenario, stack.environment, suiteRun.options);
         failures = failuresOf(suiteRun, result);
         const timings = result.faults

@@ -10,6 +10,7 @@ import {
 } from "./business-package.ts";
 import { hasValidConfirmation } from "./confirmations.ts";
 import type { FaultPointHook } from "./fault-points.ts";
+import { writeOutcomeUnknown } from "./handoff.ts";
 import { checkpoint } from "./lease.ts";
 import { backOff, type RetryPolicy, ServiceUnavailableError } from "./retry.ts";
 import type { Arm } from "./runs.ts";
@@ -24,7 +25,8 @@ import {
 } from "./write-intents.ts";
 
 export interface WriteContext extends VerificationContext {
-  // The task's arm. no_verify sends a write whose outcome is unknown again instead of verifying it.
+  // The task's arm. no_verify sends a write whose outcome is unknown again instead of verifying it;
+  // handoff_on_failure verifies it and then hands the task off.
   arm: Arm;
   // Δ: how long the business service has to commit a write before it must refuse it.
   writeDeadlineMs: number;
@@ -98,6 +100,11 @@ const alreadyDone: ToolError = {
   message: "这个写操作已按此前确认的参数生效，不能再用另一组参数提交",
 };
 
+const outcomeWasUnknown: ToolError = {
+  code: writeOutcomeUnknown,
+  message: "这个写操作没有收到应答，已核验并转人工",
+};
+
 interface PendingWrite {
   tool: string;
   operation: WriteOperationDeclaration;
@@ -158,10 +165,16 @@ async function write(context: WriteContext, pending: PendingWrite): Promise<Oper
         break;
       case "SENT":
       case "UNKNOWN":
-        intent =
-          context.arm === "no_verify"
-            ? await sendFrom(intent.state)
-            : await verifyWriteIntent(context, operation, intent);
+        if (context.arm === "no_verify") {
+          intent = await sendFrom(intent.state);
+          break;
+        }
+        intent = await verifyWriteIntent(context, operation, intent);
+        // handoff_on_failure goes no further once a write's outcome was unknown: verified, the
+        // task goes to a human, whatever verification found.
+        if (context.arm === "handoff_on_failure" && intent.state !== "HANDOFF") {
+          return { ok: false, error: outcomeWasUnknown, handOff: true };
+        }
         break;
       case "VERIFIED_ABSENT":
         // It never took effect, so it goes out again under its original operation ID.

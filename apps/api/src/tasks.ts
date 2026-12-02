@@ -3,6 +3,7 @@ import {
   closeTask,
   createTask,
   type ExecutionDb,
+  getHandoff,
   getTask,
   listUserVisibleMessages,
   postCustomerMessage,
@@ -127,6 +128,20 @@ export function registerTaskRoutes(app: FastifyInstance, db: ExecutionDb): void 
     } catch (error) {
       refusal(error);
     }
+  });
+
+  // What the human taking over a handed-off task is given (交接信息).
+  app.get("/tasks/:taskId/handoff", async (request) => {
+    const taskId = taskIdOf(request.params);
+    if ((await getTask(db, taskId)) === undefined) {
+      taskNotFound();
+    }
+    const handoff = await getHandoff(db, taskId);
+    if (handoff === undefined) {
+      throw new ApiError(404, "HANDOFF_NOT_FOUND", "The task has not been handed off");
+    }
+    const { info, summary, createdAt } = handoff;
+    return { info, summary, createdAt: createdAt.toISOString() };
   });
 
   app.get("/tasks/:taskId/messages", async (request) => {
