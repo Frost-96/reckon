@@ -1,4 +1,7 @@
+import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
+import { join } from "node:path";
+import { promisify } from "node:util";
 import pg from "pg";
 import { requireEnv } from "./env.ts";
 
@@ -30,6 +33,36 @@ export async function assertPostgresReachable(adminUrl: string): Promise<void> {
   } finally {
     await client.end().catch(() => {});
   }
+}
+
+// What `drizzle-kit check` finds wrong with the migrations of the package at `packageDir`, as
+// its messages; empty when nothing is. Migration branches from one parent are fine unless they
+// change the same object, which it reports as an error. A schema its migrations do not reach
+// (no migration generated, or branches that need a merge migration) it only warns about, and
+// exits 0, so the warnings count here too. Needs no database.
+export async function drizzleCheckProblems(packageDir: string): Promise<string[]> {
+  const drizzleKit = join(packageDir, "node_modules/.bin/drizzle-kit");
+  let stdout: string;
+  try {
+    ({ stdout } = await promisify(execFile)(drizzleKit, ["check", "--output", "json"], {
+      cwd: packageDir,
+    }));
+  } catch (error) {
+    // It exits 1 on an error, with the report still on stdout.
+    stdout = (error as { stdout?: string }).stdout ?? "";
+    if (stdout.trim() === "") {
+      throw error;
+    }
+  }
+  const report = JSON.parse(stdout) as {
+    status: string;
+    error?: unknown;
+    warnings?: { message: string }[];
+  };
+  return [
+    ...(report.status === "ok" ? [] : [JSON.stringify(report.error ?? report)]),
+    ...(report.warnings ?? []).map((warning) => warning.message),
+  ];
 }
 
 // Creates a fresh database owned by the role in `roleUrl`, so each test file gets its own.
