@@ -1,4 +1,5 @@
 import type { z } from "zod";
+import type { dispositionKinds } from "./db/schema.ts";
 import type { WriteIntentState } from "./write-intents.ts";
 
 // What a business package plugs into the kernel. The kernel knows nothing about the business
@@ -182,13 +183,14 @@ export interface AssessInput {
 }
 
 // What recovery does about changed business conditions (处置). The kernel enforces it:
-// reconfirm invalidates the customer's confirmation; stop also cancels the writes not sent yet;
-// handoff hands the task to a human. Each but continue tells the model why, as a notice.
+// reconfirm invalidates the customer's confirmation; stop also cancels the writes not known to be
+// in effect; handoff hands the task to a human. Each but continue tells the model why, as a notice.
 export type Disposition =
   | { kind: "continue" }
-  | { kind: "reconfirm" | "stop" | "handoff"; reason: ToolError };
+  | { kind: Exclude<DispositionKind, "continue">; reason: ToolError };
 
-export type DispositionKind = Disposition["kind"];
+// The kinds, as the rechecks table records them.
+export type DispositionKind = (typeof dispositionKinds)[number];
 
 export interface BusinessPackage {
   systemPrompt: string;

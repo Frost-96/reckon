@@ -9,6 +9,7 @@ import {
   createScriptedModel,
   createTask,
   type Disposition,
+  defaultRetryPolicy,
   defineReadTool,
   type ExecutionDb,
   type ExecutorOptions,
@@ -46,7 +47,11 @@ afterAll(async () => {
 // The booking service with a volatile read of a room's nightly rate, which the test changes
 // while the executor is down, and an assess hook that answers what the test tells it to.
 function roomPackage(
-  options: { disposition?: Disposition; withAssess?: boolean; delivery?: typeof lostHold } = {},
+  options: {
+    disposition?: Disposition;
+    withAssess?: boolean;
+    delivery?: (operation: string, n: number) => Delivery;
+  } = {},
 ) {
   const rates: Record<string, number> = { R7: 100 };
   const rateLookups: string[] = [];
@@ -125,6 +130,8 @@ async function droppedWhileBooking(
   businessPackage: BusinessPackage,
   dropAt: FaultPoint["name"],
   arm?: Arm,
+  // For the executor that drops itself.
+  dropped: Partial<ExecutorOptions> = {},
 ): Promise<string> {
   const run =
     arm === undefined
@@ -144,6 +151,7 @@ async function droppedWhileBooking(
   await expect(
     runTurnWith(businessPackage, [book()], {
       ...shortLease,
+      ...dropped,
       onFaultPoint(point) {
         if (point.name === dropAt) {
           throw crash;
@@ -367,4 +375,57 @@ test("a later turn without a takeover rechecks nothing", async () => {
 
   expect(rooms.rateLookups).toEqual(["R7"]);
   expect(await listRechecks(db, task.id)).toEqual([]);
+});
+
+test("a write verified absent takes the parameters the customer confirms again after reconfirm, and goes out under its original operation ID", async () => {
+  // The first hold neither commits nor answers: its outcome is unknown when the executor drops.
+  const rooms = roomPackage({
+    disposition: { kind: "reconfirm", reason: rateChanged },
+    delivery: (operation, n) => (operation === "hold_room" && n === 1 ? "hang" : "answer"),
+  });
+  const taskId = await droppedWhileBooking(rooms.businessPackage, "after_unknown", undefined, {
+    retryPolicy: { ...defaultRetryPolicy, requestTimeoutMs: 50 },
+  });
+  rooms.rates.R7 = 120;
+
+  const threeNights = { roomId: "R7", nights: 3 };
+  await runTurnWith(rooms.businessPackage, [askToConfirm(threeNights)], {
+    verificationMarginMs: 0,
+  });
+
+  const [absent] = await listWriteIntents(db, taskId);
+  expect(absent).toMatchObject({ state: "VERIFIED_ABSENT", parameters: { nights: 2 } });
+  expect(rooms.assessed[0]?.writeIntents.map((intent) => intent.state)).toEqual([
+    "VERIFIED_ABSENT",
+  ]);
+
+  await confirmLatest(taskId);
+  await runTurnWith(rooms.businessPackage, [book(threeNights), { content: "Booked." }]);
+
+  const [first, again] = rooms.service.sent;
+  expect(first).toMatchObject({ operation: "hold_room", parameters: { nights: 2 } });
+  expect(again).toMatchObject({
+    operation: "hold_room",
+    operationId: first?.operationId,
+    parameters: { customerId: "C1", ...threeNights },
+  });
+  expect((await listWriteIntents(db, taskId)).map((intent) => intent.state)).toEqual([
+    "CONFIRMED",
+    "CONFIRMED",
+  ]);
+});
+
+test("under no_verify, stop also cancels a write whose outcome is unknown, so it is not sent again", async () => {
+  const stopped = { code: "ROOM_WITHDRAWN", message: "The room is no longer offered" };
+  const rooms = roomPackage({ disposition: { kind: "stop", reason: stopped }, delivery: lostHold });
+  const taskId = await droppedWhileBooking(rooms.businessPackage, "after_unknown", "no_verify");
+  rooms.rates.R7 = 120;
+
+  const peer = await runTurnWith(rooms.businessPackage, [{ content: "Sorry, R7 is gone." }]);
+
+  expect(peer.outcome).toEqual({ taskId, result: "waiting_user" });
+  expect(rooms.assessed[0]?.writeIntents.map((intent) => intent.state)).toEqual(["UNKNOWN"]);
+  expect((await listWriteIntents(db, taskId)).map((intent) => intent.state)).toEqual(["CANCELLED"]);
+  expect(rooms.service.sent.map((write) => write.operation)).toEqual(["hold_room"]);
+  expect(rooms.service.verifications).toEqual([]);
 });

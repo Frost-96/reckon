@@ -18,7 +18,7 @@ import type { Arm } from "./runs.ts";
 import type { NewStep, ToolStep } from "./step-log.ts";
 import { asStoredJson } from "./stored-json.ts";
 import type { ToolRegistry } from "./tool-registry.ts";
-import { listWriteIntents, transitionWriteIntent } from "./write-intents.ts";
+import { listWriteIntents, transitionWriteIntent, type WriteIntentState } from "./write-intents.ts";
 
 // Recheck (复查, ADR 0004): after verification, a recovering holder runs the task's volatile reads
 // again exactly as they were made, deduplicated by tool and parameters, and compares the results'
@@ -143,6 +143,15 @@ async function assessInput(
   };
 }
 
+// What disposition stop cancels: every write not known to be in effect or settled otherwise.
+function cancellable(
+  state: WriteIntentState,
+): state is "PREPARED" | "VERIFIED_ABSENT" | "SENT" | "UNKNOWN" {
+  return (
+    state === "PREPARED" || state === "VERIFIED_ABSENT" || state === "SENT" || state === "UNKNOWN"
+  );
+}
+
 // Inside the checkpoint that records the recheck.
 async function enforce(tx: ExecutionTx, lease: Lease, disposition: Disposition): Promise<void> {
   switch (disposition.kind) {
@@ -152,9 +161,10 @@ async function enforce(tx: ExecutionTx, lease: Lease, disposition: Disposition):
       await handOff(tx, lease, recheckHandoff);
       return;
     case "stop":
-      // Writes certainly not in effect are never sent; one in effect would have been a handoff.
+      // Writes not known to be in effect are never sent (again); one in effect would have made it
+      // a handoff. SENT and UNKNOWN are left unverified only by no_verify.
       for (const intent of await listWriteIntents(tx, lease.taskId)) {
-        if (intent.state === "PREPARED" || intent.state === "VERIFIED_ABSENT") {
+        if (cancellable(intent.state)) {
           await transitionWriteIntent(tx, intent.operationId, {
             from: intent.state,
             to: "CANCELLED",

@@ -228,7 +228,8 @@ export const turnReruns = pgTable(
 
 // Each recheck a holder ran while recovering a task (ADR 0004), what it found and the disposition
 // the kernel enforced. A disposition other than continue also puts a notice into the model's
-// context, right after the step logged last before the recheck.
+// context, before the first model step of its turn that comes after the step logged last before
+// the recheck (so after the results of that model step's calls), or at the end of the turn.
 export const rechecks = pgTable(
   "rechecks",
   {
