@@ -4,6 +4,7 @@ export {
   connectBusinessReader,
   type FoundAftersales,
 } from "./business-assertions.ts";
+export type { BusinessChangeReport } from "./business-changes.ts";
 export {
   type BusinessFaultMode,
   type BusinessFaultReport,
@@ -45,6 +46,7 @@ export {
 export { type ModelUsageReport, reportModelUsage } from "./model-usage.ts";
 export { type FaultReport, type RecoveryTimings, reportFaults } from "./recovery-timings.ts";
 export {
+  type RecheckReport,
   type RunOptions,
   runScenario,
   type ScenarioEnvironment,

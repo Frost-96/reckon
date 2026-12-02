@@ -17,7 +17,12 @@ import { connectToStack } from "./stack-environment.ts";
 
 interface SuiteRun {
   name: string;
-  scenario: "return-one-kettle" | "order-status-streamed";
+  scenario:
+    | "return-one-kettle"
+    | "order-status-streamed"
+    | "fee-changed-during-fault"
+    | "order-refunded-during-fault"
+    | "lost-response-own-application";
   // In place of the scenario's own, e.g. for a run that arm C hands off.
   expected?: Scenario["expected"];
   options: RunOptions;
@@ -157,6 +162,28 @@ const suite: SuiteRun[] = [
         ? []
         : [`the rerun's replanning was ${result.turnReruns[0]?.replanning}, expected kept`]),
     ],
+  },
+  {
+    name: "fee changed during the fault, fee check off",
+    scenario: "fee-changed-during-fault",
+    options: {
+      faultPlan: [{ point: "after_prepared", target: "create_aftersales" }],
+      checkFee: false,
+    },
+  },
+  {
+    name: "order refunded during the fault",
+    scenario: "order-refunded-during-fault",
+    options: { faultPlan: [{ point: "after_prepared", target: "create_aftersales" }] },
+  },
+  {
+    name: "lost response not taken for a conflicting application",
+    scenario: "lost-response-own-application",
+    options: {
+      faultPlan: [{ point: "after_unknown", target: "create_aftersales" }],
+      businessFaults: { dropConnectionAfterCommit: ["create_aftersales"] },
+    },
+    check: intentStates("VERIFIED_DONE", "CONFIRMED"),
   },
   {
     name: "no fault",

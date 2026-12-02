@@ -1,4 +1,5 @@
 import { readFile } from "node:fs/promises";
+import { businessChangeSchema } from "@reckon/business-mock/business-changes";
 import { aftersalesStatuses, orderStatuses } from "@reckon/business-mock/schema";
 import { runConfigSchema } from "@reckon/kernel";
 import { z } from "zod";
@@ -105,6 +106,10 @@ export const scenarioSchema = z
     // Business document numbers derive from it, so every run sees the same ones.
     seed: id,
     business: businessData,
+    // 故障期间业务状态变化: made in the business service by someone else once the run's first
+    // planned fault has fired, while the task's executor is down. A run without a fault plan
+    // never makes them, and does not pass.
+    businessChangesDuringFault: z.array(businessChangeSchema).default([]),
     simulatedUser,
     // The scripted fake model: per turn, the responses to that turn's model calls in order.
     model: z.object({ turns: runConfigSchema.shape.model.shape.turns }).strict(),

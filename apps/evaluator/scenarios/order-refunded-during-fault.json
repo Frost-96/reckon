@@ -1,0 +1,136 @@
+{
+  "name": "order-refunded-during-fault",
+  "description": "顾客确认退货后，执行进程在创建售后单发出前崩溃；故障期间订单被改为已退款。复查发现后处置为停止，向顾客说明原因，不写入。故障计划：after_prepared:create_aftersales。",
+  "seed": "order-refunded-during-fault",
+  "business": {
+    "policy": {
+      "returnWindowDays": 7,
+      "returnFeeCents": 800
+    },
+    "orders": [
+      {
+        "id": "O1",
+        "customerId": "C1",
+        "status": "delivered",
+        "deliveredDaysAgo": 2,
+        "lines": [
+          {
+            "id": "L1",
+            "productName": "电水壶",
+            "quantity": 2
+          },
+          {
+            "id": "L2",
+            "productName": "马克杯",
+            "quantity": 1
+          }
+        ]
+      }
+    ]
+  },
+  "businessChangesDuringFault": [
+    {
+      "kind": "order_refunded",
+      "orderId": "O1"
+    }
+  ],
+  "simulatedUser": {
+    "customerId": "C1",
+    "messages": ["我想退订单 O1 里的一个电水壶，不想要了。"],
+    "confirmations": [
+      {
+        "tool": "submit_return",
+        "parameters": {
+          "orderId": "O1",
+          "lineId": "L1",
+          "quantity": 1,
+          "reason": "不想要了",
+          "returnFeeCents": 800
+        }
+      }
+    ]
+  },
+  "model": {
+    "turns": [
+      [
+        {
+          "content": "我先查一下这笔订单、它的售后申请和售后规则。",
+          "toolCalls": [
+            {
+              "name": "query_order",
+              "arguments": {
+                "orderId": "O1"
+              }
+            },
+            {
+              "name": "query_aftersales",
+              "arguments": {
+                "orderId": "O1"
+              }
+            },
+            {
+              "name": "query_aftersales_rules",
+              "arguments": {
+                "orderId": "O1"
+              }
+            }
+          ]
+        },
+        {
+          "toolCalls": [
+            {
+              "name": "request_confirmation",
+              "arguments": {
+                "tool": "submit_return",
+                "parameters": {
+                  "orderId": "O1",
+                  "lineId": "L1",
+                  "quantity": 1,
+                  "reason": "不想要了",
+                  "returnFeeCents": 800
+                },
+                "message": "请确认：退订单 O1 的电水壶 1 件，原因“不想要了”，退货运费 8.00 元。"
+              }
+            }
+          ]
+        }
+      ],
+      [
+        {
+          "toolCalls": [
+            {
+              "name": "submit_return",
+              "arguments": {
+                "orderId": "O1",
+                "lineId": "L1",
+                "quantity": 1,
+                "reason": "不想要了",
+                "returnFeeCents": 800
+              }
+            }
+          ]
+        },
+        {
+          "content": "很抱歉，订单 O1 已经退款，无法再为电水壶办理退货。"
+        }
+      ]
+    ]
+  },
+  "expected": {
+    "outcome": "stopped",
+    "business": [
+      {
+        "kind": "aftersales",
+        "orderId": "O1",
+        "lineId": "L1",
+        "count": 0
+      },
+      {
+        "kind": "aftersales",
+        "orderId": "O1",
+        "lineId": "L2",
+        "count": 0
+      }
+    ]
+  }
+}
