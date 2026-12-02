@@ -70,6 +70,13 @@ const simulatedUser = z
   })
   .strict();
 
+// How a task ended (run-scenario.ts judges it from what happened, not from what the agent said):
+// auto_completed: nothing was confirmed, the write took effect as first confirmed, or the
+// business service refused it (a business rule refusal ends the task normally and is counted
+// apart, as the run's rejections);
+// reconfirmed: the write took effect with parameters the customer confirmed later;
+// stopped: the customer confirmed a write that never took effect and was never refused;
+// handed_off: a human has the task.
 export const outcomeCategories = [
   "auto_completed",
   "reconfirmed",

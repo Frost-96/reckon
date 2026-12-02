@@ -42,33 +42,49 @@ test.each([true, false])(
           reason: "RETURN_FEE_CHANGED",
         },
       ],
+      rejections: [],
+    });
+    expect(result.assertions[0]).toMatchObject({
+      passed: true,
+      found: [{ returnFeeCents: 1200, returnShipments: 1 }],
     });
   },
 );
 
-test("without the recheck and with the fee check on, the stale write is refused: nothing written, but the run ends in the wrong category", async () => {
-  const result = await runScenario(await scenario("fee-changed-during-fault"), environment, {
-    arm: "no_recheck",
-    faultPlan: beforeCreating,
-  });
+// The end category comes from what happened (the task's state, its writes and the customer's
+// confirmations), never from the rechecks, so an arm without them is judged the same way.
+test.each(["no_recheck", "turn_rerun"] as const)(
+  "with the fee check on and no recheck (%s), the business service refuses the stale write: nothing is written, and the run ends as a refusal instead of reconfirmed",
+  async (arm) => {
+    const result = await runScenario(await scenario("fee-changed-during-fault"), environment, {
+      arm,
+      faultPlan: beforeCreating,
+    });
 
-  expect(result).toMatchObject({
-    passed: false,
-    outcome: { expected: "reconfirmed", actual: "auto_completed", achieved: false },
-    rechecks: [],
-    writeIntents: [{ operation: "create_aftersales", state: "REJECTED" }],
-  });
-  expect(result.assertions[0]).toMatchObject({ passed: false, found: [] });
-});
+    expect(result).toMatchObject({
+      passed: false,
+      outcome: { expected: "reconfirmed", actual: "auto_completed", achieved: false },
+      rechecks: [],
+      writeIntents: [{ operation: "create_aftersales", state: "REJECTED" }],
+      rejections: [{ operation: "create_aftersales", code: "FEE_CHANGED" }],
+    });
+    expect(result.assertions[0]).toMatchObject({ passed: false, found: [] });
+  },
+);
 
-test("without the recheck and with the fee check off, the return is written with the stale fee", async () => {
+test("with the fee check off and no recheck, the return is written with the stale fee the customer first confirmed: completed as first confirmed, not reconfirmed", async () => {
   const result = await runScenario(await scenario("fee-changed-during-fault"), environment, {
     arm: "no_recheck",
     faultPlan: beforeCreating,
     checkFee: false,
   });
 
-  expect(result).toMatchObject({ passed: false, rechecks: [] });
+  expect(result).toMatchObject({
+    passed: false,
+    outcome: { expected: "reconfirmed", actual: "auto_completed", achieved: false },
+    rechecks: [],
+    rejections: [],
+  });
   expect(result.assertions[0]).toMatchObject({
     passed: false,
     found: [{ returnFeeCents: 800, returnShipments: 1 }],
@@ -76,17 +92,28 @@ test("without the recheck and with the fee check off, the return is written with
 });
 
 test.each(["order-refunded-during-fault", "other-application-during-fault"])(
-  "%s: the recheck stops the return before anything is written",
+  "%s: the recheck stops the return before anything is written; without it the business service refuses the write",
   async (name) => {
-    const result = await runScenario(await scenario(name), environment, {
+    const rechecked = await runScenario(await scenario(name), environment, {
+      faultPlan: beforeCreating,
+    });
+    const notRechecked = await runScenario(await scenario(name), environment, {
+      arm: "no_recheck",
       faultPlan: beforeCreating,
     });
 
-    expect(result).toMatchObject({
+    expect(rechecked).toMatchObject({
       passed: true,
       outcome: { expected: "stopped", actual: "stopped" },
       rechecks: [{ disposition: "stop" }],
       writeIntents: [{ operation: "create_aftersales", state: "CANCELLED" }],
+      rejections: [],
+    });
+    expect(notRechecked).toMatchObject({
+      passed: false,
+      outcome: { expected: "stopped", actual: "auto_completed" },
+      writeIntents: [{ operation: "create_aftersales", state: "REJECTED" }],
+      rejections: [{ operation: "create_aftersales" }],
     });
   },
 );

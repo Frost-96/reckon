@@ -10,9 +10,9 @@ import {
   listTurnReruns,
   listWriteIntents,
   type PlannedFault,
-  type Recheck,
   type RetryPolicyInput,
   type TurnRerun,
+  type WriteIntent,
   type WriteIntentState,
 } from "@reckon/kernel";
 import { canonicalJson } from "@reckon/shared";
@@ -108,6 +108,9 @@ export interface ScenarioResult {
   businessFaults: BusinessFaultReport[];
   // Only when the scenario changes business data during the fault.
   businessChanges?: BusinessChangeReport;
+  // Writes the business service refused by a business rule, e.g. FEE_CHANGED for a stale fee:
+  // counted apart from the end category (out of scope for the recovery mechanisms).
+  rejections: { operation: string; code: string }[];
   // Each recheck a recovery of the task ran: which reads changed, and the disposition enforced.
   rechecks: RecheckReport[];
   modelUsage: ModelUsageReport;
@@ -184,7 +187,7 @@ export async function runScenario(
   const assertions = await checkBusinessAssertions(
     environment.business.db,
     scenario.expected.business,
-    notTheTasks(scenario),
+    othersAftersalesIds(scenario),
   );
   const faults = await reportFaults(environment.executionDb, run.id, faultPlan);
   const businessFaultReports = await reportBusinessFaults(
@@ -193,7 +196,8 @@ export async function runScenario(
   );
   const handoff = await reportHandoff(environment, conversation);
   const rechecks = await listRechecks(environment.executionDb, conversation.taskId);
-  const actual = outcomeOf(conversation, rechecks);
+  const intents = await listWriteIntents(environment.executionDb, conversation.taskId);
+  const actual = outcomeOf(conversation, intents);
   const changed = scenario.businessChangesDuringFault.length > 0;
   const achieved = actual === scenario.expected.outcome;
   return {
@@ -223,8 +227,9 @@ export async function runScenario(
     })),
     modelUsage: await reportModelUsage(environment.executionDb, run.id),
     turnReruns: await listTurnReruns(environment.executionDb, conversation.taskId),
-    writeIntents: (await listWriteIntents(environment.executionDb, conversation.taskId)).map(
-      ({ operation, state }) => ({ operation, state }),
+    writeIntents: intents.map(({ operation, state }) => ({ operation, state })),
+    rejections: intents.flatMap(({ operation, state, error }) =>
+      state === "REJECTED" && error !== null ? [{ operation, code: error.code }] : [],
     ),
     handoff,
     ...(stream === undefined ? {} : { stream }),
@@ -266,7 +271,7 @@ async function judgeStream(stream: TaskStream, written: MessageView[]): Promise<
 
 // The aftersales orders on file that are not the task's: seeded, or another party's made during
 // the fault. Assertions that leave out seeded records leave these out too.
-function notTheTasks(scenario: Scenario): Set<string> {
+function othersAftersalesIds(scenario: Scenario): Set<string> {
   return new Set([
     ...scenario.business.aftersales.map((record) => record.id),
     ...scenario.businessChangesDuringFault.flatMap((change) =>
@@ -275,18 +280,57 @@ function notTheTasks(scenario: Scenario): Set<string> {
   ]);
 }
 
-// A conversation the user saw through ends as the dispositions of its rechecks have it: stopped
-// over reconfirmed over completed without either.
-function outcomeOf(conversation: Conversation, rechecks: Recheck[]): OutcomeCategory | null {
+const inEffect: ReadonlySet<WriteIntentState> = new Set(["CONFIRMED", "VERIFIED_DONE"]);
+
+// How the task ended, judged from what happened: its state, where its write intents ended and
+// what the customer confirmed (see outcomeCategories). Not from the rechecks, so an arm without
+// them is judged the same way. Null when the conversation broke off, or a write took effect only
+// in part without a handoff.
+function outcomeOf(conversation: Conversation, intents: WriteIntent[]): OutcomeCategory | null {
   if (conversation.ended === "task_ended" && conversation.taskState === "HANDED_OFF") {
     return "handed_off";
   }
   if (conversation.ended !== "script_completed") {
     return null;
   }
-  const dispositions = new Set(rechecks.map((recheck) => recheck.disposition));
-  if (dispositions.has("stop")) {
+  const confirmed = conversation.messages.flatMap(({ role, payload }) =>
+    role === "customer" && payload?.kind === "confirmation" ? [payload] : [],
+  );
+  if (confirmed.length === 0) {
+    return "auto_completed";
+  }
+  // The agent explained the refusal and the task went on; the refusal is counted apart.
+  if (intents.some((intent) => intent.state === "REJECTED")) {
+    return "auto_completed";
+  }
+  const effective = intents.filter((intent) => inEffect.has(intent.state));
+  if (effective.length === 0) {
     return "stopped";
   }
-  return dispositions.has("reconfirm") ? "reconfirmed" : "auto_completed";
+  const [first] = intents;
+  if (first === undefined || effective.length < intents.length) {
+    return null;
+  }
+  // The confirmation the write was made under: the earliest one it carries all parameters of.
+  const writtenUnder = confirmed.findIndex(
+    ({ tool, parameters }) => tool === first.tool && carries(first.parameters, parameters),
+  );
+  if (writtenUnder === -1) {
+    return null;
+  }
+  return writtenUnder === 0 ? "auto_completed" : "reconfirmed";
+}
+
+// Whether an operation's parameters hold each of the tool parameters the customer confirmed.
+function carries(written: unknown, confirmed: unknown): boolean {
+  if (typeof written !== "object" || written === null) {
+    return false;
+  }
+  if (typeof confirmed !== "object" || confirmed === null) {
+    return false;
+  }
+  const fields = new Map(Object.entries(written));
+  return Object.entries(confirmed).every(
+    ([key, value]) => fields.has(key) && canonicalJson(fields.get(key)) === canonicalJson(value),
+  );
 }
