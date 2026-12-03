@@ -25,8 +25,12 @@ afterAll(async () => {
   await database.close();
 });
 
-async function startTask(customerId = "C1"): Promise<string> {
-  const response = await app.inject({ method: "POST", url: "/tasks", payload: { customerId } });
+async function startTask(customerId = "C1", runId?: string): Promise<string> {
+  const response = await app.inject({
+    method: "POST",
+    url: "/tasks",
+    payload: { customerId, ...(runId === undefined ? {} : { runId }) },
+  });
   expect(response.statusCode).toBe(201);
   return response.json().id;
 }
@@ -231,14 +235,22 @@ test("the customer reads a confirmation request and confirms it", async () => {
 });
 
 test("the handoff information of a handed-off task can be read; a task not handed off has none", async () => {
-  const handedOff = await startTask();
+  const oneModelCall = await createRun(database.db, {
+    scenario: "budget",
+    config: { model: { kind: "scripted", turns: [] }, executionBudget: { modelCallsPerTurn: 1 } },
+  });
+  const handedOff = await startTask("C1", oneModelCall.id);
   await sendMessage(handedOff, "我想退货");
   const executor = createExecutor({
     db: database.db,
     owner: "executor-1",
     businessPackage: { systemPrompt: "", tools: [] },
-    model: createScriptedModel(Array(10).fill({ toolCalls: [{ name: "look", arguments: {} }] })),
-    executionBudget: { modelCallsPerTurn: 1 },
+    model: ({ taskId }) =>
+      createScriptedModel(
+        taskId === handedOff
+          ? Array(10).fill({ toolCalls: [{ name: "look", arguments: {} }] })
+          : [{ content: "好的" }],
+      ),
   });
   while (await executor.runOnce()) {}
   const notHandedOff = await startTask();

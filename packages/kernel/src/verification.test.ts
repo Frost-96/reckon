@@ -1,7 +1,6 @@
-import { type LogicalClock, logicalTime, startLogicalClock } from "@reckon/shared";
+import { logicalTime, startLogicalClock } from "@reckon/shared";
 import { afterAll, beforeAll, expect, onTestFinished, test } from "vitest";
 import {
-  type Arm,
   type BusinessPackage,
   createExecutor,
   createRun,
@@ -25,6 +24,7 @@ import {
   type Delivery,
   type ExecutionTestDatabase,
   lastToolResult,
+  type RunSettingsInput,
   startExecutionTestDatabase,
   sweepUntilExpired,
 } from "./testing.ts";
@@ -61,7 +61,7 @@ async function runTurnWith(
 
 async function confirmedTask(
   businessPackage: BusinessPackage,
-  runConfig?: { arm?: Arm; clock?: LogicalClock },
+  runConfig?: RunSettingsInput,
 ): Promise<string> {
   const run =
     runConfig === undefined
@@ -157,10 +157,11 @@ test("a write that timed out and is verified absent goes out again under its ori
   const service = bookingService({
     delivery: (operation, n) => (operation === "hold_room" && n === 1 ? "hang" : "answer"),
   });
-  const taskId = await confirmedTask(service.businessPackage);
+  const taskId = await confirmedTask(service.businessPackage, {
+    retryPolicy: { ...defaultRetryPolicy, requestTimeoutMs: 50 },
+  });
 
   const { outcome } = await runTurnWith(service.businessPackage, [book, { content: "Booked." }], {
-    retryPolicy: { ...defaultRetryPolicy, requestTimeoutMs: 50 },
     writeDeadlineMs: 100,
     verificationMarginMs: 50,
   });

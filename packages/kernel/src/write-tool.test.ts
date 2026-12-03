@@ -22,6 +22,7 @@ import {
   bookingService,
   type ExecutionTestDatabase,
   lastToolResult,
+  type RunSettingsInput,
   type SentWrite,
   startExecutionTestDatabase,
   sweepUntilExpired,
@@ -68,8 +69,12 @@ async function requestedConfirmation(taskId: string): Promise<number> {
   return request.seq;
 }
 
-async function confirmedTask(businessPackage: BusinessPackage, parameters: unknown) {
-  const taskId = await taskWithMessage(db, "book R7 for two nights for Ada");
+async function confirmedTask(
+  businessPackage: BusinessPackage,
+  parameters: unknown,
+  settings?: RunSettingsInput,
+) {
+  const taskId = await taskWithMessage(db, "book R7 for two nights for Ada", settings);
   await runTurnWith(businessPackage, [{ toolCalls: [requestConfirmation(parameters)] }]);
   await postCustomerMessage(db, taskId, "yes", { confirms: await requestedConfirmation(taskId) });
   return taskId;
@@ -283,17 +288,21 @@ const quickRetries = {
   requestTimeoutMs: 1000,
 };
 
+const quickRetriesThenProbe = {
+  retryPolicy: quickRetries,
+  externalWait: { ...defaultExternalWait, initialProbeDelayMs: 1 },
+};
+
 const timerSlackMs = 2;
 
 test("a write turned away with 503 is resent under the same operation ID with a fresh deadline after backing off", async () => {
   const { sent, businessPackage } = bookingService({ unavailable: { hold_room: 2 } });
-  const taskId = await confirmedTask(businessPackage, booking);
+  const taskId = await confirmedTask(businessPackage, booking, { retryPolicy: quickRetries });
 
-  const { model } = await runTurnWith(
-    businessPackage,
-    [{ toolCalls: [{ name: "book_room", arguments: booking }] }, { content: "Booked." }],
-    { retryPolicy: quickRetries },
-  );
+  const { model } = await runTurnWith(businessPackage, [
+    { toolCalls: [{ name: "book_room", arguments: booking }] },
+    { content: "Booked." },
+  ]);
 
   expect(sent.map((write) => write.operation)).toEqual([
     "hold_room",
@@ -319,14 +328,12 @@ test("a write turned away with 503 is resent under the same operation ID with a 
 
 test("a write still turned away at its last attempt leaves the task waiting for the service, unsent; at the probe the next holder sends it", async () => {
   const { sent, businessPackage } = bookingService({ unavailable: { hold_room: 3 } });
-  const taskId = await confirmedTask(businessPackage, booking);
+  const taskId = await confirmedTask(businessPackage, booking, quickRetriesThenProbe);
   const givingUp = createExecutor({
     db,
     owner: "executor-1",
     businessPackage,
     model: createScriptedModel([{ toolCalls: [{ name: "book_room", arguments: booking }] }]),
-    retryPolicy: quickRetries,
-    externalWait: { ...defaultExternalWait, initialProbeDelayMs: 1 },
     ...shortLease,
   });
 
@@ -340,10 +347,7 @@ test("a write still turned away at its last attempt leaves the task waiting for 
 
   await sleep(5);
   expect(await wakeDueTasks(db)).toContain(taskId);
-  await runTurnWith(businessPackage, [{ content: "Booked." }], {
-    owner: "executor-2",
-    retryPolicy: quickRetries,
-  });
+  await runTurnWith(businessPackage, [{ content: "Booked." }], { owner: "executor-2" });
 
   expect(sent.map((write) => write.operation)).toEqual([
     "hold_room",
@@ -363,13 +367,12 @@ test("a write refused for arriving past its deadline is resent under the same op
   const { sent, verifications, businessPackage } = bookingService({
     delivery: (operation, n) => (operation === "hold_room" && n === 1 ? "late" : "answer"),
   });
-  const taskId = await confirmedTask(businessPackage, booking);
+  const taskId = await confirmedTask(businessPackage, booking, { retryPolicy: quickRetries });
 
-  await runTurnWith(
-    businessPackage,
-    [{ toolCalls: [{ name: "book_room", arguments: booking }] }, { content: "Booked." }],
-    { retryPolicy: quickRetries },
-  );
+  await runTurnWith(businessPackage, [
+    { toolCalls: [{ name: "book_room", arguments: booking }] },
+    { content: "Booked." },
+  ]);
 
   expect(sent.map((write) => write.operation)).toEqual(["hold_room", "hold_room", "issue_voucher"]);
   const [late, resent] = sent;
@@ -386,14 +389,12 @@ test("a write refused past its deadline at every attempt waits for the service s
   const { sent, verifications, businessPackage } = bookingService({
     delivery: (operation, n) => (operation === "hold_room" && n <= 3 ? "late" : "answer"),
   });
-  const taskId = await confirmedTask(businessPackage, booking);
+  const taskId = await confirmedTask(businessPackage, booking, quickRetriesThenProbe);
   const givingUp = createExecutor({
     db,
     owner: "executor-1",
     businessPackage,
     model: createScriptedModel([{ toolCalls: [{ name: "book_room", arguments: booking }] }]),
-    retryPolicy: quickRetries,
-    externalWait: { ...defaultExternalWait, initialProbeDelayMs: 1 },
     writeDeadlineMs: 50,
     verificationMarginMs: 10,
     ...shortLease,
@@ -410,7 +411,6 @@ test("a write refused past its deadline at every attempt waits for the service s
   expect(await wakeDueTasks(db)).toContain(taskId);
   await runTurnWith(businessPackage, [{ content: "Booked." }], {
     owner: "executor-2",
-    retryPolicy: quickRetries,
     writeDeadlineMs: 50,
     verificationMarginMs: 10,
   });
@@ -565,7 +565,7 @@ test.each(["hold_room", "issue_voucher"])(
     const { sent, businessPackage } = bookingService({
       delivery: (operation, n) => (operation === stalledOperation && n === 2 ? "late" : "answer"),
     });
-    const taskId = await confirmedTask(businessPackage, booking);
+    const taskId = await confirmedTask(businessPackage, booking, { retryPolicy: quickRetries });
     let frozen!: () => void;
     let wake!: () => void;
     const reachedFaultPoint = new Promise<void>((resolve) => {
@@ -581,7 +581,6 @@ test.each(["hold_room", "issue_voucher"])(
       model: createScriptedModel([{ toolCalls: [{ name: "book_room", arguments: booking }] }]),
       leaseSeconds: 1,
       heartbeatIntervalMs: 60_000,
-      retryPolicy: quickRetries,
       writeDeadlineMs: 50,
       async onFaultPoint(point) {
         if (point.name === "after_sent" && point.operation === stalledOperation) {

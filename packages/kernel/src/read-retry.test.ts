@@ -5,16 +5,18 @@ import {
   type BusinessPackage,
   createExecutor,
   createScriptedModel,
-  createTask,
   defineReadTool,
   type ExecutionDb,
   type ExecutorOptions,
   getTask,
-  postCustomerMessage,
   readStepLog,
   type ScriptedStep,
 } from "./index.ts";
-import { type ExecutionTestDatabase, startExecutionTestDatabase } from "./testing.ts";
+import {
+  type ExecutionTestDatabase,
+  startExecutionTestDatabase,
+  taskWithMessage,
+} from "./testing.ts";
 
 let database: ExecutionTestDatabase;
 let db: ExecutionDb;
@@ -77,19 +79,11 @@ async function runTurnWith(
   script: ScriptedStep[],
   options: Partial<ExecutorOptions> = {},
 ) {
-  const task = await createTask(db, { customerId: "C1" });
-  await postCustomerMessage(db, task.id, "how many A are left?");
+  const taskId = await taskWithMessage(db, "how many A are left?", { retryPolicy: quickRetries });
   const model = createScriptedModel(script);
-  const executor = createExecutor({
-    db,
-    owner: "executor-1",
-    businessPackage,
-    model,
-    retryPolicy: quickRetries,
-    ...options,
-  });
+  const executor = createExecutor({ db, owner: "executor-1", businessPackage, model, ...options });
   const turn = executor.runOnce();
-  return { taskId: task.id, model, turn };
+  return { taskId, model, turn };
 }
 
 test("a read the business service turns away is retried after backing off, and the model sees only its answer", async () => {
