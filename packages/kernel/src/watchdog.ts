@@ -7,15 +7,12 @@ import { createSweeper, type Sweeper } from "./sweeper.ts";
 
 export interface WatchdogOptions {
   db: ExecutionDb;
-  // Pause between the end of one sweep and the start of the next.
   scanIntervalMs?: number;
-  // A failed sweep is reported here and simply tried again on the next one.
   onError?: (error: unknown) => void;
 }
 
 export type Watchdog = Sweeper;
 
-// Runs apart from the executors, so a lease still runs out when every holder is gone.
 export function createWatchdog(options: WatchdogOptions): Watchdog {
   return createSweeper(
     () => expireLeases(options.db),
@@ -26,17 +23,12 @@ export function createWatchdog(options: WatchdogOptions): Watchdog {
 
 export interface ExpiredLease {
   taskId: string;
-  // The holder whose lease ran out, and the version it held.
   owner: string;
   version: number;
 }
 
-// One watchdog sweep: every RUNNING task whose lease has run out by the database clock goes
-// back to READY for a peer to claim, which then recovers it. The version stays, so the next
-// claim moves past the expired one.
 export async function expireLeases(db: ExecutionDb): Promise<ExpiredLease[]> {
   return db.transaction(async (tx) => {
-    // A row a checkpoint or heartbeat holds right now is left to the next sweep.
     const rows = await tx
       .select({ taskId: tasks.id, owner: tasks.owner, version: tasks.version })
       .from(tasks)

@@ -88,7 +88,6 @@ test("in candidate-orders scenarios the customer does not name the order and bou
   }
 });
 
-// The files are what gets reviewed, run and frozen; they must not drift from their templates.
 test("the committed scenario files of both sets are exactly what the generator produces", async () => {
   for (const set of ["dev", "test"] as const) {
     const committed = await loadScenarioSet(scenarioSetDirectory(set));

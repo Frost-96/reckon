@@ -22,7 +22,6 @@ export interface AftersalesView {
   returnShipment: ReturnShipmentView | null;
 }
 
-// Wall-clock creation times are deliberately left out: they differ between runs of a scenario.
 export async function findAftersales(
   db: BusinessQueries,
   filter: { customerId: string; orderId?: string; aftersalesId?: string },

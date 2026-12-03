@@ -16,7 +16,6 @@ import {
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 
-// An error answered with `{ error: { code, message } }` and the given status code.
 export class ApiError extends Error {
   readonly statusCode: number;
   readonly code: string;
@@ -44,19 +43,16 @@ const taskParams = z.object({ taskId: z.string() });
 const createTaskBody = z
   .object({
     customerId: z.string().min(1),
-    // The experiment run the task belongs to; the evaluator's simulated user sets it.
     runId: z.uuid().optional(),
   })
   .strict();
 const customerMessageBody = z
   .object({
     content: z.string().min(1),
-    // The seq of the agent message whose confirmation request this message confirms.
     confirms: z.int().positive().optional(),
   })
   .strict();
 
-// Task ids are UUIDs; anything else cannot name a task.
 export function taskIdOf(params: unknown): string {
   const { taskId } = parseRequest(taskParams, params);
   return z.uuid().safeParse(taskId).success ? taskId : taskNotFound();
@@ -76,7 +72,6 @@ export function messageView({ turn, seq, role, content, payload, createdAt }: Us
   return { turn, seq, role, content, payload, createdAt: createdAt.toISOString() };
 }
 
-// Maps the kernel's refusals of a customer action on a task to API errors.
 function refusal(error: unknown): never {
   if (error instanceof TaskNotFoundError) {
     taskNotFound();
@@ -120,7 +115,6 @@ export function registerTaskRoutes(app: FastifyInstance, db: ExecutionDb): void 
     }
   });
 
-  // The customer closes the task.
   app.post("/tasks/:taskId/close", async (request) => {
     const taskId = taskIdOf(request.params);
     try {
@@ -130,7 +124,6 @@ export function registerTaskRoutes(app: FastifyInstance, db: ExecutionDb): void 
     }
   });
 
-  // What the human taking over a handed-off task is given (交接信息).
   app.get("/tasks/:taskId/handoff", async (request) => {
     const taskId = taskIdOf(request.params);
     if ((await getTask(db, taskId)) === undefined) {

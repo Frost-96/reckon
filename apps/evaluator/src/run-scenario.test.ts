@@ -77,7 +77,6 @@ test("a simulated user choosing among the offered options does not guess when mo
     ({ template }) => template === "candidate-orders",
   );
   const scenario = parseScenario(candidates?.scenario);
-  // The product the customer bought in every candidate order, so every option mentions it.
   const productName = scenario.business.orders[0]?.lines[0]?.productName ?? "";
   const ambiguous = {
     ...scenario.simulatedUser,
@@ -117,7 +116,6 @@ test("the executor drops itself between the two writes and a peer finishes the r
       faultPoint: "after_write_confirmed:create_aftersales",
       fired: true,
       recovery,
-      // Reported on its own: a peer, not the restarted instance, carries the recovery.
       containerRestartMs: expect.any(Number),
     },
   ]);
@@ -155,13 +153,10 @@ test("a crash after a read passes under turn rerun and under call checkpoint; th
       { passed: true, found: [] },
     ]);
   }
-  // The read crashed in turn 1 after its first model call; the rerun threw that call away.
   expect(rerun.turnReruns).toMatchObject([
     { turn: 1, discarded: { modelCalls: 1, toolCalls: 0 }, replanning: "no_confirmation" },
   ]);
   expect(checkpointed.turnReruns).toEqual([]);
-  // The repeated call streamed under the new attempt as the step it was then logged as, so the
-  // customer's view dropped the dropped attempt's draft.
   expect(rerun.stream).toMatchObject({
     consistent: true,
     drafts: expect.arrayContaining([
@@ -169,7 +164,6 @@ test("a crash after a read passes under turn rerun and under call checkpoint; th
       expect.objectContaining({ turn: 1, stepSeq: 2, attempt: 2 }),
     ]),
   });
-  // The script's turns make 2 + 1 + 2 + 2 model calls; call checkpoints repeat none of them.
   expect(checkpointed.modelUsage.modelCalls).toBe(7);
   expect(rerun.modelUsage.modelCalls).toBe(8);
   expect(rerun.modelUsage.inputTokens).toBeGreaterThan(checkpointed.modelUsage.inputTokens ?? 0);
@@ -194,7 +188,6 @@ test("a crash between the two writes passes under turn rerun: the rerun keeps th
     { passed: true, found: [{ quantity: 1, returnShipments: 1 }] },
     { passed: true, found: [] },
   ]);
-  // Turn 3 wrote after the customer confirmed in it; the order read in turn 1 was not rerun.
   expect(result.turnReruns).toMatchObject([
     {
       turn: 3,

@@ -50,8 +50,6 @@ const bookingTurns = [
 
 class Dropped extends Error {}
 
-// Executors serving runs as the executor process does, except that a planned fault drops the
-// instance by throwing instead of killing the process. Records which points fired.
 function executors(businessPackage: BusinessPackage) {
   const fired: FaultPoint[] = [];
   const executor = (owner: string) =>
@@ -74,7 +72,6 @@ function executors(businessPackage: BusinessPackage) {
   return { fired, executor };
 }
 
-// Turn 1 asks to confirm the booking; the customer confirms, which starts turn 2.
 async function confirmedBooking(
   faultPlan: PlannedFault[],
   first: ReturnType<typeof createExecutor>,
@@ -99,7 +96,6 @@ test("a planned fault point drops the executor the first time the run reaches it
 
   await expect(first.runOnce()).rejects.toThrow(Dropped);
   await sweepUntilExpired(db, taskId);
-  // The peer passes the same point after the second write, and goes on.
   expect(await executor("executor-2").runOnce()).toEqual({ taskId, result: "waiting_user" });
 
   expect(fired).toMatchObject([{ name: "after_write_confirmed", operation: "hold_room" }]);

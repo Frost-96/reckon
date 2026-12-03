@@ -8,14 +8,11 @@ import { recordConfirmationRequest } from "./confirmations.ts";
 import type { ExecutionTx } from "./db/database.ts";
 import type { MessagePayload } from "./tasks.ts";
 
-// Kernel built-ins that end the turn: the agent waits for the customer instead of going on.
-
 export interface InteractionTool<Parameters extends z.ZodType = z.ZodType> {
   kind: "interaction";
   name: string;
   description: string;
   parameters: Parameters;
-  // What the customer is shown, and what the model is told the call did.
   ask(parameters: z.output<Parameters>): Question;
 }
 
@@ -23,7 +20,6 @@ export interface Question {
   content: string;
   payload: MessagePayload;
   result: unknown;
-  // Kernel state the question opens, written with the question itself.
   record?(tx: ExecutionTx, at: { taskId: string; seq: number }): Promise<void>;
 }
 
@@ -53,8 +49,6 @@ export const askUser = defineInteractionTool({
 
 export const requestConfirmationName = "request_confirmation";
 
-// Offered once the business package has write tools that need confirming: the customer confirms
-// the normalized parameters of one write tool, and only then may that tool write with them.
 export function requestConfirmation(writeTools: readonly WriteToolDeclaration[]): InteractionTool {
   const byName = new Map(writeTools.map((tool) => [tool.name, tool]));
   const [first, ...rest] = writeTools.map((tool) =>
@@ -89,7 +83,6 @@ export function requestConfirmation(writeTools: readonly WriteToolDeclaration[])
   });
 }
 
-// The synthetic result of a call the model made after the turn had already ended.
 export const notExecuted: ToolError = {
   code: "NOT_EXECUTED",
   message: "未执行：本轮已转为等待用户",

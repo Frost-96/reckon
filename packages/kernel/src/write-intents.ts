@@ -14,35 +14,22 @@ export interface WriteIntent {
   parameters: unknown;
   deadline: Date | null;
   result: unknown;
-  // The business rejection once REJECTED; why it was handed off once HANDOFF.
   error: ToolError | null;
   createdAt: Date;
   updatedAt: Date;
 }
 
-// The state machine's transitions implemented so far, each with what it records.
 export type WriteIntentTransition =
-  // Persisted before the request goes out, with the deadline the request carries.
   | { from: "PREPARED"; to: "SENT"; deadline: Date }
   | { from: "SENT"; to: "CONFIRMED"; result: unknown }
   | { from: "SENT"; to: "REJECTED"; error: ToolError }
-  // Turned away before being handled (503), so certainly not committed; resent after a backoff
-  // with a new deadline.
   | { from: "SENT"; to: "PREPARED"; deadline: null }
-  // The response was lost or did not come in time.
   | { from: "SENT"; to: "UNKNOWN" }
-  // Verification, only once the deadline and the margin have passed.
   | { from: "SENT" | "UNKNOWN"; to: "VERIFIED_DONE"; result: unknown }
   | { from: "SENT" | "UNKNOWN"; to: "VERIFIED_ABSENT" }
   | { from: "SENT" | "UNKNOWN"; to: "HANDOFF"; error: ToolError }
-  // Sent again under its original operation ID, with the newly confirmed parameters if any.
   | { from: "VERIFIED_ABSENT"; to: "PREPARED"; parameters: unknown }
-  // Sent again with a fresh deadline without knowing whether the last send took effect: only the
-  // no_verify ablation does this.
   | { from: "SENT" | "UNKNOWN"; to: "SENT"; deadline: Date; parameters: unknown }
-  // Disposition stop: a write not known to be in effect is never sent (again). SENT and UNKNOWN
-  // reach a recheck only under no_verify, which leaves them unverified; one the business package
-  // saw in effect (by its client ref) makes the disposition a handoff instead.
   | { from: "PREPARED" | "VERIFIED_ABSENT" | "SENT" | "UNKNOWN"; to: "CANCELLED" };
 
 export async function prepareWriteIntent(

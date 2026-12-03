@@ -20,8 +20,6 @@ import {
   startAftersalesUnderTest,
 } from "./test-support.ts";
 
-// Recovery with the aftersales rules against the business mock: the executor drops itself
-// mid-return, the business data changes while it is down, and a peer takes over.
 let env: AftersalesUnderTest;
 
 beforeAll(async () => {
@@ -71,8 +69,6 @@ async function runTurn(script: ScriptedStep[], options: Partial<ExecutorOptions>
   return { model, outcome: await executor.runOnce() };
 }
 
-// Turn 1 reads the order, its applications and its rules, then asks to confirm the return; the
-// customer confirms. Turn 2 submits it, and its executor drops itself at `dropAt`.
 async function droppedWhileReturning(dropAt: FaultPoint["name"]): Promise<string> {
   const task = await createTask(env.db, { customerId: "C1" });
   await postCustomerMessage(env.db, task.id, "我要退一个电水壶");
@@ -128,8 +124,6 @@ test("an aftersales order whose response was lost is not taken for a conflicting
   const peer = await runTurn([{ content: "退货已提交。" }]);
 
   expect(peer.outcome).toEqual({ taskId, result: "waiting_user" });
-  // Verification found the order; the recheck saw it among the applications, and the kettle it
-  // claims, and took both for the task's own.
   expect(await listRechecks(env.db, taskId)).toMatchObject([
     {
       disposition: "continue",
@@ -195,7 +189,6 @@ test("an order refunded between the two writes hands the task off: the return ca
     handoffReason: "RECHECK_HANDOFF",
   });
   expect(await aftersalesOf("C1")).toMatchObject([{ returnShipment: null }]);
-  // The next step names the change, instead of finishing a return the refund overtook.
   const handoff = await getHandoff(env.db, taskId);
   expect(handoff?.info).toMatchObject({
     reason: "RECHECK_HANDOFF",

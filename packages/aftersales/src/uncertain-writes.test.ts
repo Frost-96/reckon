@@ -10,7 +10,6 @@ import {
 let env: AftersalesUnderTest;
 
 beforeAll(async () => {
-  // A short deadline and margin, so verification does not keep the test waiting.
   env = await startAftersalesUnderTest({
     executor: { writeDeadlineMs: 200, verificationMarginMs: 100 },
   });
@@ -58,7 +57,6 @@ test("an aftersales order whose response was lost is found by its client ref and
     { operation: "create_aftersales", state: "VERIFIED_DONE", result: { id: record?.id } },
     { operation: "create_return_shipment", state: "CONFIRMED" },
   ]);
-  // The agent gets what the lost response would have said.
   expect(lastToolResult(model.requests[1])).toEqual({
     create_aftersales: { ...record, returnShipment: null },
     create_return_shipment: record?.returnShipment,
@@ -137,7 +135,6 @@ test("an operation ID the business service already holds for other parameters is
 });
 
 test("verification cannot tell when the business service does not answer", async () => {
-  // Nothing listens on port 1.
   const [createAftersales] = submitReturnOperations("http://127.0.0.1:1");
 
   const verified = await createAftersales?.verify({

@@ -1,16 +1,11 @@
 import { z } from "zod";
 import type { BusinessClock } from "./business-clock.ts";
 
-// The bounded retry policy for a business service that is briefly unavailable. Part of the run
-// config, and the same for every arm.
 export const retryPolicySchema = z
   .object({
-    // Attempts per request, the first one included.
     maxAttempts: z.int().min(1).default(4),
     initialBackoffMs: z.int().nonnegative().default(1000),
     backoffMultiplier: z.number().min(1).default(2),
-    // A read that has not answered by then is abandoned and retried; a write that has not is
-    // left with an unknown outcome (verified, or sent again by the no_verify arm).
     requestTimeoutMs: z.int().positive().default(3000),
   })
   .strict();
@@ -39,9 +34,7 @@ export type ExternalWait = z.output<typeof externalWaitSchema>;
 export type ExternalWaitInput = z.input<typeof externalWaitSchema>;
 export const defaultExternalWait: ExternalWait = externalWaitSchema.parse({});
 
-// The business service was still unavailable after the last attempt the policy allows.
 export class ServiceUnavailableError extends Error {
-  // The read tool or write operation that could not get through.
   readonly target: string;
   readonly attempts: number;
 

@@ -7,11 +7,6 @@ import {
   verifyFreeze,
 } from "./freeze.ts";
 
-// pnpm dataset generate: rewrites the development and test set files from the templates.
-// pnpm dataset freeze:   records the hashes of the test set, the prompt and the tool definitions.
-// pnpm dataset verify:   exit 0 when none of them changed since the freeze, 1 when something
-//                        did, 2 when there is no freeze yet.
-
 const usage = "Usage: pnpm dataset generate | freeze | verify";
 const [command, ...extra] = process.argv.slice(2);
 if (extra.length > 0) {
@@ -22,7 +17,6 @@ if (extra.length > 0) {
 switch (command) {
   case "generate": {
     const written = await writeDataset(generateDataset());
-    // Formatted as the linter wants it, so the committed files pass `pnpm lint`.
     execFileSync(
       "pnpm",
       [

@@ -1,6 +1,5 @@
 import { z } from "zod";
 
-// An error the mock answers with `{ error: { code, message } }` and the given status code.
 export class Rejection extends Error {
   readonly statusCode: number;
   readonly code: string;
@@ -12,7 +11,6 @@ export class Rejection extends Error {
   }
 }
 
-// A write refused by a business rule; nothing is committed and the idempotency key stays free.
 export function businessRejection(code: string, message: string): Rejection {
   return new Rejection(422, code, message);
 }

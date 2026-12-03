@@ -6,7 +6,6 @@ import {
   startAftersalesUnderTest,
 } from "./test-support.ts";
 
-// The business service's clock, fixed so deadlines and eligibility are known literals.
 const businessNow = new Date("2026-03-10T12:00:00.000Z");
 
 let env: AftersalesUnderTest;

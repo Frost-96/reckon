@@ -63,11 +63,8 @@ test("the scripted model reports token usage, one token per four characters of t
   const again = await model.complete(request);
   const prompted = await model.complete(withPrompt);
 
-  // {"messages":[{"content":"hi","role":"user"}],"tools":[]} is 56 characters, and
-  // {"content":"您好","toolCalls":[]} is 31.
   expect(plain.usage).toEqual({ inputTokens: 14, outputTokens: 8 });
   expect(again.usage).toEqual(plain.usage);
-  // A longer context costs more input tokens; the same reply costs the same output tokens.
   expect(prompted.usage?.inputTokens).toBeGreaterThanOrEqual(14 + 100);
   expect(prompted.usage?.outputTokens).toBe(8);
 });

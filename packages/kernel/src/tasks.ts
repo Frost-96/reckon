@@ -10,20 +10,15 @@ export type Task = typeof tasks.$inferSelect;
 
 export type MessageRole = (typeof messageRoles)[number];
 
-// The structured part of a message, beyond its text.
 export type MessagePayload =
-  // Agent: what the customer is asked to fill in.
   | { kind: "question"; slot: string; options?: string[] }
-  // Agent: the normalized parameters the customer is asked to confirm.
   | { kind: "confirmation_request"; tool: string; parameters: unknown }
-  // Customer: confirms the request shown in the agent message with this seq.
   | { kind: "confirmation"; seq: number; tool: string; parameters: unknown }
   | { kind: "waiting_external" };
 
 export interface UserVisibleMessage {
   taskId: string;
   turn: number;
-  // Customer messages are 0; an agent message takes the seq of the step that produced it.
   seq: number;
   role: MessageRole;
   content: string;
@@ -53,12 +48,10 @@ export class TaskNotWaitingForCustomerError extends Error {
   }
 }
 
-// A new task waits for the customer's first message. A task of an experiment run names it.
 export async function createTask(
   db: ExecutionDb,
   input: { customerId: string; runId?: string },
 ): Promise<Task> {
-  // Runs are never deleted, so one found here is still there at the insert.
   if (input.runId !== undefined && (await getRun(db, input.runId)) === undefined) {
     throw new RunNotFoundError(input.runId);
   }
@@ -90,11 +83,9 @@ export class ConfirmationNotPendingError extends Error {
 }
 
 export interface CustomerMessageOptions {
-  // The seq of the agent message whose confirmation request this message confirms.
   confirms?: number;
 }
 
-// Starts the next turn with the customer's message and queues the task for an executor.
 export async function postCustomerMessage(
   db: ExecutionDb,
   taskId: string,
@@ -134,7 +125,6 @@ export async function postCustomerMessage(
   });
 }
 
-// The customer closes the task; only between turns, so no executor holds it.
 export async function closeTask(db: ExecutionDb, taskId: string): Promise<Task> {
   return db.transaction(async (tx) => {
     const [task] = await tx.select().from(tasks).where(eq(tasks.id, taskId)).for("update");
@@ -159,7 +149,6 @@ export async function closeTask(db: ExecutionDb, taskId: string): Promise<Task> 
   });
 }
 
-// Keyed by (task, turn, seq): writing the same message again is ignored, and announced only once.
 export async function appendUserVisibleMessage(
   db: ExecutionQueries,
   message: Omit<UserVisibleMessage, "createdAt" | "payload"> & { payload?: MessagePayload },

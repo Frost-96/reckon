@@ -5,20 +5,16 @@ import { backOff, type RetryPolicy, ServiceUnavailableError } from "./retry.ts";
 
 export interface ReadContext {
   lease: Lease;
-  // Aborted when the lease is lost.
   signal: AbortSignal;
   retryPolicy: RetryPolicy;
   clock: BusinessClock;
 }
 
-// The attempt was abandoned at the retry policy's timeout.
 interface TimedOut {
   status: "timed_out";
   error: unknown;
 }
 
-// Runs a read tool until the business service answers, within the retry policy. A read has no
-// effect, so an attempt turned away or not answered in time is simply made again.
 export async function runReadTool(
   context: ReadContext,
   tool: ReadToolDeclaration,
@@ -51,7 +47,6 @@ async function attemptRead(
       signal: AbortSignal.any([context.signal, timeout]),
     });
   } catch (error) {
-    // Whatever the tool made of the abort, only the timeout is ours to retry.
     if (timeout.aborted && !context.signal.aborted) {
       return { status: "timed_out", error };
     }

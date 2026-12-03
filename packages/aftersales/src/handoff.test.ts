@@ -2,7 +2,6 @@ import type { HandoffWriteIntent } from "@reckon/kernel";
 import { expect, test } from "vitest";
 import { createAftersalesPackage } from "./index.ts";
 
-// The handoff hook: what a human taking over should do next, by rule from the write intents.
 const { suggestNextStep } = createAftersalesPackage({
   businessServiceUrl: "http://business.invalid",
 });
@@ -95,8 +94,6 @@ test.each([
     nextStep:
       "业务系统拒绝了订单 O1 商品行 L1 的退货（RETURN_WINDOW_EXPIRED：已超过售后期限）：向顾客说明原因，不要重复提交",
   },
-  // What a write left behind is not what this hook expects: it never throws, it says to look
-  // the write up instead.
   {
     case: "an aftersales order written with no id in its result",
     writeIntents: [intent("create_aftersales", { result: { status: "in_progress" } })],

@@ -57,7 +57,6 @@ test("the watchdog returns a task to READY once its lease has run out by the dat
   );
   await expect(dropped.executor.runOnce()).rejects.toThrow("executor dropped");
 
-  // The holder is gone, but its lease has not run out yet.
   expect(await expireLeases(db)).toEqual([]);
   expect(await getTask(db, taskId)).toMatchObject({ state: "RUNNING", owner: "executor-1" });
 
@@ -109,7 +108,6 @@ test("a peer takes over a dropped instance's task and goes on from its step log 
   });
   expect(await peer.executor.runOnce()).toEqual({ taskId, result: "waiting_user" });
 
-  // The peer's only model call already carries everything the dropped instance had logged.
   expect(peer.model.requests).toHaveLength(1);
   expect(peer.model.requests[0]?.messages).toEqual([
     { role: "system", content: "You answer stock questions." },
@@ -127,8 +125,6 @@ test("a peer takes over a dropped instance's task and goes on from its step log 
     },
     { role: "tool", toolCallId: "call_2_1", content: '{"sku":"B","units":0}' },
   ]);
-  // The recheck ran the logged volatile read again (unchanged, so the context stays as it was),
-  // then the read whose result was never checkpointed ran again.
   expect(lookups).toEqual(["A", "B", "A", "B"]);
   expect((await readStepLog(db, taskId)).map((step) => [step.kind, step.attempt])).toEqual([
     ["model", 1],
@@ -178,13 +174,10 @@ test("a takeover leaves lease events stamped by the database clock: expired, cla
   ]);
   const times = events.map((event) => Number(event.at));
   expect(times).toEqual([...times].sort((a, b) => a - b));
-  // Detected by the database clock, so never before the lease ran out.
   expect(times[1]).toBeGreaterThanOrEqual(Number(deadLease?.leaseUntil));
-  // The peer took its first step only after it had resumed.
   const firstPeerStep = (await readStepLog(db, taskId)).find((step) => step.attempt === 2);
   expect(Number(firstPeerStep?.createdAt)).toBeGreaterThanOrEqual(times[4] ?? Infinity);
 
-  // A later turn is no recovery: its claim is all it records.
   await postCustomerMessage(db, taskId, "thanks");
   await executor(businessPackage, [{ content: "You're welcome." }], {
     owner: "executor-1",
@@ -204,7 +197,6 @@ test("a dropped instance that wakes after the takeover has its checkpoints refus
   const woken = new Promise<void>((resolve) => {
     wake = resolve;
   });
-  // Stalled at the fault point with its heartbeat stalled too, as under SIGSTOP.
   const zombie = executor(
     businessPackage,
     [

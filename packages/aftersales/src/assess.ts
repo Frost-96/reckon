@@ -7,24 +7,7 @@ import type {
 } from "@reckon/kernel";
 import { z } from "zod";
 
-// The aftersales disposition rules (处置) for business conditions a recheck found changed. The
-// highest level any change calls for wins: handoff > stop > reconfirm > continue.
-// - stop: the order was refunded; another party has an application in progress on the line; the
-//   aftersales window has closed; nothing on the line is returnable any more.
-// - reconfirm: less is returnable than the customer confirmed, but more than nothing; the return
-//   fee changed while the aftersales order is not created yet.
-// - handoff: a change that calls for stop, once a write of the task has taken effect (e.g. the
-//   aftersales order exists but its return shipment does not): it cannot be stopped cleanly.
-// - continue: anything else, e.g. a change to another order, or the fee after the aftersales order
-//   was created (ADR 0006).
-// The task's own writes are told by their client ref, the operation ID they were sent with
-// (ADR 0005), whatever their intents say (no_verify leaves a lost response UNKNOWN): an aftersales
-// order whose response was lost is not another party's application, it counts as in effect, and
-// what the task's own orders claim of a line still counts as returnable for it.
-// Before the customer confirmed anything, the task's concern is the orders it looked up by number.
-
 const inEffect: ReadonlySet<WriteIntentState> = new Set(["CONFIRMED", "VERIFIED_DONE"]);
-// Aftersales orders in these statuses use up the line's returnable quantity.
 const claiming: ReadonlySet<string> = new Set(["in_progress", "completed"]);
 
 const orderView = z.looseObject({
@@ -33,7 +16,6 @@ const orderView = z.looseObject({
   lines: z.array(z.looseObject({ id: z.string(), returnableQuantity: z.int() })),
 });
 type OrderView = z.output<typeof orderView>;
-// query_order answers one order, or { orders } when no order was named.
 const orderResult = z.union([
   orderView.transform((order) => [order]),
   z.looseObject({ orders: z.array(orderView) }).transform(({ orders }) => orders),
@@ -59,7 +41,6 @@ const rulesResult = z.looseObject({
   returnFeeCents: z.int(),
 });
 
-// What the task is about: the return the customer confirmed, or else the one it began writing.
 const subjectSchema = z.looseObject({
   orderId: z.string(),
   lineId: z.string(),
@@ -92,7 +73,6 @@ export function assessAftersales(input: AssessInput): Disposition {
     : { kind: "reconfirm", reason: reconfirm.reason };
 }
 
-// One of the task's own aftersales orders, known to exist.
 interface OwnAftersales {
   orderId: string;
   lineId: string;
@@ -103,7 +83,6 @@ class TaskFacts {
   readonly subject: Subject | undefined;
   readonly ownRefs: ReadonlySet<string>;
   readonly anyWriteInEffect: boolean;
-  // By client ref: seen in a reread application list, or created by an intent known in effect.
   private readonly ownAftersales = new Map<string, OwnAftersales>();
 
   constructor({ writeIntents, confirmation, changes }: AssessInput) {
@@ -144,7 +123,6 @@ class TaskFacts {
     return typeof clientRef === "string" && this.ownRefs.has(clientRef);
   }
 
-  // The confirmed order; before any confirmation, the one the change's read named by number.
   concernsOrder(orderId: string, change: ReadChange): boolean {
     return this.subject === undefined
       ? orderNamedBy(change) === orderId
@@ -158,8 +136,6 @@ class TaskFacts {
     );
   }
 
-  // The quantity of the line the task's own aftersales orders claim, which the business service
-  // no longer counts as returnable.
   ownClaim(orderId: string, lineId: string): number {
     return [...this.ownAftersales.values()]
       .filter((own) => own.orderId === orderId && own.lineId === lineId)
@@ -211,7 +187,6 @@ function orderFindings(change: ReadChange, facts: TaskFacts): Finding[] {
       const returnable = line.returnableQuantity + facts.ownClaim(order.id, line.id);
       const returnableBefore = linesBefore.get(line.id)?.returnableQuantity ?? 0;
       const confirmed = facts.subject?.quantity;
-      // Used up by this change: a line that had nothing left before is nothing new.
       if (returnable === 0 && returnableBefore > 0) {
         findings.push(
           stop("NOTHING_RETURNABLE", `订单 ${order.id} 商品行 ${line.id} 的可退数量已降为 0`),

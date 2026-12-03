@@ -37,7 +37,6 @@ async function call(
   return text === "" ? undefined : JSON.parse(text);
 }
 
-// The task API as a customer uses it.
 export interface TaskApi {
   createTask(input: { customerId: string; runId: string }): Promise<TaskView>;
   getTask(taskId: string): Promise<TaskView>;
@@ -62,7 +61,6 @@ export function taskApi(baseUrl: string): TaskApi {
   };
 }
 
-// Business data is reset through the mock's admin API, never written directly.
 export async function resetBusinessMock(
   baseUrl: string,
   input: { seed: string; fixture: unknown },
@@ -70,12 +68,10 @@ export async function resetBusinessMock(
   await call(baseUrl, "POST", "/admin/reset", 204, input);
 }
 
-// Sets switches and fault modes of the business mock; returns its whole config.
 export async function configureBusinessMock(baseUrl: string, patch: unknown): Promise<unknown> {
   return call(baseUrl, "PATCH", "/admin/config", 200, patch);
 }
 
-// Changes business data as someone other than the task would, e.g. while its executor is down.
 export async function changeBusinessMock(baseUrl: string, input: unknown): Promise<void> {
   await call(baseUrl, "POST", "/admin/business-changes", 204, input);
 }

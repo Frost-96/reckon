@@ -20,23 +20,14 @@ import { asStoredJson } from "./stored-json.ts";
 import type { ToolRegistry } from "./tool-registry.ts";
 import { listWriteIntents, transitionWriteIntent, type WriteIntentState } from "./write-intents.ts";
 
-// Recheck (复查, ADR 0004): after verification, a recovering holder runs the task's volatile reads
-// again exactly as they were made, deduplicated by tool and parameters, and compares the results'
-// hashes. When none changed, the model's context stays as it was, so the next model request is
-// the one a run without the fault would have made. When some did, the business package's assess
-// hook decides the disposition (处置) and the kernel enforces it here, so the model cannot get
-// around it.
-
 export type Assess = (input: AssessInput) => Disposition;
 
 export interface RecheckContext extends ReadContext, HandoffContext {
   db: ExecutionDb;
   tools: ToolRegistry;
-  // The business package's hook; every change counts as continue without one.
   assess: Assess | undefined;
 }
 
-// A volatile read the recheck ran again: the step whose result it compared with.
 export interface RecheckedRead {
   seq: number;
   tool: string;
@@ -45,16 +36,10 @@ export interface RecheckedRead {
 
 export type Recheck = typeof rechecks.$inferSelect;
 
-// Whether the arm's recovery rechecks: call_checkpoint (B) and its no_verify ablation do.
-// turn_rerun reruns the interrupted turn's reads anyway and leaves earlier turns' to the business
-// service's own checks (ADR 0007); handoff_on_failure hands the task off right after
-// verification; no_recheck is the ablation that goes on with the old read results.
 export function rechecksOnRecovery(arm: Arm): boolean {
   return arm === "call_checkpoint" || arm === "no_verify";
 }
 
-// Runs between verification and resuming. `steps` is the context the turn goes on from. Either
-// the task goes on (handedOff false) under the enforced disposition, or a human has it.
 export async function recheck(
   context: RecheckContext,
   steps: readonly NewStep[],
@@ -97,7 +82,6 @@ interface VolatileRead {
   parameters: unknown;
 }
 
-// The context's successful volatile reads, each tool and parameters once, by its latest step.
 function volatileReads(tools: ToolRegistry, steps: readonly NewStep[]): VolatileRead[] {
   const latest = new Map<string, VolatileRead>();
   for (const step of steps) {
@@ -106,7 +90,6 @@ function volatileReads(tools: ToolRegistry, steps: readonly NewStep[]): Volatile
     }
     const tool = tools.find(step.input.name);
     if (tool?.kind === "read" && tool.volatility === "volatile") {
-      // It parsed when it ran, so it parses the same way now.
       const parameters = tool.parameters.parse(JSON.parse(step.input.arguments));
       latest.delete(step.inputHash);
       latest.set(step.inputHash, { step, tool, parameters });
@@ -141,7 +124,6 @@ async function assessInput(
   };
 }
 
-// What disposition stop cancels: every write not known to be in effect or settled otherwise.
 function cancellable(
   state: WriteIntentState,
 ): state is "PREPARED" | "VERIFIED_ABSENT" | "SENT" | "UNKNOWN" {
@@ -150,7 +132,6 @@ function cancellable(
   );
 }
 
-// Inside the checkpoint that records the recheck.
 async function enforce(
   tx: ExecutionTx,
   context: RecheckContext,
@@ -164,8 +145,6 @@ async function enforce(
       await handOff(tx, context, recheckHandoff, recoveryTrigger(lease), disposition.reason);
       return;
     case "stop":
-      // Writes not known to be in effect are never sent (again); one in effect would have made it
-      // a handoff. SENT and UNKNOWN are left unverified only by no_verify.
       for (const intent of await listWriteIntents(tx, lease.taskId)) {
         if (cancellable(intent.state)) {
           await transitionWriteIntent(tx, intent.operationId, {
@@ -177,8 +156,6 @@ async function enforce(
       await invalidateConfirmations(tx, lease.taskId);
       return;
     case "reconfirm":
-      // A write intent not yet in effect takes the newly confirmed parameters when it goes out,
-      // under its original operation ID (write-tool.ts).
       await invalidateConfirmations(tx, lease.taskId);
   }
 }
@@ -191,9 +168,6 @@ export async function listRechecks(db: ExecutionQueries, taskId: string): Promis
     .orderBy(asc(rechecks.version));
 }
 
-// What the model is told about a disposition other than continue, placed in the turn's context
-// after the step logged last before the recheck (and after the results of that model step's
-// calls, which always follow it).
 export interface RecheckNotice {
   turn: number;
   afterSeq: number;

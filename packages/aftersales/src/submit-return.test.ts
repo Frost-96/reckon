@@ -48,7 +48,6 @@ test("one confirmed submit_return creates exactly one aftersales order and its r
     { content: "退货已提交。" },
   ]);
 
-  // Operation IDs: hash(task, operation, order, line), then hash(first operation ID, operation).
   const createAftersales = sha256(
     `["${taskId}","create_aftersales",{"lineId":"L1","orderId":"O1"}]`,
   );
@@ -110,7 +109,6 @@ test("a business rejection reaches the agent as a structured error and nothing i
   ]);
 });
 
-// Between the customer's confirmation and the write, the business service raises the fee.
 async function raiseReturnFee(returnFeeCents: number): Promise<void> {
   await env.mock.reset("seed-1", {
     ...defaultFixture(),

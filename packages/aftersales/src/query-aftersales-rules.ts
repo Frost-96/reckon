@@ -2,7 +2,6 @@ import { defineReadTool, type ToolDeclaration } from "@reckon/kernel";
 import { z } from "zod";
 import { type BusinessService, pathOf } from "./business-service.ts";
 
-// Volatile (ADR 0006): the return fee can change during a task, and the fee is confirmed.
 export function queryAftersalesRulesTool(business: BusinessService): ToolDeclaration {
   return defineReadTool({
     kind: "read",

@@ -13,12 +13,9 @@ import type { BusinessDb, BusinessTx } from "./db/database.ts";
 import { type faultScopes, mockConfig } from "./db/schema.ts";
 import type { WindowFaultMode } from "./settings.ts";
 
-// How the fault modes (settings.ts) act on requests.
-
 type FaultScope = (typeof faultScopes)[number];
 type RequestKind = "reads" | "writes";
 
-// Only business routes are disturbed; health and the admin interface always answer.
 function requestKind(request: FastifyRequest): RequestKind | undefined {
   const route = request.routeOptions.url;
   if (route === undefined || route === "/health" || route.startsWith("/admin")) {
@@ -31,9 +28,7 @@ function inScope(scope: FaultScope, kind: RequestKind): boolean {
   return scope === "all" || scope === kind;
 }
 
-// Registers the fault modes ahead of every route, so a refusal comes before any processing.
 export function registerFaults(app: FastifyInstance, db: BusinessDb, now: () => Date): void {
-  // Whether the window of `mode` covers a request of `kind` arriving now; opens it if due.
   async function hits(
     config: MockConfig,
     mode: WindowFaultMode,
@@ -61,7 +56,6 @@ export function registerFaults(app: FastifyInstance, db: BusinessDb, now: () => 
       responseDelays.set(request, responseDelay.delayMs);
     }
     if (await hits(config, "unavailability", unavailability, kind)) {
-      // Turned away before processing: nothing was committed and no idempotency key was taken.
       return reply.code(503).send({
         error: {
           code: "SERVICE_UNAVAILABLE",
@@ -71,7 +65,6 @@ export function registerFaults(app: FastifyInstance, db: BusinessDb, now: () => 
     }
   });
 
-  // The request has been processed (a write committed) by the time its response is held back.
   app.addHook("onSend", async (request, _reply, payload) => {
     const delayMs = responseDelays.get(request);
     if (delayMs !== undefined) {
@@ -81,9 +74,6 @@ export function registerFaults(app: FastifyInstance, db: BusinessDb, now: () => 
   });
 }
 
-// Fault mode "response lost", inside the committing transaction: whether this write's connection
-// is to be dropped instead of answered. Taking the endpoint off the list in the same transaction
-// makes the drop happen once, and only after a write that really committed.
 export async function takeConnectionDrop(
   tx: BusinessTx,
   endpoint: WriteEndpoint,

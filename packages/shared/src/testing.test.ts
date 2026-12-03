@@ -3,7 +3,6 @@ import { expect, test } from "vitest";
 import { requireEnv } from "./env.ts";
 import { assertPostgresReachable } from "./testing.ts";
 
-// A port nothing listens on: the OS hands it out, then it is closed again.
 async function closedPort(): Promise<number> {
   const server = createServer();
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));

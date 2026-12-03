@@ -76,7 +76,6 @@ test("a customer closes the task while it waits for them, and the closed task ta
   await expect(postCustomerMessage(db, task.id, "还在吗？")).rejects.toBeInstanceOf(
     TaskNotWaitingForCustomerError,
   );
-  // Ending it again (e.g. a retried request) changes nothing.
   expect(await closeTask(db, task.id)).toMatchObject({ state: "CLOSED" });
 });
 

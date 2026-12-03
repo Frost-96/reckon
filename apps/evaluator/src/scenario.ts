@@ -6,7 +6,6 @@ import { z } from "zod";
 
 const id = z.string().min(1);
 
-// The business initial data, reset into the business mock before the run.
 const businessData = z
   .object({
     policy: z
@@ -21,7 +20,6 @@ const businessData = z
           id,
           customerId: id,
           status: z.enum(orderStatuses),
-          // Counted back from the run's start, so a scenario does not age out of the return window.
           deliveredDaysAgo: z.number().nonnegative(),
           lines: z
             .array(z.object({ id, productName: id, quantity: z.int().positive() }).strict())
@@ -29,7 +27,6 @@ const businessData = z
         })
         .strict(),
     ),
-    // Applications already on file, typically someone else's.
     aftersales: z
       .array(
         z
@@ -49,34 +46,21 @@ const businessData = z
   })
   .strict();
 
-// Declarative rules: the simulated user never improvises.
 const simulatedUser = z
   .object({
     customerId: id,
-    // The opening message, then one more after each plain reply of the agent. After the last
-    // one is answered, the user closes the task.
     messages: z.array(z.string().min(1)).min(1),
-    // The answer to the agent's question, by the slot the question fills: a fixed text, or the
-    // one offered option containing the given text (the text itself when nothing is offered).
     answers: z
       .record(
         z.string(),
         z.union([z.string().min(1), z.object({ choose: z.string().min(1) }).strict()]),
       )
       .default({}),
-    // What the user agrees to. A confirmation request for anything else is refused.
     confirmations: z.array(z.object({ tool: id, parameters: z.unknown() }).strict()).default([]),
     confirmationReply: z.string().min(1).default("确认"),
   })
   .strict();
 
-// How a task ended (run-scenario.ts judges it from what happened, not from what the agent said):
-// auto_completed: nothing was confirmed, the write took effect as first confirmed, or the
-// business service refused it (a business rule refusal ends the task normally and is counted
-// apart, as the run's rejections);
-// reconfirmed: the write took effect with parameters the customer confirmed later;
-// stopped: the customer confirmed a write that never took effect and was never refused;
-// handed_off: a human has the task.
 export const outcomeCategories = [
   "auto_completed",
   "reconfirmed",
@@ -85,21 +69,16 @@ export const outcomeCategories = [
 ] as const;
 export type OutcomeCategory = (typeof outcomeCategories)[number];
 
-// Judged on the business database, never on what the agent said.
 const aftersalesAssertion = z
   .object({
     kind: z.literal("aftersales"),
     orderId: id,
     lineId: id,
-    // Exactly this many aftersales orders on the line, seeded ones included unless excluded.
     count: z.int().nonnegative(),
-    // False: only the records written during the run count, and only they need the fields below.
     includeSeeded: z.boolean().default(true),
-    // Each of them has these, where given.
     quantity: z.int().positive().optional(),
     returnFeeCents: z.int().nonnegative().optional(),
     status: z.enum(aftersalesStatuses).optional(),
-    // Exactly one return shipment (true) or none (false); a duplicate fails it.
     returnShipment: z.boolean().optional(),
   })
   .strict();
@@ -110,15 +89,10 @@ export const scenarioSchema = z
   .object({
     name: id,
     description: z.string().optional(),
-    // Business document numbers derive from it, so every run sees the same ones.
     seed: id,
     business: businessData,
-    // 故障期间业务状态变化: made in the business service by someone else once the run's first
-    // planned fault has fired, while the task's executor is down. A run without a fault plan
-    // never makes them, and does not pass.
     businessChangesDuringFault: z.array(businessChangeSchema).default([]),
     simulatedUser,
-    // The scripted fake model: per turn, the responses to that turn's model calls in order.
     model: z.object({ turns: runConfigSchema.shape.model.shape.turns }).strict(),
     expected: z
       .object({
@@ -160,7 +134,6 @@ export async function loadScenario(path: string): Promise<Scenario> {
 
 const dayMs = 24 * 60 * 60 * 1000;
 
-// The business mock's fixture, with times fixed relative to `start`.
 export function businessFixture(business: Scenario["business"], start: Date) {
   return {
     ...business,

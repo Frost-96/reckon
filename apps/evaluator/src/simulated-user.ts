@@ -5,16 +5,10 @@ import type { MessageView, TaskApi } from "./http.ts";
 import type { SimulatedUser } from "./scenario.ts";
 
 export type ConversationEnd =
-  // The user said everything the script has and closed the task.
   | "script_completed"
-  // The agent asked something the script has no answer for (no answer for the slot, or no
-  // single option to choose); the user closed the task.
   | "question_unanswered"
-  // The agent asked to confirm something the user does not agree to; the user closed the task.
   | "confirmation_refused"
-  // The task stopped waiting for the user by itself, e.g. it was handed off.
   | "task_ended"
-  // The agent did not finish a turn in time; the task is left as it is.
   | "turn_timeout";
 
 export interface Conversation {
@@ -29,13 +23,11 @@ export interface ConversationOptions {
   pollIntervalMs: number;
   turnTimeoutMs: number;
   externalWaitMs: number;
-  // Runs once the task exists, before the user says anything.
   onTaskCreated?: (taskId: string) => Promise<void>;
 }
 
 type Reply = { content: string; confirms?: number } | { end: ConversationEnd };
 
-// Holds the conversation through the task API only, as a customer would.
 export async function converse(
   api: TaskApi,
   user: SimulatedUser,
@@ -79,7 +71,6 @@ function respond(user: SimulatedUser, message: MessageView, followUps: string[])
     if (payload.options === undefined) {
       return { content: answer.choose };
     }
-    // The user never guesses: no matching option, or more than one, leaves the question open.
     const [chosen, ...others] = payload.options.filter((option) => option.includes(answer.choose));
     return chosen === undefined || others.length > 0
       ? { end: "question_unanswered" }

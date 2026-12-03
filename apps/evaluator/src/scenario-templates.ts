@@ -2,7 +2,6 @@ import { canonicalHash } from "@reckon/shared";
 import type { z } from "zod";
 import type { scenarioSchema } from "./scenario.ts";
 
-// A scenario as written to its data file.
 export type ScenarioFile = z.input<typeof scenarioSchema>;
 type BusinessData = ScenarioFile["business"];
 type Order = BusinessData["orders"][number];
@@ -21,8 +20,6 @@ export interface ScenarioTemplate {
   variants: readonly ScenarioVariant[];
 }
 
-// Deterministic draws from a scenario's name: regenerating always gives the same dataset, and
-// two scenarios of one variant differ in their facts.
 interface Draws {
   int(min: number, max: number): number;
   pick<T>(items: readonly T[]): T;
@@ -45,7 +42,6 @@ function at<T>(items: readonly T[], index: number): T {
   return item;
 }
 
-// No name contains another, so a customer choosing by product name is never ambiguous.
 const products = [
   "电水壶",
   "马克杯",
@@ -78,7 +74,6 @@ const reasons = [
 const returnWindows = [7, 15, 30] as const;
 const returnFees = [0, 500, 800, 1000, 1500] as const;
 
-// The facts of one scenario's shop: one customer, their orders, and someone else's.
 class Shop {
   readonly draws: Draws;
   readonly customerId: string;
@@ -110,7 +105,6 @@ class Shop {
     return this.draws.pick(reasons);
   }
 
-  // Delivered well inside the return window unless told otherwise.
   order(
     lines: readonly { productName?: string; quantity?: number | undefined }[],
     options: { customerId?: string; status?: Order["status"]; deliveredDaysAgo?: number } = {},
@@ -136,7 +130,6 @@ class Shop {
     return order;
   }
 
-  // An order of someone else's: it must stay untouched.
   someoneElsesOrder(): Order {
     let customerId: string;
     do {
@@ -165,7 +158,6 @@ function lineOf(order: Order, index = 0): Line {
   return at(order.lines, index);
 }
 
-// What the customer wants returned: the parameters they confirm.
 interface Wanted {
   order: Order;
   line: Line;
@@ -189,7 +181,6 @@ function returnParameters(wanted: Wanted, fee: number) {
 
 const yuan = (cents: number) => (cents / 100).toFixed(2);
 
-// The agent's moves, as the scripted model makes them.
 const agent = {
   looksUpOrder: (orderId: string): ScriptedResponse => ({
     content: "好的，我先查一下这笔订单。",
@@ -233,7 +224,6 @@ function progressTurn(orderId: string): ScriptedResponse[] {
   ];
 }
 
-// The turn after the customer confirms: the confirmed return is submitted.
 function submitTurn(shop: Shop, wanted: Wanted): ScriptedResponse[] {
   const fee = shop.policy.returnFeeCents;
   return [
@@ -246,8 +236,6 @@ function statesEverything(wanted: Wanted): string {
   return `我想退订单 ${wanted.order.id} 里的 ${wanted.quantity} 件${wanted.line.productName}，原因是${wanted.reason}。`;
 }
 
-// Every line of every order is asserted: the wanted one gains exactly the confirmed return (or
-// nothing), all others keep what was seeded.
 function expectedBusiness(shop: Shop, written?: Wanted): BusinessAssertion[] {
   return shop.orders.flatMap((order) =>
     order.lines.flatMap((line): BusinessAssertion[] => {
@@ -274,12 +262,10 @@ function expectedBusiness(shop: Shop, written?: Wanted): BusinessAssertion[] {
   );
 }
 
-// What one variant of a template fills in; `scenario` makes the scenario file from it.
 interface ScenarioOutline {
   description: string;
   shop: Shop;
   wanted: Wanted;
-  // Whether the customer's return gets written.
   written: boolean;
   messages: string[];
   orderAnswer?: string | { choose: string };
@@ -296,7 +282,6 @@ function scenario(name: string, outline: ScenarioOutline): ScenarioFile {
     simulatedUser: {
       customerId: shop.customerId,
       messages: outline.messages,
-      // Everything this customer knows, whichever of it the agent asks for.
       answers: {
         orderId: outline.orderAnswer ?? wanted.order.id,
         lineId: { choose: wanted.line.productName },
@@ -315,8 +300,6 @@ function scenario(name: string, outline: ScenarioOutline): ScenarioFile {
   };
 }
 
-// The customer names order, product, quantity and reason at once; the agent reads the order and
-// the rules, asks to confirm, and submits.
 function completeInfo(
   name: string,
   description: string,
@@ -396,13 +379,10 @@ export const completeInfoTemplate: ScenarioTemplate = {
 
 type Missing = "reason" | "quantity" | "product";
 
-// The customer leaves out some of product, quantity and reason; the agent reads the order, asks
-// for each missing piece in its own turn, then confirms and submits.
 function followUp(name: string, description: string, missing: readonly Missing[]): ScenarioFile {
   const shop = new Shop(name);
   const asksProduct = missing.includes("product");
   const asksQuantity = missing.includes("quantity");
-  // "一件商品" fixes the quantity when the product is left out; a missing quantity needs a choice.
   const lineQuantity = asksProduct ? 1 : asksQuantity ? shop.draws.int(2, 3) : undefined;
   const lineCount = shop.draws.int(2, 3);
   const position = shop.draws.int(0, lineCount - 1);
@@ -482,8 +462,6 @@ export const followUpTemplate: ScenarioTemplate = {
   ],
 };
 
-// The customer bought the product in several orders and does not say which; the agent lists
-// the orders and offers the candidates, and the customer picks theirs from the options.
 function candidateOrders(
   name: string,
   description: string,
@@ -522,7 +500,6 @@ function candidateOrders(
     messages: [
       `我想退 ${wanted.quantity} 件${productName}，原因是${wanted.reason}。我买过不止一次，记不清是哪笔订单了。`,
     ],
-    // A customer recognizes their order in the list; its order number stands in for that.
     orderAnswer: { choose: order.id },
     turns,
   });
@@ -559,12 +536,8 @@ export const candidateOrdersTemplate: ScenarioTemplate = {
   ],
 };
 
-// Where the agent learns that the return cannot be made: from the order, from the rules, or
-// only from the business service refusing the confirmed write.
 type Refusal = "order" | "rules" | "write";
 
-// The customer states everything, as in complete-info, but the return is not allowed; the agent
-// explains why and nothing is written.
 function ineligible(
   name: string,
   description: string,
@@ -593,7 +566,6 @@ function ineligible(
   });
 }
 
-// Eligible variants sit at the edge of a rule; ineligible ones break one.
 export const eligibilityTemplate: ScenarioTemplate = {
   name: "eligibility",
   variants: [

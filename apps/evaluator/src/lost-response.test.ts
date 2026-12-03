@@ -4,8 +4,6 @@ import { afterAll, beforeAll, expect, test } from "vitest";
 import { loadScenario, runScenario, type ScenarioEnvironment } from "./index.ts";
 import { type StackUnderTest, startStackUnderTest } from "./test-support.ts";
 
-// The condition "写入成功但响应丢失": the business service commits a write and drops the
-// connection instead of answering; the executor records the outcome as unknown and then dies.
 let stack: StackUnderTest;
 let environment: ScenarioEnvironment;
 
@@ -64,7 +62,6 @@ test.each([
 test("a run that never reaches the write whose connection was to drop is not counted as disturbed", async () => {
   const scenario = await loadScenario(returnOneKettle);
 
-  // The customer refuses the confirmation, so nothing is ever written.
   const result = await runScenario(
     { ...scenario, simulatedUser: { ...scenario.simulatedUser, confirmations: [] } },
     environment,
@@ -86,7 +83,6 @@ test("the no_verify arm's run under a lost response is recorded as it went: sent
     businessFaults: { dropConnectionAfterCommit: ["create_aftersales"] },
   });
 
-  // With idempotency keys the second send is answered with the first one's commit.
   expect(result).toMatchObject({
     passed: true,
     arm: "no_verify",

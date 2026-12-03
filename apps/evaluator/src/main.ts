@@ -67,7 +67,6 @@ if (clockRate !== undefined && !(clockRate >= 1)) {
   fail(`--clock-rate takes a number of at least 1, not ${clockRateFlag}.`);
 }
 
-// Each flag is colon-separated numbers after the scope.
 function businessFaultsOf(
   unavailable: string | undefined,
   responseDelay: string | undefined,
@@ -106,7 +105,6 @@ try {
   process.exit(2);
 }
 
-// A frozen test scenario is not run once anything frozen has changed.
 const frozenChanges = await verifyFreezeBeforeRun(path, defaultFreezeOptions());
 if (frozenChanges.length > 0) {
   for (const change of frozenChanges) {

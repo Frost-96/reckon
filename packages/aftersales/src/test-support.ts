@@ -17,23 +17,17 @@ export { lastToolResult } from "@reckon/kernel/testing";
 
 import { createAftersalesPackage } from "./index.ts";
 
-// The aftersales package run by the real kernel against a business mock over HTTP.
 export interface AftersalesUnderTest {
   mock: BusinessMockUnderTest;
-  // Where the mock listens.
   businessServiceUrl: string;
   db: ExecutionDb;
-  // Runs the next ready turn with a fresh executor whose model answers from the script.
   runTurn(script: ScriptedStep[]): Promise<ScriptedModel>;
-  // Turn 1 asks the customer to confirm a return; the customer confirms, starting turn 2.
   confirmedReturn(customerId: string, parameters: unknown): Promise<string>;
   close(): Promise<void>;
 }
 
 export interface AftersalesTestOptions {
-  // The business mock's clock.
   now?: () => Date;
-  // For every executor that runs a turn, e.g. a shorter write deadline.
   executor?: Partial<Omit<ExecutorOptions, "db" | "businessPackage" | "model">>;
 }
 
@@ -87,7 +81,6 @@ export async function startAftersalesUnderTest(
   };
 }
 
-// The customer confirms the confirmation request in the task's latest agent message.
 export async function confirmLatestRequest(db: ExecutionDb, taskId: string): Promise<void> {
   const request = (await listUserVisibleMessages(db, taskId)).at(-1);
   if (request?.payload?.kind !== "confirmation_request") {

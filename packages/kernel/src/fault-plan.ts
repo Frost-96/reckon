@@ -14,21 +14,15 @@ export interface FaultFiring {
   faultPoint: string;
   taskId: string;
   owner: string;
-  // By the database clock.
   firedAt: Date;
 }
 
 export interface FaultPlanOptions {
   db: ExecutionDb;
-  // The executor instance the hook belongs to, recorded as the one that fired.
   owner: string;
-  // Drops the executor. The executor process kills itself here, without any cleanup.
   fire: (point: FaultPoint) => void | Promise<void>;
 }
 
-// A fault point hook that follows the fault plan of each task's run. A planned point fires the
-// first time the run reaches it; its firing is committed before `fire`, so a peer reaching the
-// same point later in the run goes on.
 export function faultPlanOfRun(options: FaultPlanOptions): FaultPointHook {
   const { db, owner } = options;
   return async (point) => {

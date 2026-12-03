@@ -40,7 +40,6 @@ interface ServerSentEvent {
   data: unknown;
 }
 
-// Reads the task's event stream as a browser's EventSource would, keeping every event.
 async function follow(taskId: string) {
   const controller = new AbortController();
   const response = await fetch(new URL(`/tasks/${taskId}/events`, baseUrl), {

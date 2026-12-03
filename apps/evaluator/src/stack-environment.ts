@@ -8,17 +8,12 @@ export interface StackConnection {
   close(): Promise<void>;
 }
 
-// Connects to a running experiment stack (`docker compose --profile experiment`) from the host.
-// The same variables the stack was started with lead to it: POSTGRES_PORT, API_PORT and
-// BUSINESS_MOCK_PORT (compose's defaults otherwise), or full URLs in TASK_API_URL,
-// BUSINESS_MOCK_URL, EXECUTION_DATABASE_URL and BUSINESS_READER_DATABASE_URL.
 export function connectToStack(env: NodeJS.ProcessEnv = process.env): StackConnection {
   const postgres = `localhost:${env.POSTGRES_PORT ?? "5432"}`;
   const password = (name: string, fallback: string) => encodeURIComponent(env[name] ?? fallback);
   const executionDatabaseUrl =
     env.EXECUTION_DATABASE_URL ??
     `postgres://execution:${password("EXECUTION_DB_PASSWORD", "execution")}@${postgres}/execution`;
-  // The business reader role may only select.
   const businessReaderDatabaseUrl =
     env.BUSINESS_READER_DATABASE_URL ??
     `postgres://business_reader:${password("BUSINESS_READER_DB_PASSWORD", "business_reader")}@${postgres}/business`;

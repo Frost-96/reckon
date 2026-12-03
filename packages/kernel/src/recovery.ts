@@ -21,18 +21,10 @@ import { listWriteIntents, type WriteIntent } from "./write-intents.ts";
 
 export interface RecoveryContext extends VerificationContext, HandoffContext, RecheckContext {
   tools: ToolRegistry;
-  // turn_rerun starts the interrupted turn over; no_verify leaves writes whose outcome is unknown
-  // to be sent again as they come up; handoff_on_failure hands the task off once it is verified;
-  // no_recheck goes on with the old read results.
   arm: Arm;
 }
 
-export type Recovery =
-  // Recovered: the turn goes on from these steps.
-  | { handedOff: false; steps: NewStep[] }
-  // A human takes over: verification could not tell whether a write took effect, or the arm
-  // hands off after any failure.
-  | { handedOff: true };
+export type Recovery = { handedOff: false; steps: NewStep[] } | { handedOff: true };
 
 export async function recover(
   context: RecoveryContext,
@@ -52,7 +44,6 @@ export async function recover(
   await checkpoint(db, lease, async (tx) => {
     await recordLeaseEvent(tx, { ...event, kind: "rebuilt" });
     if (rerun !== undefined) {
-      // What a replanned write should keep: the parameters the customer confirmed.
       const confirmation = await customerConfirmation(tx, lease.taskId);
       await recordTurnRerun(tx, { ...rerun, confirmationSeq: confirmation?.seq ?? null });
     }
@@ -69,8 +60,6 @@ export async function recover(
       return { handedOff: true };
     }
   }
-  // handoff_on_failure (arm C) does not go on after its executor failed: with the writes
-  // verified, the task goes to a human. Nothing after verification (no recheck) applies to it.
   if (context.arm === "handoff_on_failure") {
     await checkpoint(db, lease, (tx) => handOff(tx, context, leaseExpired, leaseExpired));
     return { handedOff: true };
@@ -97,8 +86,6 @@ function operationOf(tools: ToolRegistry, intent: WriteIntent): WriteOperationDe
   return operation;
 }
 
-// The successful volatile reads of the turns before the lease's, deduplicated by tool and
-// parameters as a recheck would, each by its latest step.
 function volatileReadsBefore(
   { lease, tools }: RecoveryContext,
   steps: readonly NewStep[],

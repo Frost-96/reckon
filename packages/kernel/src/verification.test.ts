@@ -40,13 +40,11 @@ afterAll(async () => {
   await database.close();
 });
 
-// The run's own scripted model goes unused: each test gives its executor a model.
 const scripted = { kind: "scripted" as const, turns: [] };
 
 const booking = { roomId: "R7", nights: 2 };
 const book = { toolCalls: [{ name: "book_room", arguments: booking }] };
 
-// Short enough that a stopped heartbeat loses the lease while the executor waits to verify.
 const shortLease = { leaseSeconds: 0.5, heartbeatIntervalMs: 100 };
 
 async function runTurnWith(
@@ -60,8 +58,6 @@ async function runTurnWith(
   return { model, outcome };
 }
 
-// Turn 1 asks to confirm the booking; the customer confirms it, which starts turn 2. Given a
-// run configuration, the task belongs to a run of it.
 async function confirmedTask(
   businessPackage: BusinessPackage,
   runConfig?: { arm?: Arm },
@@ -98,7 +94,6 @@ test("a write whose response was lost is verified only after its deadline and th
     delivery: (operation, n) => (operation === "hold_room" && n === 1 ? "lose" : "answer"),
   });
   const taskId = await confirmedTask(service.businessPackage);
-  // Sweeps as the API's watchdog does, so a heartbeat that stopped while waiting would lose the lease.
   const watchdog = createWatchdog({ db, scanIntervalMs: 20 });
   watchdog.start();
   onTestFinished(() => watchdog.stop());
@@ -160,7 +155,6 @@ test("a write that timed out and is verified absent goes out again under its ori
   ]);
 });
 
-// What the booking service answers when the operation ID stands for other parameters.
 const mismatch = {
   code: "IDEMPOTENCY_KEY_PARAMETER_MISMATCH",
   message: "This idempotency key was used with different parameters",
@@ -169,7 +163,6 @@ const mismatch = {
 const lostHold = (operation: string, n: number): Delivery =>
   operation === "hold_room" && n === 1 ? "lose" : "answer";
 
-// Fast verification: no wait past the deadline, short pauses before asking again.
 const quickVerification = {
   writeDeadlineMs: 0,
   verificationMarginMs: 0,
@@ -192,8 +185,6 @@ test("verification that cannot tell is asked again after a pause, and its later 
   expect(outcome).toEqual({ taskId, result: "waiting_user" });
   const [cannotTell, answered] = service.verifications;
   expect(service.verifications).toHaveLength(2);
-  // The pause is 100ms, but the timestamps are whole milliseconds of the wall clock and a timer
-  // may fire a millisecond early, so the gap can measure 99ms. 90 still shows the pause happened.
   expect(
     (answered?.at.getTime() ?? 0) - (cannotTell?.at.getTime() ?? Infinity),
   ).toBeGreaterThanOrEqual(90);
@@ -252,7 +243,6 @@ test("a write refused because its operation ID was used with other parameters ha
   expect(await listWriteIntents(db, taskId)).toMatchObject([
     { operation: "hold_room", state: "HANDOFF", error: mismatch },
   ]);
-  // The call is logged with what stopped it, though the model never sees it.
   expect((await readStepLog(db, taskId)).at(-1)).toMatchObject({
     kind: "tool",
     input: { name: "book_room" },
@@ -260,7 +250,6 @@ test("a write refused because its operation ID was used with other parameters ha
   });
 });
 
-// The executor drops itself where the plan says, leaving its lease to run out.
 function droppingAt(name: FaultPoint["name"]) {
   const crash = new Error(`executor dropped at ${name}`);
   return {
@@ -311,7 +300,6 @@ test("a peer verifies the write its dropped predecessor got no answer for, betwe
     { operation: "hold_room", state: "VERIFIED_DONE", result: { holdId } },
     { operation: "issue_voucher", state: "CONFIRMED" },
   ]);
-  // The interrupted call ran again from the step log, reusing the verified result.
   expect(model.requests).toHaveLength(1);
   expect(lastToolResult(model.requests[0])).toMatchObject({ hold_room: { holdId } });
 });
@@ -403,7 +391,6 @@ test("under turn_rerun the peer verifies the unanswered write before the turn st
   expect(outcome).toEqual({ taskId, result: "waiting_user" });
   expect(service.verifications).toMatchObject([{ operation: "hold_room" }]);
   expect(lastEventAtVerification).toBe("rebuilt");
-  // Started over: the first request ends with the customer's message, not a tool result.
   expect(model.requests).toHaveLength(2);
   expect(model.requests[0]?.messages.at(-1)).toMatchObject({ role: "user" });
   expect(service.sent.map((write) => write.operation)).toEqual(["hold_room", "issue_voucher"]);
@@ -413,7 +400,6 @@ test("under turn_rerun the peer verifies the unanswered write before the turn st
   ]);
 });
 
-// So long that waiting for it would time the test out.
 const longDeadline = { writeDeadlineMs: 60_000, verificationMarginMs: 2000 };
 
 test("the no_verify arm sends a write whose response was lost again at once, under its original operation ID, without asking", async () => {
@@ -435,7 +421,6 @@ test("the no_verify arm sends a write whose response was lost again at once, und
     "issue_voucher",
   ]);
   expect(again).toMatchObject({ operationId: first?.operationId, parameters: first?.parameters });
-  // The service answered the second send with the first send's commit.
   expect(await listWriteIntents(db, taskId)).toMatchObject([
     {
       operation: "hold_room",

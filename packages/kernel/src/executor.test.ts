@@ -123,7 +123,6 @@ test("the next turn appends to the step log, and the model sees earlier turns re
     { turn: 1, seq: 0, role: "customer" },
     { turn: 1, seq: 3, role: "agent", content: "3 left." },
     { turn: 2, seq: 0, role: "customer" },
-    // An agent message takes the seq of the step that produced it.
     { turn: 2, seq: 4, role: "agent", content: "Still about 3." },
   ]);
 });
@@ -223,7 +222,6 @@ test("the model is offered the business package's tools with their parameter sch
   ]);
 });
 
-// What a freeze hashes has to be exactly what the model is sent.
 test("the tool definitions published for a business package are the ones its model requests carry", async () => {
   await taskWithMessage(db, "anything left?");
 
@@ -272,7 +270,6 @@ test("a started executor serves tasks as customer messages arrive, until stopped
       async () => expect((await getTask(db, servedTaskId))?.state).toBe("WAITING_USER"),
       { timeout: 2000 },
     );
-    // The failed turn keeps its lease until it expires, as if the executor had crashed.
     expect((await getTask(db, crashedTaskId))?.state).toBe("RUNNING");
   } finally {
     await worker.stop();

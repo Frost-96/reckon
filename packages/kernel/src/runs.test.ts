@@ -57,7 +57,6 @@ test("a task in a run is answered from the script its run brings, whichever exec
 
   await postCustomerMessage(db, task.id, "水壶还有货吗？");
   await executor("executor-1").runOnce();
-  // A fresh executor, as after a restart: the script position comes from the task, not memory.
   await postCustomerMessage(db, task.id, "谢谢");
   await executor("executor-2").runOnce();
 
@@ -127,7 +126,6 @@ test("a run records its arm, the call-level checkpoint arm unless another is giv
   ).rejects.toThrow();
 });
 
-// A model that keeps looking the same item up and never answers the customer.
 const lookingUpForever = Array.from({ length: 5 }, () => ({
   toolCalls: [{ name: "look_up_stock", arguments: { sku: "kettle" } }],
 }));
@@ -154,7 +152,6 @@ test.each(["call_checkpoint", "turn_rerun"] as const)(
       owner: null,
       handoffReason: "MODEL_CALL_BUDGET_EXCEEDED",
     });
-    // Three calls and their lookups; the fourth call was never made.
     expect((await readStepLog(db, task.id)).map((step) => step.kind)).toEqual([
       "model",
       "tool",

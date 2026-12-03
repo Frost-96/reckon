@@ -1,7 +1,6 @@
 import type { HandoffSituation, HandoffWriteIntent } from "@reckon/kernel";
 import { z } from "zod";
 
-// The parts of submit_return's write intents a suggestion names.
 const returnParameters = z.looseObject({
   orderId: z.string(),
   lineId: z.string(),
@@ -15,12 +14,7 @@ const written = z.looseObject({ id: z.string() });
 const lookItUp = (intent: HandoffWriteIntent) =>
   `先在业务系统按客户端参考号 ${intent.operationId} 查询，再决定是否补办，不要直接重新提交`;
 
-// The handoff hook: the next step for the human taking over, by rule from where each return's
-// two writes stand (ADR 0003). One suggestion per return the task started. It never throws:
-// where a write intent does not read as expected, the suggestion is to look the write up.
 export function suggestNextStep({ detail, writeIntents }: HandoffSituation): string {
-  // A recheck handed off (RECHECK_HANDOFF): the return's writes went ahead under conditions that
-  // have changed since, so finishing them is not the obvious next step.
   if (detail !== undefined) {
     const inEffect = writeIntents
       .filter((intent) => intent.tookEffect === true)

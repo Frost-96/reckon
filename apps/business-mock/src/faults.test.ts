@@ -3,7 +3,6 @@ import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
 import { type BusinessMockUnderTest, inMinutes, startBusinessMock } from "./test-support.ts";
 
 let mock: BusinessMockUnderTest;
-// The mock's business clock, moved by the tests.
 let clock = new Date();
 
 beforeAll(async () => {
@@ -68,7 +67,6 @@ test("writes get 503 for the window their first request opens, and nothing is co
   }
   expect(readMeanwhile.statusCode).toBe(200);
   expect(recordsMeanwhile).toEqual([]);
-  // The refused requests took no idempotency key: this is a first write, not a replay.
   expect(afterWindow.statusCode).toBe(201);
   expect(afterWindow.headers["idempotent-replayed"]).toBeUndefined();
   expect(await aftersalesOfC1()).toHaveLength(1);
@@ -122,7 +120,6 @@ test("an unavailability window over all routes refuses reads too, while health a
   expect(read.statusCode).toBe(503);
   expect(health.statusCode).toBe(200);
   expect(before.json().unavailability).toEqual({ scope: "all", durationMs: 1_000, openedAt: null });
-  // The window opened with the read, by the mock's clock.
   expect(after.json().unavailability).toEqual({
     scope: "all",
     durationMs: 1_000,

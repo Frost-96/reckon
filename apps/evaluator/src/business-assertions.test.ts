@@ -14,8 +14,6 @@ import {
 } from "./business-assertions.ts";
 import type { BusinessAssertion } from "./scenario.ts";
 
-// Business data written straight into the mock's database, as the business service would have
-// committed it; the evaluator judges it through its read-only role.
 let mock: BusinessMockUnderTest;
 let business: BusinessReader;
 let owner: pg.Pool;
@@ -84,8 +82,6 @@ test("an aftersales order with its one return shipment is found once, with that 
 });
 
 test("a duplicate return shipment fails the assertion as such, not as a second aftersales order", async () => {
-  // The mock's idempotency key mode cannot write one; a business service without the constraint
-  // (a resend under no idempotency) could.
   await owner.query(
     "alter table return_shipments drop constraint return_shipments_aftersales_id_key",
   );
@@ -124,7 +120,6 @@ test("handoff information agrees with the business database when each write it s
   const result = await checkHandoffConsistency(business.db, [
     handedOver("create_aftersales", "op-1", true),
     handedOver("create_return_shipment", "op-ship-1", true),
-    // Nobody can tell about this one, so it is not judged.
     handedOver("create_return_shipment", "op-ship-2", null),
   ]);
 

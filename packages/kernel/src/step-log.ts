@@ -10,7 +10,6 @@ interface StepBase {
   taskId: string;
   seq: number;
   turn: number;
-  // "error": the output is a structured error that was returned to the model.
   status: StepStatus;
   attempt: number;
   inputHash: string;
@@ -30,15 +29,12 @@ export interface ModelStep extends StepBase {
 export interface ToolStep extends StepBase {
   kind: "tool";
   input: ToolCallInput;
-  // Exactly what the model was given as the tool result.
   output: unknown;
 }
 
 export type NewStep = ModelStep | ToolStep;
 export type Step = NewStep & { createdAt: Date };
 
-// A tool step's input hash: tool + parameters (as parsed by the tool's schema), the key under
-// which identical reads are deduplicated.
 export function toolInputHash(tool: string, parameters: unknown): string {
   return canonicalHash({ name: tool, parameters });
 }
@@ -64,7 +60,6 @@ export async function readStepLog(db: ExecutionQueries, taskId: string): Promise
       createdAt: row.createdAt,
     };
     if (row.kind === "model") {
-      // One output column serves both kinds; a model step's holds its response.
       return { ...base, kind: "model", output: row.output as ModelResponse };
     }
     if (row.input === null) {

@@ -2,8 +2,6 @@ import { asc, eq } from "drizzle-orm";
 import type { ExecutionQueries } from "./db/database.ts";
 import { type leaseEventKinds, leaseEvents } from "./db/schema.ts";
 
-// claimed: a holder took the lease. expired: the watchdog found it run out. rebuilt: the next
-// holder has its progress back from the step log. resumed: recovery is over and the turn goes on.
 export type LeaseEventKind = (typeof leaseEventKinds)[number];
 
 export interface LeaseEvent {
@@ -11,7 +9,6 @@ export interface LeaseEvent {
   version: number;
   kind: LeaseEventKind;
   owner: string;
-  // By the database clock.
   at: Date;
 }
 
@@ -22,7 +19,6 @@ export async function recordLeaseEvent(
   await db.insert(leaseEvents).values(event);
 }
 
-// In the order they were recorded.
 export async function listLeaseEvents(db: ExecutionQueries, taskId: string): Promise<LeaseEvent[]> {
   return db
     .select({
