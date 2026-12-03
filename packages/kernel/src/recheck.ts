@@ -19,7 +19,13 @@ import type { NewStep, ToolStep } from "./step-log.ts";
 import { asStoredJson } from "./stored-json.ts";
 import { recordTimelineEvent } from "./timeline.ts";
 import type { ToolRegistry } from "./tool-registry.ts";
-import { listWriteIntents, transitionWriteIntent, type WriteIntentState } from "./write-intents.ts";
+import { writeIntentView } from "./write-intent-view.ts";
+import {
+  listWriteIntents,
+  transitionWriteIntent,
+  type UnknownOutcomeState,
+  type WriteIntentState,
+} from "./write-intents.ts";
 
 export type Assess = (input: AssessInput) => Disposition;
 
@@ -112,13 +118,7 @@ async function assessInput(
   return {
     customerId: lease.customerId,
     changes,
-    writeIntents: intents.map(({ operationId, tool, operation, state, parameters }) => ({
-      operationId,
-      tool,
-      operation,
-      state,
-      parameters,
-    })),
+    writeIntents: intents.map(writeIntentView),
     confirmation:
       confirmation === undefined
         ? undefined
@@ -128,7 +128,7 @@ async function assessInput(
 
 function cancellable(
   state: WriteIntentState,
-): state is "PREPARED" | "VERIFIED_ABSENT" | "SENT" | "UNKNOWN" {
+): state is "PREPARED" | "VERIFIED_ABSENT" | UnknownOutcomeState {
   return (
     state === "PREPARED" || state === "VERIFIED_ABSENT" || state === "SENT" || state === "UNKNOWN"
   );

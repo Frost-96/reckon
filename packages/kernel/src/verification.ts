@@ -3,7 +3,12 @@ import type { ToolError, WriteOperationDeclaration } from "./business-package.ts
 import type { ExecutionDb } from "./db/database.ts";
 import { checkpoint, type Lease } from "./lease.ts";
 import { asStoredJson } from "./stored-json.ts";
-import { transitionWriteIntent, type WriteIntent } from "./write-intents.ts";
+import {
+  hasUnknownOutcome,
+  transitionWriteIntent,
+  type UnknownOutcomeState,
+  type WriteIntent,
+} from "./write-intents.ts";
 
 export interface VerificationContext {
   db: ExecutionDb;
@@ -58,8 +63,8 @@ export const inconclusive: ToolError = {
   message: "核验无法判断这个写操作是否已生效，已转人工",
 };
 
-function unknownOutcomeState(intent: WriteIntent): "SENT" | "UNKNOWN" {
-  if (intent.state !== "SENT" && intent.state !== "UNKNOWN") {
+function unknownOutcomeState(intent: WriteIntent): UnknownOutcomeState {
+  if (!hasUnknownOutcome(intent)) {
     throw new Error(`Write intent ${intent.operationId} is ${intent.state}; its outcome is known`);
   }
   return intent.state;

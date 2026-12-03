@@ -1,5 +1,5 @@
 import { aftersalesOrders, returnShipments } from "@reckon/business-mock/schema";
-import type { HandoffWriteIntent } from "@reckon/kernel";
+import type { WriteIntentView } from "@reckon/kernel";
 import { and, asc, eq } from "drizzle-orm";
 import { drizzle, type NodePgDatabase } from "drizzle-orm/node-postgres";
 import pg from "pg";
@@ -93,7 +93,7 @@ export interface HandoffConsistency {
 
 export async function checkHandoffConsistency(
   db: NodePgDatabase,
-  writeIntents: readonly HandoffWriteIntent[],
+  writeIntents: readonly WriteIntentView[],
 ): Promise<HandoffConsistency> {
   const failures: string[] = [];
   for (const { operation, operationId, tookEffect } of writeIntents) {

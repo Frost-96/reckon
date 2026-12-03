@@ -20,18 +20,43 @@ export interface WriteIntent {
   updatedAt: Date;
 }
 
+export type UnknownOutcomeState = "SENT" | "UNKNOWN";
+
+export function hasUnknownOutcome(
+  intent: WriteIntent,
+): intent is WriteIntent & { state: UnknownOutcomeState } {
+  return intent.state === "SENT" || intent.state === "UNKNOWN";
+}
+
+export function tookEffect(state: WriteIntentState): boolean | null {
+  switch (state) {
+    case "CONFIRMED":
+    case "VERIFIED_DONE":
+      return true;
+    case "PREPARED":
+    case "VERIFIED_ABSENT":
+    case "REJECTED":
+    case "CANCELLED":
+      return false;
+    case "SENT":
+    case "UNKNOWN":
+    case "HANDOFF":
+      return null;
+  }
+}
+
 export type WriteIntentTransition =
   | { from: "PREPARED"; to: "SENT"; deadline: Date }
   | { from: "SENT"; to: "CONFIRMED"; result: unknown }
   | { from: "SENT"; to: "REJECTED"; error: ToolError }
   | { from: "SENT"; to: "PREPARED"; deadline: null }
   | { from: "SENT"; to: "UNKNOWN" }
-  | { from: "SENT" | "UNKNOWN"; to: "VERIFIED_DONE"; result: unknown }
-  | { from: "SENT" | "UNKNOWN"; to: "VERIFIED_ABSENT" }
-  | { from: "SENT" | "UNKNOWN"; to: "HANDOFF"; error: ToolError }
+  | { from: UnknownOutcomeState; to: "VERIFIED_DONE"; result: unknown }
+  | { from: UnknownOutcomeState; to: "VERIFIED_ABSENT" }
+  | { from: UnknownOutcomeState; to: "HANDOFF"; error: ToolError }
   | { from: "VERIFIED_ABSENT"; to: "PREPARED"; parameters: unknown }
-  | { from: "SENT" | "UNKNOWN"; to: "SENT"; deadline: Date; parameters: unknown }
-  | { from: "PREPARED" | "VERIFIED_ABSENT" | "SENT" | "UNKNOWN"; to: "CANCELLED" };
+  | { from: UnknownOutcomeState; to: "SENT"; deadline: Date; parameters: unknown }
+  | { from: "PREPARED" | "VERIFIED_ABSENT" | UnknownOutcomeState; to: "CANCELLED" };
 
 export async function prepareWriteIntent(
   db: ExecutionQueries,

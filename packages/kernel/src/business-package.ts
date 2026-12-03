@@ -94,7 +94,7 @@ export function requiresConfirmation(tool: WriteToolDeclaration): boolean {
   return tool.requiresConfirmation ?? true;
 }
 
-export interface HandoffWriteIntent {
+export interface WriteIntentView {
   tool: string;
   operation: string;
   operationId: string;
@@ -109,7 +109,7 @@ export interface HandoffWriteIntent {
 export interface HandoffSituation {
   reason: string;
   detail?: ToolError;
-  writeIntents: readonly HandoffWriteIntent[];
+  writeIntents: readonly WriteIntentView[];
 }
 
 export interface ReadChange {
@@ -119,18 +119,10 @@ export interface ReadChange {
   after: unknown;
 }
 
-export interface AssessedWrite {
-  operationId: string;
-  tool: string;
-  operation: string;
-  state: WriteIntentState;
-  parameters: unknown;
-}
-
 export interface AssessInput {
   customerId: string;
   changes: readonly ReadChange[];
-  writeIntents: readonly AssessedWrite[];
+  writeIntents: readonly WriteIntentView[];
   confirmation: { tool: string; parameters: unknown } | undefined;
 }
 

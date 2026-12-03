@@ -1,6 +1,6 @@
 import { aftersalesOrders, returnShipments } from "@reckon/business-mock/schema";
 import { type BusinessMockUnderTest, startBusinessMock } from "@reckon/business-mock/test-support";
-import type { HandoffWriteIntent } from "@reckon/kernel";
+import type { WriteIntentView } from "@reckon/kernel";
 import { requireEnv } from "@reckon/shared";
 import { grantReadAccess } from "@reckon/shared/testing";
 import { drizzle } from "drizzle-orm/node-postgres";
@@ -100,7 +100,7 @@ function handedOver(
   operation: string,
   operationId: string,
   tookEffect: boolean | null,
-): HandoffWriteIntent {
+): WriteIntentView {
   return {
     tool: "submit_return",
     operation,

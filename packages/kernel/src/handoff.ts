@@ -1,6 +1,6 @@
 import { canonicalJson } from "@reckon/shared";
 import { eq } from "drizzle-orm";
-import type { HandoffSituation, HandoffWriteIntent, ToolError } from "./business-package.ts";
+import type { HandoffSituation, ToolError, WriteIntentView } from "./business-package.ts";
 import { customerConfirmation } from "./confirmations.ts";
 import type { ExecutionQueries, ExecutionTx } from "./db/database.ts";
 import { handoffs } from "./db/schema.ts";
@@ -8,6 +8,7 @@ import { type Lease, releaseLeases } from "./lease.ts";
 import { listUserVisibleMessages } from "./tasks.ts";
 import { recordTimelineEvent } from "./timeline.ts";
 import { inconclusive } from "./verification.ts";
+import { writeIntentView } from "./write-intent-view.ts";
 import { listWriteIntents, type WriteIntent } from "./write-intents.ts";
 
 export const modelCallBudgetExceeded = "MODEL_CALL_BUDGET_EXCEEDED";
@@ -55,7 +56,7 @@ export interface HandoffInfo extends HandoffSituation {
     messages: string[];
     confirmed: { tool: string; parameters: unknown } | null;
   };
-  writeIntents: HandoffWriteIntent[];
+  writeIntents: WriteIntentView[];
   lastAgentMessage: string | null;
   nextStep: string;
 }
@@ -82,7 +83,7 @@ export async function handOff(
   const { taskId } = lease;
   const messages = await listUserVisibleMessages(tx, taskId);
   const confirmation = await customerConfirmation(tx, taskId);
-  const writeIntents = (await listWriteIntents(tx, taskId)).map(handoffWriteIntent);
+  const writeIntents = (await listWriteIntents(tx, taskId)).map(writeIntentView);
   const situation: HandoffSituation = {
     reason,
     ...(detail === undefined ? {} : { detail }),
@@ -122,45 +123,6 @@ export async function getHandoff(
 ): Promise<Handoff | undefined> {
   const [handoff] = await db.select().from(handoffs).where(eq(handoffs.taskId, taskId));
   return handoff;
-}
-
-function handoffWriteIntent(intent: WriteIntent): HandoffWriteIntent {
-  const { tool, operation, operationId, state, parameters, result, error } = intent;
-  return {
-    tool,
-    operation,
-    operationId,
-    state,
-    parameters,
-    result,
-    error,
-    verification:
-      state === "VERIFIED_DONE"
-        ? "done"
-        : state === "VERIFIED_ABSENT"
-          ? "absent"
-          : state === "HANDOFF" && error?.code === inconclusive.code
-            ? "inconclusive"
-            : null,
-    tookEffect: tookEffect(intent),
-  };
-}
-
-function tookEffect({ state }: WriteIntent): boolean | null {
-  switch (state) {
-    case "CONFIRMED":
-    case "VERIFIED_DONE":
-      return true;
-    case "PREPARED":
-    case "VERIFIED_ABSENT":
-    case "REJECTED":
-    case "CANCELLED":
-      return false;
-    case "SENT":
-    case "UNKNOWN":
-    case "HANDOFF":
-      return null;
-  }
 }
 
 const tookEffectTexts = { true: "已生效", false: "未生效", null: "无法确定是否生效" };
