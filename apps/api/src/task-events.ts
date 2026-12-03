@@ -1,6 +1,7 @@
 import {
   type ExecutionDb,
   getTask,
+  getTimelineEvent,
   getUserVisibleMessage,
   listenForTaskNotifications,
   type TaskNotification,
@@ -8,7 +9,7 @@ import {
 } from "@reckon/kernel";
 import type { FastifyInstance } from "fastify";
 import type pg from "pg";
-import { ApiError, messageView, taskIdOf, taskNotFound } from "./tasks.ts";
+import { ApiError, messageView, taskIdOf, taskNotFound, timelineView } from "./tasks.ts";
 
 export interface TaskEvent {
   event: string;
@@ -38,6 +39,10 @@ async function present(
     case "message": {
       const message = await getUserVisibleMessage(db, notification);
       return message === undefined ? undefined : { event: "message", data: messageView(message) };
+    }
+    case "timeline": {
+      const event = await getTimelineEvent(db, notification);
+      return event === undefined ? undefined : { event: "timeline", data: timelineView(event) };
     }
   }
 }

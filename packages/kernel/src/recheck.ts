@@ -17,6 +17,7 @@ import { type ReadContext, runReadTool } from "./read-tool.ts";
 import type { Arm } from "./runs.ts";
 import type { NewStep, ToolStep } from "./step-log.ts";
 import { asStoredJson } from "./stored-json.ts";
+import { recordTimelineEvent } from "./timeline.ts";
 import type { ToolRegistry } from "./tool-registry.ts";
 import { listWriteIntents, transitionWriteIntent, type WriteIntentState } from "./write-intents.ts";
 
@@ -60,17 +61,18 @@ export async function recheck(
     changes.length === 0 || context.assess === undefined
       ? { kind: "continue" }
       : context.assess(await assessInput(db, lease, changes));
+  const record = {
+    version: lease.version,
+    turn: lease.turn,
+    afterSeq: steps.at(-1)?.seq ?? 0,
+    reads,
+    changes,
+    disposition: disposition.kind,
+    reason: disposition.kind === "continue" ? null : disposition.reason,
+  };
   await checkpoint(db, lease, async (tx) => {
-    await tx.insert(rechecks).values({
-      taskId: lease.taskId,
-      version: lease.version,
-      turn: lease.turn,
-      afterSeq: steps.at(-1)?.seq ?? 0,
-      reads,
-      changes,
-      disposition: disposition.kind,
-      reason: disposition.kind === "continue" ? null : disposition.reason,
-    });
+    await tx.insert(rechecks).values({ taskId: lease.taskId, ...record });
+    await recordTimelineEvent(tx, lease.taskId, { kind: "recheck", ...record });
     await enforce(tx, context, disposition);
   });
   return { handedOff: disposition.kind === "handoff" };

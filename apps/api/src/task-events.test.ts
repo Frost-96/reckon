@@ -96,7 +96,7 @@ test("a customer following a task sees the agent's reply stream in as drafts, th
   const messages = await call<unknown[]>("GET", `/tasks/${taskId}/messages`);
   const draft = { turn: 1, stepSeq: 1, attempt: 1 };
   await vi.waitFor(() =>
-    expect(stream.events).toEqual([
+    expect(stream.events.filter((event) => event.event !== "timeline")).toEqual([
       { event: "message", data: messages[0] },
       { event: "draft", data: { ...draft, index: 0, text: "您好，请" } },
       { event: "draft", data: { ...draft, index: 1, text: "问是哪一" } },
@@ -109,6 +109,59 @@ test("a customer following a task sees the agent's reply stream in as drafts, th
     { role: "agent", content: "您好，请问是哪一笔订单？" },
   ]);
   await stream.close();
+});
+
+interface TimelineItem {
+  id: number;
+  at: string;
+  kind: string;
+}
+
+test("a demonstrator following a task gets each timeline event once it is written, exactly as the task's timeline lists them", async () => {
+  const taskId = await startTask();
+  const stream = await follow(taskId);
+
+  await call("POST", `/tasks/${taskId}/messages`, { content: "你好" });
+  const executor = createExecutor({
+    db: database.db,
+    owner: "executor-1",
+    businessPackage: { systemPrompt: "", tools: [] },
+    model: createScriptedModel([
+      { toolCalls: [{ name: "look_up_order", arguments: { orderId: "O1" } }] },
+      { content: "查不到这笔订单。" },
+    ]),
+  });
+  while (await executor.runOnce()) {}
+
+  const timeline = await call<TimelineItem[]>("GET", `/tasks/${taskId}/timeline`);
+  expect(timeline).toMatchObject([
+    { kind: "lease", event: "claimed", version: 1, owner: "executor-1" },
+    { kind: "model_step", seq: 1, turn: 1, status: "ok", attempt: 1 },
+    {
+      kind: "tool_step",
+      seq: 2,
+      status: "error",
+      tool: "look_up_order",
+      output: { error: { code: "UNKNOWN_TOOL" } },
+    },
+    { kind: "model_step", seq: 3, content: "查不到这笔订单。" },
+  ]);
+  for (const item of timeline) {
+    expect(new Date(item.at).toISOString()).toBe(item.at);
+  }
+  await vi.waitFor(() =>
+    expect(stream.events.filter((event) => event.event === "timeline")).toEqual(
+      timeline.map((data) => ({ event: "timeline", data })),
+    ),
+  );
+  await stream.close();
+});
+
+test("the timeline of a task that does not exist is refused", async () => {
+  const response = await fetch(new URL(`/tasks/${crypto.randomUUID()}/timeline`, baseUrl));
+
+  expect(response.status).toBe(404);
+  expect(await response.json()).toMatchObject({ error: { code: "TASK_NOT_FOUND" } });
 });
 
 test("following a task that does not exist is refused", async () => {

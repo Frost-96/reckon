@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import { afterAll, beforeAll, expect, test } from "vitest";
+import { taskApi } from "./http.ts";
 import {
   generateDataset,
   loadScenario,
@@ -30,6 +31,7 @@ test("the simulated user gets one kettle returned and the business database conf
 
   expect(result).toMatchObject({
     scenario: "return-one-kettle",
+    demo: false,
     passed: true,
     outcome: { expected: "auto_completed", actual: "auto_completed", achieved: true },
     conversation: { ended: "script_completed", taskState: "CLOSED" },
@@ -248,6 +250,7 @@ test("the customer following the stream sees each draft give way to the written 
         fate: "replaced",
       },
     ],
+    timeline: { consistent: true, received: expect.any(Number) },
   });
 });
 
@@ -273,7 +276,15 @@ test("the executor drops itself while the reply streams in: the customer's draft
       { turn: 1, stepSeq: 3, attempt: 1, text: "您的订单", fate: "discarded" },
       { turn: 1, stepSeq: 3, attempt: 2, text: reply, fate: "replaced" },
     ],
+    timeline: { consistent: true, received: expect.any(Number) },
   });
+  const timeline = await taskApi(environment.taskApiUrl).listTimeline(result.conversation.taskId);
+  expect(timeline).toHaveLength(result.stream?.timeline.received ?? -1);
+  const leases = timeline.flatMap((item) => (item.kind === "lease" ? [item.event] : []));
+  expect(leases.slice(0, 5)).toEqual(["claimed", "expired", "claimed", "rebuilt", "resumed"]);
+  expect(timeline.filter((item) => item.kind === "model_step").map((item) => item.seq)).toEqual([
+    1, 3,
+  ]);
   expect(result.conversation.messages).toMatchObject([
     { role: "customer", content: "我的订单 O1 现在是什么状态？" },
     { role: "agent", seq: 3, content: reply },

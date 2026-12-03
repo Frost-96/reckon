@@ -11,5 +11,8 @@
     "fastify": "5.12.8",
     "pg": "8.23.1",
     "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@reckon/business-mock": "workspace:*"
   }
 }

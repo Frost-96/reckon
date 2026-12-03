@@ -6,6 +6,7 @@ import type { ExecutionQueries, ExecutionTx } from "./db/database.ts";
 import { handoffs } from "./db/schema.ts";
 import { type Lease, releaseLeases } from "./lease.ts";
 import { listUserVisibleMessages } from "./tasks.ts";
+import { recordTimelineEvent } from "./timeline.ts";
 import { inconclusive } from "./verification.ts";
 import { listWriteIntents, type WriteIntent } from "./write-intents.ts";
 
@@ -101,7 +102,9 @@ export async function handOff(
     lastAgentMessage: messages.findLast((m) => m.role === "agent")?.content ?? null,
     nextStep: nextStepOf(suggestNextStep, situation),
   };
-  await tx.insert(handoffs).values({ taskId, info, summary: handoffSummary(info) });
+  const summary = handoffSummary(info);
+  await tx.insert(handoffs).values({ taskId, info, summary });
+  await recordTimelineEvent(tx, taskId, { kind: "handoff", info, summary });
   await releaseLeases(tx, [taskId], { state: "HANDED_OFF", handoffReason: reason });
 }
 

@@ -2,6 +2,7 @@ import { and, asc, eq, sql } from "drizzle-orm";
 import type { ToolError } from "./business-package.ts";
 import type { ExecutionQueries } from "./db/database.ts";
 import { type writeIntentStates, writeIntents } from "./db/schema.ts";
+import { recordTimelineEvent } from "./timeline.ts";
 
 export type WriteIntentState = (typeof writeIntentStates)[number];
 
@@ -43,6 +44,7 @@ export async function prepareWriteIntent(
   if (prepared === undefined) {
     throw new Error(`Write intent ${intent.operationId} insert returned no row`);
   }
+  await recordStateChange(db, null, prepared);
   return prepared;
 }
 
@@ -60,7 +62,29 @@ export async function transitionWriteIntent(
   if (moved === undefined) {
     throw new Error(`Write intent ${operationId} is not ${from}; cannot move it to ${to}`);
   }
+  await recordStateChange(db, from, moved);
   return moved;
+}
+
+async function recordStateChange(
+  db: ExecutionQueries,
+  from: WriteIntentState | null,
+  intent: WriteIntent,
+): Promise<void> {
+  const { operationId, taskId, tool, operation, state, parameters, deadline, result, error } =
+    intent;
+  await recordTimelineEvent(db, taskId, {
+    kind: "write_intent",
+    operationId,
+    tool,
+    operation,
+    from,
+    to: state,
+    parameters,
+    deadline: deadline?.toISOString() ?? null,
+    result,
+    error,
+  });
 }
 
 export async function replacePreparedParameters(

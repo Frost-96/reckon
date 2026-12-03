@@ -4,8 +4,9 @@ name: reckon
 # - dev: the task API, one executor, the business mock without its admin API.
 # - experiment: for scenario runs (`pnpm scenario`). Two executors that, at the fault points a
 #   run plans, either kill themselves and come back by restart policy, or stop themselves with
-#   SIGSTOP until a peer has taken the task over; and a business mock whose admin API resets
-#   scenario data.
+#   SIGSTOP until a peer has taken the task over; a business mock whose admin API resets
+#   scenario data; and a task API with demo controls, which plan faults into a task's run and
+#   go through that admin API.
 
 # APP_IMAGE_TAG: parallel stacks built from different checkouts each use their own tag.
 x-app: &app
@@ -24,15 +25,16 @@ x-app-healthcheck: &app-healthcheck
   start_period: 10s
   test: ["CMD", "node", "scripts/healthcheck.ts", "http://127.0.0.1:3000/health"]
 
+x-api: &api
+  <<: *app
+  command: ["node", "apps/api/src/main.ts"]
+  ports:
+    - "${API_PORT:-3000}:3000"
+  healthcheck: *app-healthcheck
+
 x-executor: &executor
   <<: *app
   command: ["node", "apps/executor/src/main.ts"]
-  # The API applies the execution database's migrations before it reports healthy.
-  depends_on:
-    postgres:
-      condition: service_healthy
-    api:
-      condition: service_healthy
   healthcheck: *app-healthcheck
 
 x-business-mock: &business-mock
@@ -66,19 +68,21 @@ services:
       start_period: 10s
 
   api:
-    <<: *app
-    profiles: [dev, experiment]
-    command: ["node", "apps/api/src/main.ts"]
+    <<: *api
+    profiles: [dev]
     environment:
       PORT: "3000"
       EXECUTION_DATABASE_URL: postgres://execution:${EXECUTION_DB_PASSWORD:-execution}@postgres:5432/execution
-    ports:
-      - "${API_PORT:-3000}:3000"
-    healthcheck: *app-healthcheck
 
   executor:
     <<: *executor
     profiles: [dev]
+    # The API applies the execution database's migrations before it reports healthy.
+    depends_on:
+      postgres:
+        condition: service_healthy
+      api:
+        condition: service_healthy
     environment:
       PORT: "3000"
       EXECUTION_DATABASE_URL: postgres://execution:${EXECUTION_DB_PASSWORD:-execution}@postgres:5432/execution
@@ -91,9 +95,23 @@ services:
       PORT: "3000"
       BUSINESS_DATABASE_URL: postgres://business:${BUSINESS_DB_PASSWORD:-business}@postgres:5432/business
 
+  experiment-api:
+    <<: *api
+    profiles: [experiment]
+    environment:
+      PORT: "3000"
+      EXECUTION_DATABASE_URL: postgres://execution:${EXECUTION_DB_PASSWORD:-execution}@postgres:5432/execution
+      # Only here: demo controls, which reach the business mock's admin API.
+      DEMO_BUSINESS_MOCK_URL: http://experiment-business-mock:3000
+
   experiment-executor:
     <<: *executor
     profiles: [experiment]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      experiment-api:
+        condition: service_healthy
     deploy:
       replicas: 2
     # A killed executor's container comes back while its peer recovers the task.

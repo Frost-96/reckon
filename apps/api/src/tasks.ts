@@ -5,12 +5,14 @@ import {
   type ExecutionDb,
   getHandoff,
   getTask,
+  listTimeline,
   listUserVisibleMessages,
   postCustomerMessage,
   RunNotFoundError,
   type Task,
   TaskNotFoundError,
   TaskNotWaitingForCustomerError,
+  type TimelineEvent,
   type UserVisibleMessage,
 } from "@reckon/kernel";
 import type { FastifyInstance } from "fastify";
@@ -27,7 +29,7 @@ export class ApiError extends Error {
   }
 }
 
-function parseRequest<T extends z.ZodType>(schema: T, input: unknown): z.output<T> {
+export function parseRequest<T extends z.ZodType>(schema: T, input: unknown): z.output<T> {
   const result = schema.safeParse(input);
   if (!result.success) {
     throw new ApiError(400, "INVALID_REQUEST", result.error.message);
@@ -70,6 +72,10 @@ function taskView(task: Task) {
 
 export function messageView({ turn, seq, role, content, payload, createdAt }: UserVisibleMessage) {
   return { turn, seq, role, content, payload, createdAt: createdAt.toISOString() };
+}
+
+export function timelineView({ taskId: _, at, ...event }: TimelineEvent) {
+  return { ...event, at: at.toISOString() };
 }
 
 function refusal(error: unknown): never {
@@ -143,5 +149,13 @@ export function registerTaskRoutes(app: FastifyInstance, db: ExecutionDb): void 
       taskNotFound();
     }
     return (await listUserVisibleMessages(db, taskId)).map(messageView);
+  });
+
+  app.get("/tasks/:taskId/timeline", async (request) => {
+    const taskId = taskIdOf(request.params);
+    if ((await getTask(db, taskId)) === undefined) {
+      taskNotFound();
+    }
+    return (await listTimeline(db, taskId)).map(timelineView);
   });
 }

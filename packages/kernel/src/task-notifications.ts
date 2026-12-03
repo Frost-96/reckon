@@ -22,6 +22,7 @@ const taskNotificationSchema = z.discriminatedUnion("kind", [
   z
     .object({ kind: z.literal("message"), taskId: z.string(), turn: position, seq: position })
     .strict(),
+  z.object({ kind: z.literal("timeline"), taskId: z.string(), id: z.int().positive() }).strict(),
 ]);
 
 export type TaskNotification = z.output<typeof taskNotificationSchema>;

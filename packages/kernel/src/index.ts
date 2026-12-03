@@ -53,6 +53,7 @@ export {
   faultPointNames,
   type PlannedFault,
   parseFaultPointLabel,
+  plannedFaultSchema,
 } from "./fault-points.ts";
 export {
   externalWaitExceeded,
@@ -105,8 +106,11 @@ export {
   defaultExecutionBudget,
   type ExecutionBudget,
   executionBudgetSchema,
+  FaultAlreadyPlannedError,
   getRun,
+  markDemoRun,
   modelOfRun,
+  planDemoFault,
   type Run,
   type RunConfig,
   type RunConfigInput,
@@ -161,6 +165,13 @@ export {
   type TaskState,
   type UserVisibleMessage,
 } from "./tasks.ts";
+export {
+  getTimelineEvent,
+  listTimeline,
+  type TimelineEntry,
+  type TimelineEvent,
+  type TimelineEventKind,
+} from "./timeline.ts";
 export { modelToolDefinitions } from "./tool-registry.ts";
 export { listTurnReruns, type Replanning, type TurnRerun } from "./turn-rerun-report.ts";
 export type { InheritedRead } from "./turn-reruns.ts";
