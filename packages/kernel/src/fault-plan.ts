@@ -5,6 +5,7 @@ import {
   type FaultPoint,
   type FaultPointHook,
   faultPointLabel,
+  type PlannedFault,
   reachesPlannedFault,
 } from "./fault-points.ts";
 import { runConfigSchema } from "./runs.ts";
@@ -20,7 +21,7 @@ export interface FaultFiring {
 export interface FaultPlanOptions {
   db: ExecutionDb;
   owner: string;
-  fire: (point: FaultPoint) => void | Promise<void>;
+  fire: (point: FaultPoint, fault: PlannedFault) => void | Promise<void>;
 }
 
 export function faultPlanOfRun(options: FaultPlanOptions): FaultPointHook {
@@ -44,7 +45,7 @@ export function faultPlanOfRun(options: FaultPlanOptions): FaultPointHook {
         .onConflictDoNothing()
         .returning({ runId: faultFirings.runId });
       if (recorded.length > 0) {
-        await options.fire(point);
+        await options.fire(point, fault);
         return;
       }
     }

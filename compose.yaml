@@ -2,9 +2,10 @@ name: reckon
 
 # Profiles, one per compose project:
 # - dev: the task API, one executor, the business mock without its admin API.
-# - experiment: for scenario runs (`pnpm scenario`). Two executors that kill themselves at the
-#   fault points a run plans and come back by restart policy, and a business mock whose admin
-#   API resets scenario data.
+# - experiment: for scenario runs (`pnpm scenario`). Two executors that, at the fault points a
+#   run plans, either kill themselves and come back by restart policy, or stop themselves with
+#   SIGSTOP until a peer has taken the task over; and a business mock whose admin API resets
+#   scenario data.
 
 # APP_IMAGE_TAG: parallel stacks built from different checkouts each use their own tag.
 x-app: &app

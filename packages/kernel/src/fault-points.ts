@@ -3,6 +3,7 @@ import { z } from "zod";
 export const faultPointNames = [
   "after_read_before_checkpoint",
   "after_prepared",
+  "after_sent",
   "after_write_confirmed",
   "after_unknown",
   "mid_model_stream",
@@ -11,7 +12,7 @@ export const faultPointNames = [
 export type FaultPoint =
   | { name: "after_read_before_checkpoint"; taskId: string; tool: string }
   | {
-      name: "after_prepared" | "after_write_confirmed" | "after_unknown";
+      name: "after_prepared" | "after_sent" | "after_write_confirmed" | "after_unknown";
       taskId: string;
       operation: string;
       operationId: string;
@@ -20,10 +21,15 @@ export type FaultPoint =
 
 export type FaultPointHook = (point: FaultPoint) => void | Promise<void>;
 
+export const faultEffects = ["crash", "stall"] as const;
+
+export type FaultEffect = (typeof faultEffects)[number];
+
 export const plannedFaultSchema = z
   .object({
     point: z.enum(faultPointNames),
     target: z.string().min(1).optional(),
+    effect: z.enum(faultEffects).optional(),
   })
   .strict();
 

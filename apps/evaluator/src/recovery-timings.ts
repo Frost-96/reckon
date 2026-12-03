@@ -2,6 +2,7 @@ import { type ExecutionDb, faultPointLabel, type PlannedFault } from "@reckon/ke
 import { executorStarts, faultFirings, handoffs, leaseEvents } from "@reckon/kernel/schema";
 import { and, type Column, eq, gt, gte, type SQL, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
+import type { StallReport } from "./stall-report.ts";
 
 export interface RecoveryTimings {
   detectionMs: number | null;
@@ -15,6 +16,7 @@ export interface FaultReport {
   fired: boolean;
   recovery: RecoveryTimings | null;
   containerRestartMs: number | null;
+  stall?: StallReport;
 }
 
 const expired = alias(leaseEvents, "expired");

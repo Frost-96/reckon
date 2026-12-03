@@ -197,11 +197,11 @@ test("a dropped instance that wakes after the takeover has its checkpoints refus
   const woken = new Promise<void>((resolve) => {
     wake = resolve;
   });
-  const zombie = executor(
+  const stalled = executor(
     businessPackage,
     [
       { toolCalls: [{ name: "look_up_stock", arguments: { sku: "A" } }] },
-      { content: "zombie reply" },
+      { content: "stalled reply" },
     ],
     {
       owner: "executor-1",
@@ -215,7 +215,7 @@ test("a dropped instance that wakes after the takeover has its checkpoints refus
       },
     },
   );
-  const zombieTurn = zombie.executor.runOnce();
+  const stalledTurn = stalled.executor.runOnce();
   await reachedFaultPoint;
 
   await sweepUntilExpired(db, taskId);
@@ -223,7 +223,7 @@ test("a dropped instance that wakes after the takeover has its checkpoints refus
   expect(await peer.executor.runOnce()).toEqual({ taskId, result: "waiting_user" });
   wake();
 
-  expect(await zombieTurn).toEqual({ taskId, result: "lease_lost" });
+  expect(await stalledTurn).toEqual({ taskId, result: "lease_lost" });
   expect(lookups).toEqual(["A", "A"]);
   expect((await readStepLog(db, taskId)).map((step) => [step.kind, step.attempt])).toEqual([
     ["model", 1],

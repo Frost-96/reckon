@@ -123,13 +123,18 @@ export async function checkpoint<T>(
   lease: Lease,
   write: (tx: ExecutionTx) => Promise<T>,
 ): Promise<T> {
-  return db.transaction(async (tx) => {
+  const written = await db.transaction(async (tx) => {
     const [held] = await tx.select({ id: tasks.id }).from(tasks).where(isHeld(lease)).for("update");
-    if (held === undefined) {
-      throw new LeaseLostError(lease.taskId);
-    }
-    return write(tx);
+    return held === undefined ? undefined : { value: await write(tx) };
   });
+  if (written === undefined) {
+    await db
+      .insert(leaseEvents)
+      .values({ taskId: lease.taskId, version: lease.version, kind: "fenced", owner: lease.owner })
+      .onConflictDoNothing();
+    throw new LeaseLostError(lease.taskId);
+  }
+  return written.value;
 }
 
 export type LeaseRelease =

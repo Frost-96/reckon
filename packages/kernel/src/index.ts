@@ -45,8 +45,10 @@ export {
   listFaultFirings,
 } from "./fault-plan.ts";
 export {
+  type FaultEffect,
   type FaultPoint,
   type FaultPointHook,
+  faultEffects,
   faultPointLabel,
   faultPointNames,
   type PlannedFault,
@@ -64,7 +66,12 @@ export {
   writeOutcomeUnknown,
 } from "./handoff.ts";
 export { LeaseLostError } from "./lease.ts";
-export { type LeaseEvent, type LeaseEventKind, listLeaseEvents } from "./lease-events.ts";
+export {
+  isTakenOver,
+  type LeaseEvent,
+  type LeaseEventKind,
+  listLeaseEvents,
+} from "./lease-events.ts";
 export type {
   ModelCallOptions,
   ModelClient,

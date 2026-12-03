@@ -9,6 +9,7 @@ import {
   type ExecutionDb,
   type ExecutorOptions,
   getTask,
+  listLeaseEvents,
   listUserVisibleMessages,
   listWriteIntents,
   postCustomerMessage,
@@ -529,7 +530,7 @@ test("an instance stalled after PREPARED that wakes after the takeover never sen
   const woken = new Promise<void>((resolve) => {
     wake = resolve;
   });
-  const zombie = createExecutor({
+  const stalled = createExecutor({
     db,
     owner: "executor-1",
     businessPackage,
@@ -543,20 +544,87 @@ test("an instance stalled after PREPARED that wakes after the takeover never sen
       }
     },
   });
-  const zombieTurn = zombie.runOnce();
+  const stalledTurn = stalled.runOnce();
   await reachedFaultPoint;
 
   await sweepUntilExpired(db, taskId);
   await runTurnWith(businessPackage, [{ content: "Booked." }], { owner: "executor-2" });
   wake();
 
-  expect(await zombieTurn).toEqual({ taskId, result: "lease_lost" });
+  expect(await stalledTurn).toEqual({ taskId, result: "lease_lost" });
   expect(sent.map((write) => write.operation)).toEqual(["hold_room", "issue_voucher"]);
   expect((await listWriteIntents(db, taskId)).map((intent) => intent.state)).toEqual([
     "CONFIRMED",
     "CONFIRMED",
   ]);
 });
+
+test.each(["hold_room", "issue_voucher"])(
+  "an instance stalled after marking %s SENT wakes after the takeover: the request it built goes out with its old deadline, is refused, and its next checkpoint is fenced off",
+  async (stalledOperation) => {
+    const { sent, businessPackage } = bookingService({
+      delivery: (operation, n) => (operation === stalledOperation && n === 2 ? "late" : "answer"),
+    });
+    const taskId = await confirmedTask(businessPackage, booking);
+    let frozen!: () => void;
+    let wake!: () => void;
+    const reachedFaultPoint = new Promise<void>((resolve) => {
+      frozen = resolve;
+    });
+    const woken = new Promise<void>((resolve) => {
+      wake = resolve;
+    });
+    const stalledExecutor = createExecutor({
+      db,
+      owner: "executor-1",
+      businessPackage,
+      model: createScriptedModel([{ toolCalls: [{ name: "book_room", arguments: booking }] }]),
+      leaseSeconds: 1,
+      heartbeatIntervalMs: 60_000,
+      retryPolicy: quickRetries,
+      writeDeadlineMs: 50,
+      async onFaultPoint(point) {
+        if (point.name === "after_sent" && point.operation === stalledOperation) {
+          frozen();
+          await woken;
+        }
+      },
+    });
+    const stalledTurn = stalledExecutor.runOnce();
+    await reachedFaultPoint;
+    const stalledDeadline = (await listWriteIntents(db, taskId)).find(
+      (intent) => intent.operation === stalledOperation,
+    )?.deadline;
+
+    await sweepUntilExpired(db, taskId);
+    await runTurnWith(businessPackage, [{ content: "Booked." }], {
+      owner: "executor-2",
+      writeDeadlineMs: 50,
+      verificationMarginMs: 10,
+    });
+    wake();
+
+    expect(await stalledTurn).toEqual({ taskId, result: "lease_lost" });
+    const ofStalled = sent.filter((write) => write.operation === stalledOperation);
+    expect(ofStalled.map((write) => write.deadline)).toEqual([expect.any(Date), stalledDeadline]);
+    expect(sent.map((write) => write.operation)).toEqual([
+      "hold_room",
+      "issue_voucher",
+      stalledOperation,
+    ]);
+    const events = await listLeaseEvents(db, taskId);
+    const stalledLease = events.findLast(
+      (event) => event.kind === "claimed" && event.owner === "executor-1",
+    )?.version;
+    expect(events.filter((event) => event.kind === "fenced")).toMatchObject([
+      { owner: "executor-1", version: stalledLease },
+    ]);
+    expect((await listWriteIntents(db, taskId)).map((intent) => intent.state)).toEqual([
+      "CONFIRMED",
+      "CONFIRMED",
+    ]);
+  },
+);
 
 test("an operation that took effect is not passed off as done for other parameters", async () => {
   const { sent, businessPackage } = bookingService();

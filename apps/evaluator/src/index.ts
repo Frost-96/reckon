@@ -70,4 +70,5 @@ export {
   scenarioTemplates,
 } from "./scenario-templates.ts";
 export type { Conversation, ConversationEnd } from "./simulated-user.ts";
+export type { StallReport } from "./stall-report.ts";
 export { followTask, type TaskStream } from "./task-stream.ts";

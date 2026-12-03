@@ -11,6 +11,7 @@ import {
 import { requireEnv } from "@reckon/shared";
 import pg from "pg";
 import { createHealthServer } from "./health.ts";
+import { stallUntilTakenOver } from "./stall.ts";
 
 const pool = new pg.Pool({ connectionString: requireEnv("EXECUTION_DATABASE_URL") });
 const db = connectExecutionDb(pool);
@@ -31,7 +32,12 @@ const executor = createExecutor({
     businessServiceUrl: requireEnv("BUSINESS_SERVICE_URL"),
   }),
   model: modelOfRun(db),
-  onFaultPoint: faultPlanOfRun({ db, owner, fire: killSelf }),
+  onFaultPoint: faultPlanOfRun({
+    db,
+    owner,
+    fire: (point, fault) =>
+      fault.effect === "stall" ? stallUntilTakenOver(point.taskId, owner) : killSelf(),
+  }),
 });
 
 server.listen(Number(requireEnv("PORT")), "0.0.0.0");

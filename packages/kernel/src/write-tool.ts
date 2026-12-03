@@ -217,6 +217,12 @@ async function send(
           : { from: sending, to: "SENT", deadline, parameters },
       ),
     );
+    await context.onFaultPoint({
+      name: "after_sent",
+      taskId: lease.taskId,
+      operation: operation.name,
+      operationId,
+    });
     const outcome = await sendWithTimeout(context, operation, {
       parameters,
       operationId,
@@ -268,7 +274,7 @@ async function send(
         if (attempt >= retryPolicy.maxAttempts) {
           throw new ServiceUnavailableError(operation.name, attempt, outcome.error);
         }
-        await backOff(context, attempt);
+        await backOff({ retryPolicy, clock: context.clock }, attempt);
         break;
       }
       case "deadline_exceeded": {
@@ -276,7 +282,7 @@ async function send(
         if (attempt >= retryPolicy.maxAttempts) {
           throw new ServiceUnavailableError(operation.name, attempt, outcome.error);
         }
-        await backOff(context, attempt);
+        await backOff({ retryPolicy, clock: context.clock }, attempt);
       }
     }
   }
@@ -289,9 +295,9 @@ async function sendWithTimeout(
 ): Promise<WriteOutcome> {
   const timeout = AbortSignal.timeout(context.retryPolicy.requestTimeoutMs);
   try {
-    return await operation.send({ ...request, signal: AbortSignal.any([context.signal, timeout]) });
+    return await operation.send({ ...request, signal: timeout });
   } catch (error) {
-    if (context.signal.aborted || !timeout.aborted) {
+    if (!timeout.aborted) {
       throw error;
     }
     return { status: "unknown" };
