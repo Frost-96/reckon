@@ -110,7 +110,7 @@ test("a read still turned away after the last retry puts the task to wait for th
 });
 
 const quickProbes = {
-  initialProbeDelayMs: 50,
+  initialProbeDelayMs: 150,
   probeBackoffMultiplier: 2,
   maxProbeDelayMs: 1_000,
   maxWaitMs: 60_000,
@@ -140,12 +140,14 @@ test("the scheduler wakes a waiting task when its probe is due, probes back off,
   const thirdProbe = await executor.runOnce();
 
   expect(notYet).not.toContain(taskId);
-  expect(firstDelay).toBeLessThanOrEqual(50);
+  expect(firstDelay).toBeLessThanOrEqual(quickProbes.initialProbeDelayMs);
   expect(woken).toContain(taskId);
   expect(stateWhenWoken).toBe("READY");
   expect(secondProbe?.result).toBe("waiting_external");
-  expect(secondDelay).toBeGreaterThan(50);
-  expect(secondDelay).toBeLessThanOrEqual(100);
+  expect(secondDelay).toBeGreaterThan(quickProbes.initialProbeDelayMs);
+  expect(secondDelay).toBeLessThanOrEqual(
+    quickProbes.probeBackoffMultiplier * quickProbes.initialProbeDelayMs,
+  );
   expect(thirdProbe?.result).toBe("waiting_user");
   expect(
     (await listUserVisibleMessages(db, taskId)).map(({ role, payload, content }) => [
@@ -171,7 +173,8 @@ test("the scheduler wakes a waiting task when its probe is due, probes back off,
 
 test("a task still unable to reach the service when its longest wait is up goes to a human, told why", async () => {
   const { businessPackage } = stockService();
-  const taskId = await taskAsking({ externalWait: { ...quickProbes, maxWaitMs: 300 } });
+  const longestWaitMs = 6 * quickProbes.initialProbeDelayMs;
+  const taskId = await taskAsking({ externalWait: { ...quickProbes, maxWaitMs: longestWaitMs } });
   const { executor } = executorFor(businessPackage, [lookUpA, { content: "3 left." }]);
   const start = Date.now();
 
@@ -189,7 +192,7 @@ test("a task still unable to reach the service when its longest wait is up goes 
     "waiting_external",
     "handed_off",
   ]);
-  expect(handedOffAfter).toBeGreaterThanOrEqual(300);
+  expect(handedOffAfter).toBeGreaterThanOrEqual(longestWaitMs);
   expect(await getTask(db, taskId)).toMatchObject({
     state: "HANDED_OFF",
     handoffReason: "EXTERNAL_WAIT_EXCEEDED",
