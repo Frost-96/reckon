@@ -131,6 +131,7 @@ export function registerAdminRoutes(app: FastifyInstance, db: BusinessDb): void 
         idempotencyMode: patch.idempotencyMode ?? current.idempotencyMode,
         checkFee: patch.checkFee ?? current.checkFee,
         processingDelayMs: patch.processingDelayMs ?? current.processingDelayMs,
+        clock: patch.clock === undefined ? current.clock : patch.clock,
         dropConnectionAfterCommit: [
           ...new Set(patch.dropConnectionAfterCommit ?? current.dropConnectionAfterCommit),
         ],

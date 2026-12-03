@@ -1,9 +1,11 @@
+import { setTimeout as sleep } from "node:timers/promises";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import {
   type BusinessPackage,
   ConfirmationNotPendingError,
   createExecutor,
   createScriptedModel,
+  defaultExternalWait,
   type ExecutionDb,
   type ExecutorOptions,
   getTask,
@@ -12,8 +14,8 @@ import {
   postCustomerMessage,
   readStepLog,
   type ScriptedStep,
-  ServiceUnavailableError,
   type WriteIntent,
+  wakeDueTasks,
 } from "./index.ts";
 import {
   bookingService,
@@ -325,7 +327,7 @@ test("a write turned away with 503 is resent under the same operation ID with a 
   ]);
 });
 
-test("a write still turned away at its last attempt fails the turn unsent; after the lease runs out the next holder sends it", async () => {
+test("a write still turned away at its last attempt leaves the task waiting for the service, unsent; at the probe the next holder sends it", async () => {
   const { sent, businessPackage } = bookingService({ unavailable: { hold_room: 3 } });
   const taskId = await confirmedTask(businessPackage, booking);
   const givingUp = createExecutor({
@@ -334,19 +336,20 @@ test("a write still turned away at its last attempt fails the turn unsent; after
     businessPackage,
     model: createScriptedModel([{ toolCalls: [{ name: "book_room", arguments: booking }] }]),
     retryPolicy: quickRetries,
+    externalWait: { ...defaultExternalWait, initialProbeDelayMs: 1 },
     ...shortLease,
   });
 
-  await expect(givingUp.runOnce()).rejects.toThrow(ServiceUnavailableError);
+  expect(await givingUp.runOnce()).toEqual({ taskId, result: "waiting_external" });
 
   expect(sent.map((write) => write.operation)).toEqual(["hold_room", "hold_room", "hold_room"]);
   expect(await listWriteIntents(db, taskId)).toMatchObject([
     { operation: "hold_room", state: "PREPARED", deadline: null },
   ]);
-  // Left for its lease to run out, as after a crash.
-  expect(await getTask(db, taskId)).toMatchObject({ state: "RUNNING" });
+  expect(await getTask(db, taskId)).toMatchObject({ state: "WAITING_EXTERNAL", owner: null });
 
-  await sweepUntilExpired(db, taskId);
+  await sleep(5);
+  expect(await wakeDueTasks(db)).toContain(taskId);
   await runTurnWith(businessPackage, [{ content: "Booked." }], {
     owner: "executor-2",
     retryPolicy: quickRetries,

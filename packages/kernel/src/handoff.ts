@@ -20,6 +20,7 @@ export const modelCallBudgetExceeded = "MODEL_CALL_BUDGET_EXCEEDED";
 export const leaseExpired = "LEASE_EXPIRED";
 export const writeOutcomeUnknown = "WRITE_OUTCOME_UNKNOWN";
 export const retriesExhausted = "RETRIES_EXHAUSTED";
+export const externalWaitExceeded = "EXTERNAL_WAIT_EXCEEDED";
 // A recheck found the business conditions changed in a way the task cannot cleanly stop at,
 // e.g. once a write took effect (the assess hook's reason is the handoff's detail).
 export const recheckHandoff = "RECHECK_HANDOFF";
@@ -29,6 +30,7 @@ const reasonTexts: Record<string, string> = {
   [leaseExpired]: "执行进程失联，租约过期",
   [writeOutcomeUnknown]: "写入没有收到应答，结果不确定",
   [retriesExhausted]: "业务服务持续不可用，重试已用尽",
+  [externalWaitExceeded]: "等待外部服务恢复超过最长等待时间",
   [recheckHandoff]: "恢复时复查发现业务条件已变化，无法干净停止",
   [inconclusive.code]: "核验无法判断写入是否生效",
   IDEMPOTENCY_KEY_PARAMETER_MISMATCH: "操作标识已被另一组参数的写入占用",
@@ -45,6 +47,10 @@ export function handoffReasonOf(intent: WriteIntent): string {
     throw new Error(`Write intent ${intent.operationId} was handed off without a reason`);
   }
   return intent.error.code;
+}
+
+export function recoveryTrigger(lease: Lease): string {
+  return lease.recoveringFrom === "external_wait" ? retriesExhausted : leaseExpired;
 }
 
 // The business package's handoff hook, or the kernel's domain-neutral suggestion.

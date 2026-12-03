@@ -4,6 +4,7 @@ import {
   createRun,
   type DispositionKind,
   type ExecutionDb,
+  type ExternalWaitInput,
   getHandoff,
   type HandoffInfo,
   listRechecks,
@@ -15,7 +16,7 @@ import {
   type WriteIntent,
   type WriteIntentState,
 } from "@reckon/kernel";
-import { canonicalJson } from "@reckon/shared";
+import { canonicalJson, realDuration, startLogicalClock } from "@reckon/shared";
 import {
   type AssertionResult,
   type BusinessReader,
@@ -65,6 +66,8 @@ export interface RunOptions {
   checkFee?: boolean;
   // The kernel's default unless given; the same for every arm of an experiment.
   retryPolicy?: RetryPolicyInput;
+  externalWait?: ExternalWaitInput;
+  clockRate?: number;
   // Follow the task's event stream as the customer's client would, and judge what it showed.
   watchStream?: boolean;
 }
@@ -138,8 +141,12 @@ export async function runScenario(
     seed: scenario.seed,
     fixture: businessFixture(scenario.business, now()),
   });
-  if (options.checkFee !== undefined) {
-    await configureBusinessMock(environment.businessMockUrl, { checkFee: options.checkFee });
+  const clock = options.clockRate === undefined ? undefined : startLogicalClock(options.clockRate);
+  if (options.checkFee !== undefined || clock !== undefined) {
+    await configureBusinessMock(environment.businessMockUrl, {
+      ...(options.checkFee === undefined ? {} : { checkFee: options.checkFee }),
+      ...(clock === undefined ? {} : { clock }),
+    });
   }
   const businessFaults = options.businessFaults ?? {};
   const businessService = await applyBusinessFaults(environment.businessMockUrl, businessFaults);
@@ -151,6 +158,8 @@ export async function runScenario(
       businessService,
       ...(options.arm === undefined ? {} : { arm: options.arm }),
       ...(options.retryPolicy === undefined ? {} : { retryPolicy: options.retryPolicy }),
+      ...(options.externalWait === undefined ? {} : { externalWait: options.externalWait }),
+      ...(clock === undefined ? {} : { clock }),
     },
   });
   const changes = changeBusinessDuringFault(
@@ -168,6 +177,7 @@ export async function runScenario(
       runId: run.id,
       pollIntervalMs: environment.pollIntervalMs ?? 100,
       turnTimeoutMs: environment.turnTimeoutMs ?? 60_000,
+      externalWaitMs: realDuration(run.config.clock, run.config.externalWait.maxWaitMs),
       ...(options.watchStream === true
         ? {
             onTaskCreated: async (taskId: string) => {

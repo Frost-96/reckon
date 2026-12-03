@@ -1,3 +1,4 @@
+import { logicalTime } from "@reckon/shared";
 import { sql } from "drizzle-orm";
 import type { BusinessQueries } from "./db/database.ts";
 import { mockConfig, type writeEndpoints } from "./db/schema.ts";
@@ -30,6 +31,7 @@ export const defaultMockConfig: MockConfig = {
   idempotencyMode: "key",
   checkFee: true,
   processingDelayMs: 0,
+  clock: null,
   dropConnectionAfterCommit: [],
   unavailability: null,
   responseDelay: null,
@@ -81,6 +83,10 @@ export async function writeMockConfig(db: BusinessQueries, config: MockConfig): 
     .insert(mockConfig)
     .values({ id: 1, ...row })
     .onConflictDoUpdate({ target: mockConfig.id, set: row });
+}
+
+export function businessTime(config: Pick<MockConfig, "clock">, now: () => Date): Date {
+  return logicalTime(config.clock, now());
 }
 
 // Opens the fault mode's window at `now` unless it is already open; returns when it opened.

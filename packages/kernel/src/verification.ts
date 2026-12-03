@@ -1,4 +1,4 @@
-import { setTimeout as sleep } from "node:timers/promises";
+import type { BusinessClock } from "./business-clock.ts";
 import type { ToolError, WriteOperationDeclaration } from "./business-package.ts";
 import type { ExecutionDb } from "./db/database.ts";
 import { checkpoint, type Lease } from "./lease.ts";
@@ -10,11 +10,10 @@ export interface VerificationContext {
   lease: Lease;
   signal: AbortSignal;
   // Business (logical) time, which write deadlines are set in (ADR 0002).
-  now: () => Date;
+  clock: BusinessClock;
   // How long past a write's deadline verification waits, so that a request still on its way
   // has been refused by then rather than committed after the answer.
   verificationMarginMs: number;
-  // Backoff: the pauses before asking again while the business service cannot tell.
   verificationRetryDelaysMs: readonly number[];
 }
 
@@ -30,7 +29,7 @@ export async function verifyWriteIntent(
   if (intent.deadline === null) {
     throw new Error(`Write intent ${intent.operationId} was sent without a deadline`);
   }
-  await waitUntil(context, intent.deadline.getTime() + context.verificationMarginMs);
+  await context.clock.waitUntil(intent.deadline.getTime() + context.verificationMarginMs, signal);
   const { operationId } = intent;
   // One more question after each pause; when even the last cannot tell, a human takes over.
   for (const pauseMs of [...context.verificationRetryDelaysMs, undefined]) {
@@ -48,7 +47,7 @@ export async function verifyWriteIntent(
         );
       case "inconclusive":
         if (pauseMs !== undefined) {
-          await sleep(pauseMs, undefined, { signal });
+          await context.clock.sleep(pauseMs, signal);
         }
     }
   }
@@ -67,13 +66,4 @@ function unknownOutcomeState(intent: WriteIntent): "SENT" | "UNKNOWN" {
     throw new Error(`Write intent ${intent.operationId} is ${intent.state}; its outcome is known`);
   }
   return intent.state;
-}
-
-// Until the business clock reaches `at`. Sleeping the remaining business time is never too short:
-// a logical clock runs at least as fast as the wall clock.
-async function waitUntil(context: VerificationContext, at: number): Promise<void> {
-  for (let remaining = at - context.now().getTime(); remaining > 0; ) {
-    await sleep(remaining, undefined, { signal: context.signal });
-    remaining = at - context.now().getTime();
-  }
 }

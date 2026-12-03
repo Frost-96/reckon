@@ -1,4 +1,4 @@
-import { connectExecutionDb, createWatchdog } from "@reckon/kernel";
+import { connectExecutionDb, createScheduler, createWatchdog } from "@reckon/kernel";
 import Fastify, { type FastifyInstance } from "fastify";
 import type pg from "pg";
 import { createTaskEventHub, registerTaskEventRoutes } from "./task-events.ts";
@@ -7,6 +7,7 @@ import { ApiError, registerTaskRoutes } from "./tasks.ts";
 export interface AppOptions {
   // How often the lease watchdog sweeps while the app is up.
   watchdogScanIntervalMs?: number;
+  schedulerScanIntervalMs?: number;
 }
 
 export function buildApp(pool: pg.Pool, options: AppOptions = {}): FastifyInstance {
@@ -44,8 +45,19 @@ export function buildApp(pool: pg.Pool, options: AppOptions = {}): FastifyInstan
     db,
     ...(watchdogScanIntervalMs === undefined ? {} : { scanIntervalMs: watchdogScanIntervalMs }),
   });
-  app.addHook("onReady", async () => watchdog.start());
-  app.addHook("onClose", async () => watchdog.stop());
+  const { schedulerScanIntervalMs } = options;
+  const scheduler = createScheduler({
+    db,
+    ...(schedulerScanIntervalMs === undefined ? {} : { scanIntervalMs: schedulerScanIntervalMs }),
+  });
+  app.addHook("onReady", async () => {
+    watchdog.start();
+    scheduler.start();
+  });
+  app.addHook("onClose", async () => {
+    await watchdog.stop();
+    await scheduler.stop();
+  });
 
   return app;
 }

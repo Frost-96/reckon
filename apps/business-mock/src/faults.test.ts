@@ -1,3 +1,4 @@
+import { startLogicalClock } from "@reckon/shared";
 import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
 import { type BusinessMockUnderTest, inMinutes, startBusinessMock } from "./test-support.ts";
 
@@ -127,4 +128,44 @@ test("an unavailability window over all routes refuses reads too, while health a
     durationMs: 1_000,
     openedAt: clock.toISOString(),
   });
+});
+
+function logicalClock(rate: number) {
+  return startLogicalClock(rate, clock);
+}
+
+test("under a logical clock an unavailability window of hours closes after as many real seconds", async () => {
+  await mock.configure({
+    clock: logicalClock(3600),
+    unavailability: { scope: "writes", durationMs: 3 * 60 * 60_000 },
+  });
+
+  const first = await createAftersales("op-create-1");
+  advance(2_900);
+  const stillInside = await createAftersales("op-create-1");
+  advance(100);
+  const afterWindow = await createAftersales("op-create-1");
+
+  expect([first.statusCode, stillInside.statusCode, afterWindow.statusCode]).toEqual([
+    503, 503, 201,
+  ]);
+});
+
+test("the aftersales window is judged by the logical clock too, and a reset puts the wall clock back", async () => {
+  const businessClock = logicalClock(3600);
+  await mock.configure({ clock: businessClock });
+  advance(5 * 60_000);
+
+  const rules = await mock.app.inject({ url: "/customers/C1/orders/O1/aftersales-rules" });
+  const write = await createAftersales("op-create-1");
+  const config = await mock.app.inject({ url: "/admin/config" });
+  await mock.reset();
+  const rulesAfterReset = await mock.app.inject({
+    url: "/customers/C1/orders/O1/aftersales-rules",
+  });
+
+  expect(rules.json()).toMatchObject({ withinReturnWindow: false });
+  expect(write.json()).toMatchObject({ error: { code: "AFTERSALES_WINDOW_EXPIRED" } });
+  expect(config.json().clock).toEqual(businessClock);
+  expect(rulesAfterReset.json()).toMatchObject({ withinReturnWindow: true });
 });

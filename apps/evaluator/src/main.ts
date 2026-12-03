@@ -8,27 +8,10 @@ import { runScenario } from "./run-scenario.ts";
 import { InvalidScenarioError, loadScenario } from "./scenario.ts";
 import { connectToStack } from "./stack-environment.ts";
 
-// Runs one scenario against a running experiment stack and prints the result as JSON. Exit code
-// 0 when it passed, 1 when it did not, 2 when it could not be run as asked (also: a frozen test
-// scenario whose frozen content changed).
-// Defaults reach a stack started by `docker compose --profile experiment` with the same port
-// variables. Each --fault adds a fault point to the run's fault plan, e.g.
-// --fault after_write_confirmed:create_aftersales (point, then optionally the tool or operation).
-// --unavailable and --response-delay set the business mock's fault modes for the run, e.g.
-// --unavailable writes:2000 (503 for 2 s from the first write) or --response-delay reads:5000:2000
-// (reads arriving within 2 s of the first one are answered 5 s late). Each
-// --drop-connection-after-commit <endpoint> makes the next committed write to that endpoint lose
-// its response, e.g. create_aftersales.
-// --watch-stream follows the task's event stream as the customer's client would and reports the
-// drafts it showed; the run then passes only if the view ended as the written conversation.
-// --arm picks how the run recovers (default call_checkpoint).
-// --fee-check off turns the business mock's fee check off (ADR 0006): with it off, a recheck is
-// the only defence against a return fee changed during a fault (the scenario's
-// businessChangesDuringFault, made once the first planned fault has fired).
-
 const usage = `Usage: pnpm scenario <scenario.json> [--arm <arm>] [--fault <point>[:<target>]]...
   [--unavailable <scope>:<durationMs>] [--response-delay <scope>:<delayMs>:<durationMs>]
-  [--drop-connection-after-commit <endpoint>]... [--fee-check on|off] [--watch-stream]
+  [--drop-connection-after-commit <endpoint>]... [--fee-check on|off] [--clock-rate <k>]
+  [--watch-stream]
 Arms: ${arms.join(", ")}
 Fault points: ${faultPointNames.join(", ")}
 Scopes: reads, writes, all
@@ -49,6 +32,7 @@ function parseCommandLine() {
       "response-delay": { type: "string" },
       "drop-connection-after-commit": { type: "string", multiple: true, default: [] },
       "fee-check": { type: "string" },
+      "clock-rate": { type: "string" },
       "watch-stream": { type: "boolean", default: false },
     },
   });
@@ -76,6 +60,11 @@ const arm = parsedArm.success ? parsedArm.data : fail(`Unknown arm ${args.values
 const feeCheck = args.values["fee-check"];
 if (feeCheck !== undefined && feeCheck !== "on" && feeCheck !== "off") {
   fail(`--fee-check takes on or off, not ${feeCheck}.`);
+}
+const clockRateFlag = args.values["clock-rate"];
+const clockRate = clockRateFlag === undefined ? undefined : Number(clockRateFlag);
+if (clockRate !== undefined && !(clockRate >= 1)) {
+  fail(`--clock-rate takes a number of at least 1, not ${clockRateFlag}.`);
 }
 
 // Each flag is colon-separated numbers after the scope.
@@ -135,6 +124,7 @@ try {
     watchStream: args.values["watch-stream"],
     ...(feeCheck === undefined ? {} : { checkFee: feeCheck === "on" }),
     ...(arm === undefined ? {} : { arm }),
+    ...(clockRate === undefined ? {} : { clockRate }),
   });
   console.log(JSON.stringify(result, null, 2));
   process.exitCode = result.passed ? 0 : 1;

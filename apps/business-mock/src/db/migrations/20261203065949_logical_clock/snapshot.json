@@ -1,0 +1,37 @@
+{
+  "type": "diff",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "f6d24522-4463-465b-b74e-9fd491a2d8b4",
+  "prevIds": ["ff3ebbc6-6132-4fe5-acab-bc5dfb4f2900"],
+  "footprints": [
+    {
+      "statementType": "add_column",
+      "statementTarget": ["column", "public", "mock_config", "clock"],
+      "writes": [
+        "s|col|public.mock_config.clock",
+        "n|col|public.mock_config.clock",
+        "e|col|public.mock_config.clock"
+      ],
+      "reads": ["n|tbl|public.mock_config", "n|sch|public"]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "mock_config",
+        "name": "clock",
+        "type": "jsonb",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    }
+  ]
+}

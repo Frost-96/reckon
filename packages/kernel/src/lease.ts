@@ -1,6 +1,6 @@
 import { and, asc, eq, gt, inArray, sql } from "drizzle-orm";
 import type { ExecutionDb, ExecutionTx } from "./db/database.ts";
-import { tasks } from "./db/schema.ts";
+import { leaseEvents, tasks } from "./db/schema.ts";
 import { recordLeaseEvent } from "./lease-events.ts";
 
 export interface Lease {
@@ -10,8 +10,10 @@ export interface Lease {
   turn: number;
   owner: string;
   version: number;
-  // The previous holder's lease ran out: this holder recovers the task before going on.
   needsRecovery: boolean;
+  recoveringFrom: "lease_expired" | "external_wait" | null;
+  externalWaitSince: Date | null;
+  externalWaits: number;
 }
 
 export class LeaseLostError extends Error {
@@ -64,6 +66,20 @@ export async function claimTask(
       kind: "claimed",
       owner,
     });
+    let recoveringFrom: Lease["recoveringFrom"] = null;
+    if (claimed.needsRecovery) {
+      const [expired] = await tx
+        .select({ version: leaseEvents.version })
+        .from(leaseEvents)
+        .where(
+          and(
+            eq(leaseEvents.taskId, claimed.id),
+            eq(leaseEvents.version, claimed.version - 1),
+            eq(leaseEvents.kind, "expired"),
+          ),
+        );
+      recoveringFrom = expired === undefined ? "external_wait" : "lease_expired";
+    }
     return {
       taskId: claimed.id,
       customerId: claimed.customerId,
@@ -72,6 +88,9 @@ export async function claimTask(
       owner,
       version: claimed.version,
       needsRecovery: claimed.needsRecovery,
+      recoveringFrom,
+      externalWaitSince: claimed.externalWaitSince,
+      externalWaits: claimed.externalWaits,
     };
   });
 }
@@ -116,11 +135,16 @@ export async function checkpoint<T>(
   });
 }
 
-// Where a task goes when its lease is given up. READY only after the holder's lease ran out, so
-// the next holder recovers it.
 export type LeaseRelease =
   | { state: "READY"; needsRecovery: true }
-  | { state: "WAITING_USER" }
+  | { state: "WAITING_USER"; externalWaitSince: null; externalWaits: 0 }
+  | {
+      state: "WAITING_EXTERNAL";
+      needsRecovery: true;
+      externalWaitSince: Date;
+      externalWaits: number;
+      nextProbeAt: Date;
+    }
   | { state: "HANDED_OFF"; handoffReason: string };
 
 // Gives up the lease on the tasks and moves them on, inside the caller's transaction.
@@ -137,5 +161,9 @@ export async function releaseLeases(
 
 // Hands the task back to the customer and gives up the lease (inside a checkpoint).
 export async function releaseToCustomer(tx: ExecutionTx, lease: Lease): Promise<void> {
-  await releaseLeases(tx, [lease.taskId], { state: "WAITING_USER" });
+  await releaseLeases(tx, [lease.taskId], {
+    state: "WAITING_USER",
+    externalWaitSince: null,
+    externalWaits: 0,
+  });
 }

@@ -28,6 +28,7 @@ export interface ConversationOptions {
   runId: string;
   pollIntervalMs: number;
   turnTimeoutMs: number;
+  externalWaitMs: number;
   // Runs once the task exists, before the user says anything.
   onTaskCreated?: (taskId: string) => Promise<void>;
 }
@@ -46,7 +47,7 @@ export async function converse(
   let reply: Reply = { content: opening ?? "" };
   while (!("end" in reply)) {
     const { turn } = await api.postMessage(task.id, reply.content, reply.confirms);
-    const state = await waitForTurnEnd(api, task.id, options);
+    const state = await waitForTurnEnd(api, task.id, turn, options);
     if (state === undefined) {
       return ended(api, task.id, "turn_timeout");
     }
@@ -98,23 +99,34 @@ function respond(user: SimulatedUser, message: MessageView, followUps: string[])
   return next === undefined ? { end: "script_completed" } : { content: next };
 }
 
-// The task's state once the agent stops working on the turn; undefined on timeout.
 async function waitForTurnEnd(
   api: TaskApi,
   taskId: string,
+  turn: number,
   options: ConversationOptions,
 ): Promise<TaskState | undefined> {
-  const deadline = Date.now() + options.turnTimeoutMs;
+  let deadline = Date.now() + options.turnTimeoutMs;
+  let waitAllowed = false;
   for (;;) {
     const { state } = await api.getTask(taskId);
-    if (state !== "READY" && state !== "RUNNING") {
+    if (state !== "READY" && state !== "RUNNING" && state !== "WAITING_EXTERNAL") {
       return state;
     }
     if (Date.now() >= deadline) {
-      return undefined;
+      if (waitAllowed || !(await toldOfWait(api, taskId, turn))) {
+        return undefined;
+      }
+      waitAllowed = true;
+      deadline += options.externalWaitMs;
     }
     await sleep(options.pollIntervalMs);
   }
+}
+
+async function toldOfWait(api: TaskApi, taskId: string, turn: number): Promise<boolean> {
+  return (await api.listMessages(taskId)).some(
+    (message) => message.turn === turn && message.payload?.kind === "waiting_external",
+  );
 }
 
 async function ended(api: TaskApi, taskId: string, end: ConversationEnd): Promise<Conversation> {

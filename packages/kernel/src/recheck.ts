@@ -10,7 +10,7 @@ import type {
 import { customerConfirmation, invalidateConfirmations } from "./confirmations.ts";
 import type { ExecutionDb, ExecutionQueries, ExecutionTx } from "./db/database.ts";
 import { rechecks } from "./db/schema.ts";
-import { type HandoffContext, handOff, leaseExpired, recheckHandoff } from "./handoff.ts";
+import { type HandoffContext, handOff, recheckHandoff, recoveryTrigger } from "./handoff.ts";
 import { checkpoint, type Lease } from "./lease.ts";
 import type { ModelMessage } from "./model.ts";
 import { type ReadContext, runReadTool } from "./read-tool.ts";
@@ -161,8 +161,7 @@ async function enforce(
     case "continue":
       return;
     case "handoff":
-      // Recheck runs only after a takeover so far: the lease running out set it off.
-      await handOff(tx, context, recheckHandoff, leaseExpired, disposition.reason);
+      await handOff(tx, context, recheckHandoff, recoveryTrigger(lease), disposition.reason);
       return;
     case "stop":
       // Writes not known to be in effect are never sent (again); one in effect would have made it

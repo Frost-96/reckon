@@ -1,3 +1,4 @@
+import type { LogicalClock } from "@reckon/shared";
 import { sql } from "drizzle-orm";
 import {
   boolean,
@@ -45,6 +46,7 @@ export const mockConfig = pgTable(
     // Responses to requests in scope go out late.
     responseDelay: jsonb().$type<ResponseDelaySetting>(),
     responseDelayOpenedAt: timestamptz(),
+    clock: jsonb().$type<LogicalClock>(),
   },
   (t) => [
     check("mock_config_single_row", sql`${t.id} = 1`),

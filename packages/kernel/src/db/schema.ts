@@ -25,7 +25,14 @@ const pgTable = snakeCase.table;
 
 const timestamptz = () => timestamp({ withTimezone: true, mode: "date" });
 
-export const taskStates = ["READY", "RUNNING", "WAITING_USER", "HANDED_OFF", "CLOSED"] as const;
+export const taskStates = [
+  "READY",
+  "RUNNING",
+  "WAITING_USER",
+  "WAITING_EXTERNAL",
+  "HANDED_OFF",
+  "CLOSED",
+] as const;
 export const leaseEventKinds = ["claimed", "expired", "rebuilt", "resumed"] as const;
 export const stepKinds = ["model", "tool"] as const;
 export const stepStatuses = ["ok", "error"] as const;
@@ -73,6 +80,9 @@ export const tasks = pgTable(
     needsRecovery: boolean().notNull().default(false),
     // Why the task was handed off, once HANDED_OFF: a code such as VERIFICATION_INCONCLUSIVE.
     handoffReason: text(),
+    externalWaitSince: timestamptz(),
+    externalWaits: integer().notNull().default(0),
+    nextProbeAt: timestamptz(),
     createdAt: timestamptz().notNull().defaultNow(),
     updatedAt: timestamptz().notNull().defaultNow(),
   },
@@ -84,6 +94,10 @@ export const tasks = pgTable(
     check(
       "tasks_handoff_reason_iff_handed_off",
       sql`(${t.state} = 'HANDED_OFF') = (${t.handoffReason} IS NOT NULL)`,
+    ),
+    check(
+      "tasks_next_probe_iff_waiting_external",
+      sql`(${t.state} = 'WAITING_EXTERNAL') = (${t.nextProbeAt} IS NOT NULL)`,
     ),
     index("tasks_ready_queue").on(t.updatedAt, t.id).where(sql`${t.state} = 'READY'`),
   ],

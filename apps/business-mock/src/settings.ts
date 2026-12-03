@@ -1,3 +1,4 @@
+import { logicalClockSchema } from "@reckon/shared";
 import { z } from "zod";
 import { faultScopes, idempotencyModes, writeEndpoints } from "./db/schema.ts";
 import { timestamp } from "./errors.ts";
@@ -46,6 +47,7 @@ const switches = {
   checkFee: z.boolean(),
   // Non-atomic processing time during which the idempotency key is in flight.
   processingDelayMs: z.int().nonnegative(),
+  clock: logicalClockSchema.nullable(),
 };
 
 const { unavailability, responseDelay, dropConnectionAfterCommit } = faultSettingsSchema.shape;
