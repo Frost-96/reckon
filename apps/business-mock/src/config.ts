@@ -29,6 +29,7 @@ export const defaultMockConfig: MockConfig = {
   processingDelayMs: 0,
   clock: null,
   dropConnectionAfterCommit: [],
+  lateCommit: [],
   unavailability: null,
   responseDelay: null,
 };

@@ -204,15 +204,17 @@ async function send(
 ): Promise<WriteIntent> {
   const { db, lease, retryPolicy } = context;
   const { operation, operationId, parameters } = pending;
+  let state = from;
   for (let attempt = 1; ; attempt++) {
-    const deadline = new Date(context.clock.now().getTime() + context.writeDeadlineMs);
+    const deadline = context.clock.afterReal(context.writeDeadlineMs);
+    const sending = state;
     await checkpoint(db, lease, (tx) =>
       transitionWriteIntent(
         tx,
         operationId,
-        attempt > 1 || from === "PREPARED"
+        sending === "PREPARED"
           ? { from: "PREPARED", to: "SENT", deadline }
-          : { from, to: "SENT", deadline, parameters },
+          : { from: sending, to: "SENT", deadline, parameters },
       ),
     );
     const outcome = await sendWithTimeout(context, operation, {
@@ -262,6 +264,15 @@ async function send(
         await checkpoint(db, lease, (tx) =>
           transitionWriteIntent(tx, operationId, { from: "SENT", to: "PREPARED", deadline: null }),
         );
+        state = "PREPARED";
+        if (attempt >= retryPolicy.maxAttempts) {
+          throw new ServiceUnavailableError(operation.name, attempt, outcome.error);
+        }
+        await backOff(context, attempt);
+        break;
+      }
+      case "deadline_exceeded": {
+        state = "SENT";
         if (attempt >= retryPolicy.maxAttempts) {
           throw new ServiceUnavailableError(operation.name, attempt, outcome.error);
         }

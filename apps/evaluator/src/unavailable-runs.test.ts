@@ -65,6 +65,7 @@ test.each(arms)(
       unavailability: { scope: "writes", durationMs: 250 },
       responseDelay: null,
       dropConnectionAfterCommit: [],
+      lateCommit: [],
     });
   },
 );

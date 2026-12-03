@@ -3,6 +3,7 @@ import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
 import { type BusinessMockUnderTest, inMinutes, startBusinessMock } from "./test-support.ts";
 
 let mock: BusinessMockUnderTest;
+const beyondAnyBusinessTimeHere = inMinutes(60 * 24 * 365);
 let clock = new Date();
 
 beforeAll(async () => {
@@ -35,7 +36,7 @@ function createAftersales(key: string) {
       reason: "Arrived broken",
       returnFeeCents: 800,
       clientRef: key,
-      deadline: inMinutes(5),
+      deadline: beyondAnyBusinessTimeHere,
     },
   });
 }

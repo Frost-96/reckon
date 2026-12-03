@@ -46,6 +46,7 @@ export type WriteOutcome =
   | { status: "done"; result: unknown }
   | { status: "rejected"; error: ToolError }
   | { status: "parameter_mismatch"; error: ToolError }
+  | { status: "deadline_exceeded"; error: ToolError }
   | { status: "unknown" }
   | ServiceUnavailable;
 

@@ -29,11 +29,11 @@ type ListedAftersales = z.output<typeof listedAftersales>;
 
 async function findWritten(
   business: BusinessService,
-  query: { customerId: string; orderId?: string; signal: AbortSignal },
+  query: { customerId: string; clientRef: string; signal: AbortSignal },
   find: (records: ListedAftersales) => unknown,
 ): Promise<VerificationOutcome> {
-  const { customerId, orderId, signal } = query;
-  const listed = await business.lookUp(customerAftersalesPath(customerId, orderId), signal);
+  const { customerId, clientRef, signal } = query;
+  const listed = await business.lookUp(customerAftersalesPath(customerId, { clientRef }), signal);
   if (!listed.answered) {
     return { status: "inconclusive" };
   }
@@ -61,8 +61,8 @@ export function submitReturnTool(business: BusinessService): ToolDeclaration {
             { ...parameters, clientRef: operationId, deadline: deadline.toISOString() },
             { idempotencyKey: operationId, signal },
           ),
-        verify: ({ parameters: { customerId, orderId }, operationId, signal }) =>
-          findWritten(business, { customerId, orderId, signal }, (records) =>
+        verify: ({ parameters: { customerId }, operationId, signal }) =>
+          findWritten(business, { customerId, clientRef: operationId, signal }, (records) =>
             records.find((record) => record.clientRef === operationId),
           ),
       }),
@@ -81,7 +81,7 @@ export function submitReturnTool(business: BusinessService): ToolDeclaration {
         verify: ({ parameters: { customerId }, operationId, signal }) =>
           findWritten(
             business,
-            { customerId, signal },
+            { customerId, clientRef: operationId, signal },
             (records) =>
               records.find((record) => record.returnShipment?.clientRef === operationId)
                 ?.returnShipment,

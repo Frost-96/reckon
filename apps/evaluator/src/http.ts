@@ -79,3 +79,7 @@ export async function changeBusinessMock(baseUrl: string, input: unknown): Promi
 export async function readBusinessMockConfig(baseUrl: string): Promise<unknown> {
   return call(baseUrl, "GET", "/admin/config", 200);
 }
+
+export async function readHeldWrites(baseUrl: string): Promise<unknown> {
+  return call(baseUrl, "GET", "/admin/held-writes", 200);
+}

@@ -1,5 +1,5 @@
 import { parseArgs } from "node:util";
-import { writeEndpoints } from "@reckon/business-mock/schema";
+import { idempotencyModes, writeEndpoints } from "@reckon/business-mock/schema";
 import { arms, faultPointNames, type PlannedFault, parseFaultPointLabel } from "@reckon/kernel";
 import { z } from "zod";
 import { type BusinessFaults, businessFaultsSchema } from "./business-faults.ts";
@@ -10,8 +10,8 @@ import { connectToStack } from "./stack-environment.ts";
 
 const usage = `Usage: pnpm scenario <scenario.json> [--arm <arm>] [--fault <point>[:<target>]]...
   [--unavailable <scope>:<durationMs>] [--response-delay <scope>:<delayMs>:<durationMs>]
-  [--drop-connection-after-commit <endpoint>]... [--fee-check on|off] [--clock-rate <k>]
-  [--watch-stream]
+  [--drop-connection-after-commit <endpoint>]... [--late-commit <endpoint>]...
+  [--idempotency key|none] [--fee-check on|off] [--clock-rate <k>] [--watch-stream]
 Arms: ${arms.join(", ")}
 Fault points: ${faultPointNames.join(", ")}
 Scopes: reads, writes, all
@@ -31,6 +31,8 @@ function parseCommandLine() {
       unavailable: { type: "string" },
       "response-delay": { type: "string" },
       "drop-connection-after-commit": { type: "string", multiple: true, default: [] },
+      "late-commit": { type: "string", multiple: true, default: [] },
+      idempotency: { type: "string" },
       "fee-check": { type: "string" },
       "clock-rate": { type: "string" },
       "watch-stream": { type: "boolean", default: false },
@@ -61,6 +63,10 @@ const feeCheck = args.values["fee-check"];
 if (feeCheck !== undefined && feeCheck !== "on" && feeCheck !== "off") {
   fail(`--fee-check takes on or off, not ${feeCheck}.`);
 }
+const parsedIdempotency = z.enum(idempotencyModes).optional().safeParse(args.values.idempotency);
+const idempotencyMode = parsedIdempotency.success
+  ? parsedIdempotency.data
+  : fail(`--idempotency takes ${idempotencyModes.join(" or ")}, not ${args.values.idempotency}.`);
 const clockRateFlag = args.values["clock-rate"];
 const clockRate = clockRateFlag === undefined ? undefined : Number(clockRateFlag);
 if (clockRate !== undefined && !(clockRate >= 1)) {
@@ -71,6 +77,7 @@ function businessFaultsOf(
   unavailable: string | undefined,
   responseDelay: string | undefined,
   droppedEndpoints: string[],
+  lateEndpoints: string[],
 ): BusinessFaults {
   const fields = (flag: string) => {
     const [scope, ...numbers] = flag.split(":");
@@ -88,6 +95,9 @@ function businessFaultsOf(
   if (droppedEndpoints.length > 0) {
     faults.dropConnectionAfterCommit = droppedEndpoints;
   }
+  if (lateEndpoints.length > 0) {
+    faults.lateCommit = lateEndpoints;
+  }
   const parsed = businessFaultsSchema.safeParse(faults);
   return parsed.success ? parsed.data : fail(`Invalid business fault: ${parsed.error.message}`);
 }
@@ -95,6 +105,7 @@ const businessFaults = businessFaultsOf(
   args.values.unavailable,
   args.values["response-delay"],
   args.values["drop-connection-after-commit"],
+  args.values["late-commit"],
 );
 
 let scenario: Awaited<ReturnType<typeof loadScenario>>;
@@ -121,6 +132,7 @@ try {
     businessFaults,
     watchStream: args.values["watch-stream"],
     ...(feeCheck === undefined ? {} : { checkFee: feeCheck === "on" }),
+    ...(idempotencyMode === undefined ? {} : { idempotencyMode }),
     ...(arm === undefined ? {} : { arm }),
     ...(clockRate === undefined ? {} : { clockRate }),
   });

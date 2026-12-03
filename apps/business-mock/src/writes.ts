@@ -6,9 +6,10 @@ import { businessTime, type MockConfig } from "./config.ts";
 import type { BusinessDb, BusinessTx } from "./db/database.ts";
 import { aftersalesOrders, orders, returnShipments } from "./db/schema.ts";
 import { businessRejection, parseRequest, timestamp } from "./errors.ts";
-import { runIdempotentWrite, type WriteOutcome } from "./idempotency.ts";
+import type { LateCommits } from "./faults.ts";
 import { deriveDocumentId } from "./ids.ts";
 import { findOrders, readPolicy, returnDeadline } from "./orders.ts";
+import { runWrite, type WriteOutcome } from "./write-transaction.ts";
 
 const createAftersalesSchema = z
   .object({
@@ -89,16 +90,33 @@ async function checkCreateAftersales(
   }
 }
 
-export function registerWriteRoutes(app: FastifyInstance, db: BusinessDb, now: () => Date): void {
+export function registerWriteRoutes(
+  app: FastifyInstance,
+  db: BusinessDb,
+  now: () => Date,
+  late: LateCommits,
+): void {
   app.post("/aftersales", async (request, reply) => {
     const input = parseRequest(createAftersalesSchema, request.body);
-    const { deadline: _deadline, ...parameters } = input;
-    const outcome = await runIdempotentWrite(
+    await late.holdIfDue("create_aftersales", input.clientRef);
+    const { deadline, ...parameters } = input;
+    const outcome = await runWrite(
       db,
-      { endpoint: "create_aftersales", key: idempotencyKeyOf(request), parameters },
+      now,
+      {
+        endpoint: "create_aftersales",
+        key: idempotencyKeyOf(request),
+        parameters,
+        deadline: new Date(deadline),
+      },
       async (tx, config) => {
         await checkCreateAftersales(tx, input, config, businessTime(config, now));
-        const id = deriveDocumentId("AS", config.scenarioSeed, input.clientRef);
+        const id = deriveDocumentId(
+          "AS",
+          config.scenarioSeed,
+          input.clientRef,
+          await tx.$count(aftersalesOrders, eq(aftersalesOrders.clientRef, input.clientRef)),
+        );
         await tx.insert(aftersalesOrders).values({
           id,
           orderId: input.orderId,
@@ -128,20 +146,28 @@ export function registerWriteRoutes(app: FastifyInstance, db: BusinessDb, now: (
     async (request, reply) => {
       const { aftersalesId } = request.params;
       const input = parseRequest(createReturnShipmentSchema, request.body);
-      const { deadline: _deadline, ...body } = input;
-      const outcome = await runIdempotentWrite(
+      await late.holdIfDue("create_return_shipment", input.clientRef);
+      const { deadline, ...body } = input;
+      const outcome = await runWrite(
         db,
+        now,
         {
           endpoint: "create_return_shipment",
           key: idempotencyKeyOf(request),
           parameters: { aftersalesId, ...body },
+          deadline: new Date(deadline),
         },
         async (tx, config) => {
           await checkCreateReturnShipment(tx, aftersalesId, input);
           const [shipment] = await tx
             .insert(returnShipments)
             .values({
-              id: deriveDocumentId("RS", config.scenarioSeed, input.clientRef),
+              id: deriveDocumentId(
+                "RS",
+                config.scenarioSeed,
+                input.clientRef,
+                await tx.$count(returnShipments, eq(returnShipments.clientRef, input.clientRef)),
+              ),
               aftersalesId,
               clientRef: input.clientRef,
               deadline: new Date(input.deadline),

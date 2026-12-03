@@ -2,9 +2,15 @@ import { defineReadTool, type ToolDeclaration } from "@reckon/kernel";
 import { z } from "zod";
 import { type BusinessService, mapValue, pathOf } from "./business-service.ts";
 
-export function customerAftersalesPath(customerId: string, orderId?: string): string {
+export function customerAftersalesPath(
+  customerId: string,
+  filter: { orderId?: string | undefined; clientRef?: string } = {},
+): string {
   const path = pathOf("customers", customerId, "aftersales");
-  return orderId === undefined ? path : `${path}?${new URLSearchParams({ orderId })}`;
+  const query = new URLSearchParams(
+    Object.entries(filter).filter((entry): entry is [string, string] => entry[1] !== undefined),
+  );
+  return query.size === 0 ? path : `${path}?${query}`;
 }
 
 export function queryAftersalesTool(business: BusinessService): ToolDeclaration {
@@ -18,7 +24,7 @@ export function queryAftersalesTool(business: BusinessService): ToolDeclaration 
     }),
     volatility: "volatile",
     async run({ orderId }, { customerId, signal }) {
-      const listed = await business.get(customerAftersalesPath(customerId, orderId), signal);
+      const listed = await business.get(customerAftersalesPath(customerId, { orderId }), signal);
       return mapValue(listed, (aftersales) => ({ aftersales }));
     },
   });

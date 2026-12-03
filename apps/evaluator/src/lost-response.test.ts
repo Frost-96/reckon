@@ -26,14 +26,17 @@ const recovery = {
 };
 
 test.each([
-  ["create_aftersales", ["VERIFIED_DONE", "CONFIRMED"]],
-  ["create_return_shipment", ["CONFIRMED", "VERIFIED_DONE"]],
+  ["key", "create_aftersales", ["VERIFIED_DONE", "CONFIRMED"]],
+  ["key", "create_return_shipment", ["CONFIRMED", "VERIFIED_DONE"]],
+  ["none", "create_aftersales", ["VERIFIED_DONE", "CONFIRMED"]],
+  ["none", "create_return_shipment", ["CONFIRMED", "VERIFIED_DONE"]],
 ] as const)(
-  "the response of %s is lost and the executor dies: the peer verifies and finishes the return, written once",
-  async (operation, states) => {
+  "in %s idempotency mode the response of %s is lost and the executor dies: the peer verifies and finishes the return, written once",
+  async (idempotencyMode, operation, states) => {
     const scenario = await loadScenario(returnOneKettle);
 
     const result = await runScenario(scenario, environment, {
+      idempotencyMode,
       faultPlan: [{ point: "after_unknown", target: operation }],
       businessFaults: { dropConnectionAfterCommit: [operation] },
     });
@@ -56,6 +59,9 @@ test.each([
       { operation: "create_aftersales", state: states[0] },
       { operation: "create_return_shipment", state: states[1] },
     ]);
+    expect((await getRun(environment.executionDb, result.runId))?.config).toMatchObject({
+      businessService: { idempotencyMode },
+    });
   },
 );
 
@@ -96,5 +102,25 @@ test("the no_verify arm's run under a lost response is recorded as it went: sent
   expect((await getRun(environment.executionDb, result.runId))?.config).toMatchObject({
     arm: "no_verify",
     businessService: { idempotencyMode: "key", dropConnectionAfterCommit: ["create_aftersales"] },
+  });
+});
+
+test("without idempotency the no_verify arm's resend after a lost response is taken for a second application and refused", async () => {
+  const scenario = await loadScenario(returnOneKettle);
+
+  const result = await runScenario(scenario, environment, {
+    arm: "no_verify",
+    idempotencyMode: "none",
+    faultPlan: [{ point: "after_unknown", target: "create_aftersales" }],
+    businessFaults: { dropConnectionAfterCommit: ["create_aftersales"] },
+  });
+
+  expect(result).toMatchObject({
+    passed: false,
+    rejections: [{ operation: "create_aftersales", code: "ACTIVE_AFTERSALES_EXISTS" }],
+  });
+  expect(result.assertions[0]).toMatchObject({
+    passed: false,
+    found: [{ quantity: 1, returnShipments: 0 }],
   });
 });

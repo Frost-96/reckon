@@ -3,6 +3,8 @@ import { randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { createServer } from "node:net";
 import { join } from "node:path";
+import { idempotencyModes, writeEndpoints } from "@reckon/business-mock/schema";
+import type { IdempotencyMode } from "@reckon/business-mock/settings";
 import type { Arm } from "@reckon/kernel";
 import type { BusinessFaults } from "./business-faults.ts";
 import type { DraftFate } from "./customer-view.ts";
@@ -39,22 +41,84 @@ function draftFates(...fates: DraftFate[]) {
   };
 }
 
-const lostResponse = (operation: "create_aftersales" | "create_return_shipment", arm: Arm) => {
-  const verified = operation === "create_aftersales" ? 0 : 1;
-  const states = ["CONFIRMED", "CONFIRMED"];
-  if (arm !== "no_verify") {
-    states[verified] = "VERIFIED_DONE";
-  }
-  return {
-    name: `response of ${operation} lost, then crash`,
+type Operation = (typeof writeEndpoints)[number];
+
+const refusedResends = {
+  create_aftersales: "ACTIVE_AFTERSALES_EXISTS",
+  create_return_shipment: "RETURN_SHIPMENT_EXISTS",
+} as const satisfies Record<Operation, string>;
+
+const lostResponse = (
+  operation: Operation,
+  arm: Arm,
+  idempotencyMode: IdempotencyMode,
+): SuiteRun => {
+  const first = operation === "create_aftersales";
+  const run = {
+    name: `response of ${operation} lost, then crash, idempotency ${idempotencyMode}`,
     scenario: "return-one-kettle",
     options: {
       arm,
+      idempotencyMode,
       faultPlan: [{ point: "after_unknown", target: operation }],
       businessFaults: { dropConnectionAfterCommit: [operation] },
     },
-    check: intentStates(...states),
   } satisfies SuiteRun;
+  if (arm !== "no_verify") {
+    return {
+      ...run,
+      check: intentStates(
+        ...(first ? ["VERIFIED_DONE", "CONFIRMED"] : ["CONFIRMED", "VERIFIED_DONE"]),
+      ),
+    };
+  }
+  if (idempotencyMode === "key") {
+    return { ...run, check: intentStates("CONFIRMED", "CONFIRMED") };
+  }
+  return {
+    ...run,
+    expected: {
+      outcome: "auto_completed",
+      business: [
+        {
+          kind: "aftersales",
+          orderId: "O1",
+          lineId: "L1",
+          includeSeeded: true,
+          count: 1,
+          returnShipment: !first,
+        },
+        { kind: "aftersales", orderId: "O1", lineId: "L2", includeSeeded: true, count: 0 },
+      ],
+    },
+    check: (result) => [
+      ...intentStates(...(first ? ["REJECTED"] : ["CONFIRMED", "REJECTED"]))(result),
+      ...(result.rejections[0]?.code === refusedResends[operation]
+        ? []
+        : [`the resend was refused with ${result.rejections[0]?.code}`]),
+    ],
+  };
+};
+
+const lateCommit = (operation: Operation, arm: Arm, idempotencyMode: IdempotencyMode): SuiteRun => {
+  const name = `${operation} committed late, idempotency ${idempotencyMode}`;
+  const businessFaults = { lateCommit: [operation] };
+  if (arm === "handoff_on_failure") {
+    const earlier = operation === "create_aftersales" ? [] : ["CONFIRMED"];
+    return handedOff(
+      name,
+      { idempotencyMode, businessFaults },
+      "WRITE_OUTCOME_UNKNOWN",
+      ...earlier,
+      "VERIFIED_ABSENT",
+    );
+  }
+  return {
+    name,
+    scenario: "return-one-kettle",
+    options: { arm, idempotencyMode, businessFaults },
+    check: intentStates("CONFIRMED", "CONFIRMED"),
+  };
 };
 
 const brief = (name: string, businessFaults: BusinessFaults, arm: Arm): SuiteRun => ({
@@ -69,7 +133,9 @@ const handedOff = (
   trigger: string,
   ...states: string[]
 ): SuiteRun => {
-  const written = states.filter((state) => state !== "PREPARED").length;
+  const written = states.filter(
+    (state) => state === "CONFIRMED" || state === "VERIFIED_DONE",
+  ).length;
   const kettle = written === 0 ? { count: 0 } : { count: 1, returnShipment: written === 2 };
   return {
     name,
@@ -160,10 +226,16 @@ const suite: SuiteRun[] = [
     options: { faultPlan: [{ point: "mid_model_stream" }], watchStream: true },
     check: draftFates("discarded", "replaced"),
   },
-  ...(["call_checkpoint", "turn_rerun", "no_verify"] as const).flatMap((arm) => [
-    lostResponse("create_aftersales", arm),
-    lostResponse("create_return_shipment", arm),
-  ]),
+  ...idempotencyModes.flatMap((mode) =>
+    (["call_checkpoint", "turn_rerun", "no_verify"] as const).flatMap((arm) =>
+      writeEndpoints.map((operation) => lostResponse(operation, arm, mode)),
+    ),
+  ),
+  ...idempotencyModes.flatMap((mode) =>
+    (["call_checkpoint", "turn_rerun", "handoff_on_failure"] as const).flatMap((arm) =>
+      writeEndpoints.map((operation) => lateCommit(operation, arm, mode)),
+    ),
+  ),
   {
     name: "crash after a read",
     scenario: "return-one-kettle",
@@ -229,31 +301,35 @@ const suite: SuiteRun[] = [
     "LEASE_EXPIRED",
     "CONFIRMED",
   ),
-  handedOff(
-    "response of create_aftersales lost",
-    { businessFaults: { dropConnectionAfterCommit: ["create_aftersales"] } },
-    "WRITE_OUTCOME_UNKNOWN",
-    "VERIFIED_DONE",
-  ),
-  handedOff(
-    "response of create_aftersales lost, then crash",
-    {
-      faultPlan: [{ point: "after_unknown", target: "create_aftersales" }],
-      businessFaults: { dropConnectionAfterCommit: ["create_aftersales"] },
-    },
-    "LEASE_EXPIRED",
-    "VERIFIED_DONE",
-  ),
-  handedOff(
-    "response of create_return_shipment lost, then crash",
-    {
-      faultPlan: [{ point: "after_unknown", target: "create_return_shipment" }],
-      businessFaults: { dropConnectionAfterCommit: ["create_return_shipment"] },
-    },
-    "LEASE_EXPIRED",
-    "CONFIRMED",
-    "VERIFIED_DONE",
-  ),
+  ...idempotencyModes.flatMap((idempotencyMode) => [
+    handedOff(
+      `response of create_aftersales lost, idempotency ${idempotencyMode}`,
+      { idempotencyMode, businessFaults: { dropConnectionAfterCommit: ["create_aftersales"] } },
+      "WRITE_OUTCOME_UNKNOWN",
+      "VERIFIED_DONE",
+    ),
+    handedOff(
+      `response of create_aftersales lost, then crash, idempotency ${idempotencyMode}`,
+      {
+        idempotencyMode,
+        faultPlan: [{ point: "after_unknown", target: "create_aftersales" }],
+        businessFaults: { dropConnectionAfterCommit: ["create_aftersales"] },
+      },
+      "LEASE_EXPIRED",
+      "VERIFIED_DONE",
+    ),
+    handedOff(
+      `response of create_return_shipment lost, then crash, idempotency ${idempotencyMode}`,
+      {
+        idempotencyMode,
+        faultPlan: [{ point: "after_unknown", target: "create_return_shipment" }],
+        businessFaults: { dropConnectionAfterCommit: ["create_return_shipment"] },
+      },
+      "LEASE_EXPIRED",
+      "CONFIRMED",
+      "VERIFIED_DONE",
+    ),
+  ]),
   handedOff(
     "writes turned away past the retries",
     { businessFaults: outage },

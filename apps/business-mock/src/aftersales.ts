@@ -1,4 +1,4 @@
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, eq, or } from "drizzle-orm";
 import type { BusinessQueries } from "./db/database.ts";
 import { aftersalesOrders, type aftersalesStatuses, orders, returnShipments } from "./db/schema.ts";
 
@@ -24,7 +24,7 @@ export interface AftersalesView {
 
 export async function findAftersales(
   db: BusinessQueries,
-  filter: { customerId: string; orderId?: string; aftersalesId?: string },
+  filter: { customerId: string; orderId?: string; aftersalesId?: string; clientRef?: string },
 ): Promise<AftersalesView[]> {
   const rows = await db
     .select({ aftersales: aftersalesOrders, shipment: returnShipments })
@@ -38,6 +38,12 @@ export async function findAftersales(
         filter.aftersalesId === undefined
           ? undefined
           : eq(aftersalesOrders.id, filter.aftersalesId),
+        filter.clientRef === undefined
+          ? undefined
+          : or(
+              eq(aftersalesOrders.clientRef, filter.clientRef),
+              eq(returnShipments.clientRef, filter.clientRef),
+            ),
       ),
     )
     .orderBy(asc(aftersalesOrders.createdAt), asc(aftersalesOrders.id));
