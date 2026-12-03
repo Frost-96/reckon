@@ -6,8 +6,6 @@ import {
   startAftersalesUnderTest,
 } from "./test-support.ts";
 
-// The business service is briefly unavailable; the kernel's bounded retries ride it out.
-
 let env: AftersalesUnderTest;
 
 beforeAll(async () => {
@@ -36,7 +34,6 @@ async function aftersalesOf(customerId: string): Promise<unknown[]> {
   return response.json();
 }
 
-// When the mock's fault window opened: proof that the run was disturbed at all.
 async function unavailableSince(): Promise<string | null> {
   const response = await env.mock.app.inject({ url: "/admin/config" });
   return response.json().unavailability?.openedAt ?? null;
@@ -77,7 +74,6 @@ test("an order lookup answered too slowly is abandoned at the timeout and made a
 
   const result = await lookUpOrder();
 
-  // Well before the slow answer would have come.
   expect(performance.now() - start).toBeLessThan(2_000);
   expect(result).toMatchObject({ id: "O1", lines: [{ returnableQuantity: 2 }, {}] });
 });

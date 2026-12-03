@@ -2,7 +2,6 @@ import { defineReadTool, type ToolDeclaration } from "@reckon/kernel";
 import { z } from "zod";
 import { type BusinessService, mapValue, pathOf } from "./business-service.ts";
 
-// Volatile: refunds and other aftersales applications change status and returnable quantity.
 export function queryOrderTool(business: BusinessService): ToolDeclaration {
   return defineReadTool({
     kind: "read",

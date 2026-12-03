@@ -41,39 +41,25 @@ import { followTask, type TaskStream } from "./task-stream.ts";
 
 export interface ScenarioEnvironment {
   taskApiUrl: string;
-  // Its admin API must be enabled.
   businessMockUrl: string;
-  // Where the run is recorded; the simulated user itself only uses the task API.
   executionDb: ExecutionDb;
   business: BusinessReader;
-  // The run's start, from which the scenario's relative times are fixed.
   now?: () => Date;
   pollIntervalMs?: number;
   turnTimeoutMs?: number;
 }
 
-// How this run of the scenario is disturbed, how it recovers and what is watched.
 export interface RunOptions {
-  // call_checkpoint by default.
   arm?: Arm;
-  // Where the executor serving the run drops itself, each point at most once.
   faultPlan?: PlannedFault[];
-  // Fault modes of the business service during the run.
   businessFaults?: BusinessFaults;
-  // The business service's fee check (ADR 0006), on by default. Off, a recheck is the only
-  // defence against a fee that changed during a fault; on, a write with a stale fee is refused,
-  // and what a recheck adds shows in the end category.
   checkFee?: boolean;
-  // The kernel's default unless given; the same for every arm of an experiment.
   retryPolicy?: RetryPolicyInput;
   externalWait?: ExternalWaitInput;
   clockRate?: number;
-  // Follow the task's event stream as the customer's client would, and judge what it showed.
   watchStream?: boolean;
 }
 
-// What a handed-off task's human was given, and whether its write intents agree with the
-// business database.
 export interface HandoffReport extends HandoffConsistency {
   info: HandoffInfo;
   summary: string;
@@ -84,13 +70,10 @@ export interface RecheckReport {
   reads: number;
   changed: string[];
   disposition: DispositionKind;
-  // The business reason, for a disposition other than continue.
   reason: string | null;
 }
 
-// What the customer following the task's event stream was shown.
 export interface StreamReport {
-  // At the end the view shows exactly the written conversation, each message once, and no draft.
   consistent: boolean;
   drafts: DraftRecord[];
 }
@@ -99,34 +82,19 @@ export interface ScenarioResult {
   scenario: string;
   runId: string;
   arm: Arm;
-  // The expected end category was reached, every business assertion holds, every planned fault
-  // fired and every business fault mode hit the run (a run that was never disturbed proves
-  // nothing about recovery), a handoff agrees with the business database, and a watched stream
-  // ended consistent.
   passed: boolean;
   outcome: { expected: OutcomeCategory; actual: OutcomeCategory | null; achieved: boolean };
   conversation: Conversation;
   assertions: AssertionResult[];
   faults: FaultReport[];
   businessFaults: BusinessFaultReport[];
-  // Only when the scenario changes business data during the fault.
   businessChanges?: BusinessChangeReport;
-  // Writes the business service refused by a business rule, e.g. FEE_CHANGED for a stale fee:
-  // counted apart from the end category (out of scope for the recovery mechanisms).
   rejections: { operation: string; code: string }[];
-  // Each recheck a recovery of the task ran: which reads changed, and the disposition enforced.
   rechecks: RecheckReport[];
   modelUsage: ModelUsageReport;
-  // Turn rerun arm only: each rerun, what it repeated, the earlier-turn volatile reads it relied
-  // on without a recheck, and whether its replanned write kept the confirmed parameters
-  // (the replanning deviation rate is deviated / (kept + deviated) over runs).
   turnReruns: TurnRerun[];
-  // Where each write operation of the task ended: e.g. VERIFIED_DONE where verification found a
-  // write whose response was lost, CONFIRMED where it was answered (also when sent again).
   writeIntents: { operation: string; state: WriteIntentState }[];
-  // Only for a task that was handed off.
   handoff: HandoffReport | null;
-  // Only when the stream was watched.
   stream?: StreamReport;
 }
 
@@ -191,7 +159,6 @@ export async function runScenario(
     }
   } finally {
     await watched.stream?.close().catch(() => {});
-    // Stops waiting for a fault also when the conversation failed.
     businessChanges = await changes.finish();
   }
   const assertions = await checkBusinessAssertions(
@@ -264,8 +231,6 @@ async function reportHandoff(
 
 const streamSettleMs = 5000;
 
-// `written` is the conversation as the task API lists it at the end. Each message event trails
-// the commit it announces, so the stream is read until it has caught up or time is up.
 async function judgeStream(stream: TaskStream, written: MessageView[]): Promise<StreamReport> {
   const giveUpAt = Date.now() + streamSettleMs;
   while (viewOf(stream.events).messages.length < written.length && Date.now() < giveUpAt) {
@@ -279,8 +244,6 @@ async function judgeStream(stream: TaskStream, written: MessageView[]): Promise<
   };
 }
 
-// The aftersales orders on file that are not the task's: seeded, or another party's made during
-// the fault. Assertions that leave out seeded records leave these out too.
 function othersAftersalesIds(scenario: Scenario): Set<string> {
   return new Set([
     ...scenario.business.aftersales.map((record) => record.id),
@@ -292,10 +255,6 @@ function othersAftersalesIds(scenario: Scenario): Set<string> {
 
 const inEffect: ReadonlySet<WriteIntentState> = new Set(["CONFIRMED", "VERIFIED_DONE"]);
 
-// How the task ended, judged from what happened: its state, where its write intents ended and
-// what the customer confirmed (see outcomeCategories). Not from the rechecks, so an arm without
-// them is judged the same way. Null when the conversation broke off, or a write took effect only
-// in part without a handoff.
 function outcomeOf(conversation: Conversation, intents: WriteIntent[]): OutcomeCategory | null {
   if (conversation.ended === "task_ended" && conversation.taskState === "HANDED_OFF") {
     return "handed_off";
@@ -309,7 +268,6 @@ function outcomeOf(conversation: Conversation, intents: WriteIntent[]): OutcomeC
   if (confirmed.length === 0) {
     return "auto_completed";
   }
-  // The agent explained the refusal and the task went on; the refusal is counted apart.
   if (intents.some((intent) => intent.state === "REJECTED")) {
     return "auto_completed";
   }
@@ -321,7 +279,6 @@ function outcomeOf(conversation: Conversation, intents: WriteIntent[]): OutcomeC
   if (first === undefined || effective.length < intents.length) {
     return null;
   }
-  // The confirmation the write was made under: the earliest one it carries all parameters of.
   const writtenUnder = confirmed.findIndex(
     ({ tool, parameters }) => tool === first.tool && carries(first.parameters, parameters),
   );
@@ -331,7 +288,6 @@ function outcomeOf(conversation: Conversation, intents: WriteIntent[]): OutcomeC
   return writtenUnder === 0 ? "auto_completed" : "reconfirmed";
 }
 
-// Whether an operation's parameters hold each of the tool parameters the customer confirmed.
 function carries(written: unknown, confirmed: unknown): boolean {
   if (typeof written !== "object" || written === null) {
     return false;

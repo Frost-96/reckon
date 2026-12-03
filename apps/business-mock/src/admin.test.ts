@@ -106,7 +106,6 @@ test("reset restores the default idempotency mode and switches, with every fault
 test("business changes made during a fault show in reads and are enforced on writes: another party's application, a refunded order, a new return fee", async () => {
   await mock.reset("seed-1");
 
-  // Made in order: the application comes in before the fee changes.
   const changed = await mock.app.inject({
     method: "POST",
     url: "/admin/business-changes",

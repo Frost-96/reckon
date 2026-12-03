@@ -5,7 +5,6 @@ import { createTaskEventHub, registerTaskEventRoutes } from "./task-events.ts";
 import { ApiError, registerTaskRoutes } from "./tasks.ts";
 
 export interface AppOptions {
-  // How often the lease watchdog sweeps while the app is up.
   watchdogScanIntervalMs?: number;
   schedulerScanIntervalMs?: number;
 }
@@ -36,10 +35,8 @@ export function buildApp(pool: pg.Pool, options: AppOptions = {}): FastifyInstan
 
   const hub = createTaskEventHub(pool, db, (error) => console.error(error));
   registerTaskEventRoutes(app, db, hub);
-  // Open event streams would keep the server from closing; they end first.
   app.addHook("preClose", async () => hub.close());
 
-  // The lease watchdog lives in the task API, apart from the executors whose leases it watches.
   const { watchdogScanIntervalMs } = options;
   const watchdog = createWatchdog({
     db,

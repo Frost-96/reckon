@@ -25,13 +25,8 @@ import {
 } from "./write-intents.ts";
 
 export interface WriteContext extends VerificationContext {
-  // The task's arm. no_verify sends a write whose outcome is unknown again instead of verifying it;
-  // handoff_on_failure verifies it and then hands the task off.
   arm: Arm;
-  // Δ: how long the business service has to commit a write before it must refuse it.
   writeDeadlineMs: number;
-  // For requests the business service turns away or does not answer in time: its timeout is
-  // how long a write waits for its response before the outcome counts as unknown.
   retryPolicy: RetryPolicy;
   onFaultPoint: FaultPointHook;
 }
@@ -41,13 +36,8 @@ const confirmationRequired: ToolError = {
   message: "需要用户确认：先用 request_confirmation 请顾客确认这组参数，顾客确认后再调用",
 };
 
-export type WriteToolOutcome =
-  | ToolOutcome
-  // An operation's intent was handed off: the task goes to a human, the model is not told.
-  | { ok: false; error: ToolError; handOff: true };
+export type WriteToolOutcome = ToolOutcome | { ok: false; error: ToolError; handOff: true };
 
-// Runs a write tool's operations in order, each through its own write intent. The tool's
-// parameters are already parsed by its schema and normalized.
 export async function runWriteTool(
   context: WriteContext,
   tool: WriteToolDeclaration,
@@ -67,7 +57,6 @@ export async function runWriteTool(
   const earlier: unknown[] = [];
   let operationId: string | undefined;
   for (const operation of tool.operations) {
-    // ADR 0003: a later operation's ID derives from the one before, not from its result.
     operationId =
       operationId === undefined
         ? canonicalHash([lease.taskId, operation.name, tool.identity(parameters)])
@@ -115,7 +104,6 @@ interface PendingWrite {
   operation: WriteOperationDeclaration;
   operationId: string;
   parameters: unknown;
-  // The intent an earlier attempt of this call left behind, if any.
   intent: WriteIntent | undefined;
 }
 
@@ -123,8 +111,6 @@ function sameParameters(a: unknown, b: unknown): boolean {
   return canonicalHash(a) === canonicalHash(b);
 }
 
-// Moves the operation's intent along the state machine, one persisted transition at a time,
-// until its outcome is settled.
 async function write(context: WriteContext, pending: PendingWrite): Promise<OperationOutcome> {
   const { db, lease } = context;
   const { operation, operationId, parameters } = pending;
@@ -146,8 +132,6 @@ async function write(context: WriteContext, pending: PendingWrite): Promise<Oper
       operationId,
     });
   }
-  // A send left without an answer is sent again (after verifying it absent, or straight away in
-  // no_verify), within the same bound as requests turned away.
   let sends = 0;
   const sendFrom = (from: SendableState) => {
     sends += 1;
@@ -159,8 +143,6 @@ async function write(context: WriteContext, pending: PendingWrite): Promise<Oper
   for (;;) {
     switch (intent.state) {
       case "PREPARED":
-        // Nothing under this operation ID exists yet, so the newly confirmed parameters take
-        // the place of the old ones.
         if (!sameParameters(intent.parameters, parameters)) {
           await checkpoint(db, lease, (tx) =>
             replacePreparedParameters(tx, operationId, parameters),
@@ -175,14 +157,11 @@ async function write(context: WriteContext, pending: PendingWrite): Promise<Oper
           break;
         }
         intent = await verifyWriteIntent(context, operation, intent);
-        // handoff_on_failure goes no further once a write's outcome was unknown: verified, the
-        // task goes to a human, whatever verification found.
         if (context.arm === "handoff_on_failure" && intent.state !== "HANDOFF") {
           return { ok: false, error: outcomeWasUnknown, handOff: true };
         }
         break;
       case "VERIFIED_ABSENT":
-        // It never took effect, so it goes out again under its original operation ID.
         intent = await checkpoint(db, lease, (tx) =>
           transitionWriteIntent(tx, operationId, {
             from: "VERIFIED_ABSENT",
@@ -216,11 +195,8 @@ async function write(context: WriteContext, pending: PendingWrite): Promise<Oper
   }
 }
 
-// PREPARED, or for the no_verify ablation also an intent whose last send has no known outcome.
 type SendableState = "PREPARED" | "SENT" | "UNKNOWN";
 
-// Sends the operation's write with a fresh deadline until the business service handles it or
-// leaves it without an answer; requests it turns away are sent again within the retry policy.
 async function send(
   context: WriteContext,
   pending: PendingWrite,
@@ -295,7 +271,6 @@ async function send(
   }
 }
 
-// A response that does not come within the retry policy's timeout counts as lost.
 async function sendWithTimeout(
   context: WriteContext,
   operation: WriteOperationDeclaration,

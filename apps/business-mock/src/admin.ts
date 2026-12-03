@@ -25,7 +25,6 @@ import { parseRequest, Rejection, timestamp } from "./errors.ts";
 import { readPolicy } from "./orders.ts";
 import { configPatchSchema, type UnavailabilitySetting } from "./settings.ts";
 
-// The business initial data of a scenario, sent by the evaluator (which never writes the database).
 const fixtureSchema = z.object({
   policy: z.object({
     returnWindowDays: z.int().nonnegative(),
@@ -48,7 +47,6 @@ const fixtureSchema = z.object({
         .min(1),
     }),
   ),
-  // Applications already on file, typically someone else's (no client ref, no deadline).
   aftersales: z
     .array(
       z.object({
@@ -67,7 +65,6 @@ const fixtureSchema = z.object({
 
 const resetSchema = z.object({ seed: z.string().min(1), fixture: fixtureSchema });
 
-// A window mode as patched: left as it is, switched off (null), or set with a fresh window.
 function patchedWindow<Setting extends UnavailabilitySetting>(
   patch: Setting | null | undefined,
   current: FaultWindow<Setting> | null,
@@ -76,7 +73,6 @@ function patchedWindow<Setting extends UnavailabilitySetting>(
 }
 
 export function registerAdminRoutes(app: FastifyInstance, db: BusinessDb): void {
-  // Replaces all business data with the scenario's and restores the default switches.
   app.post("/admin/reset", async (request, reply) => {
     const { seed, fixture } = parseRequest(resetSchema, request.body);
     await db.transaction(async (tx) => {
@@ -109,7 +105,6 @@ export function registerAdminRoutes(app: FastifyInstance, db: BusinessDb): void 
     return reply.code(204).send();
   });
 
-  // Someone else changes the business data, e.g. while the task's executor is down.
   app.post("/admin/business-changes", async (request, reply) => {
     const { changes } = parseRequest(businessChangesRequestSchema, request.body);
     await db.transaction(async (tx) => {

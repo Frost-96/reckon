@@ -2,7 +2,6 @@ import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
 import { type BusinessMockUnderTest, inMinutes, startBusinessMock } from "./test-support.ts";
 
-// Over a real connection: a dropped connection cannot be observed through inject.
 let mock: BusinessMockUnderTest;
 let baseUrl: string;
 

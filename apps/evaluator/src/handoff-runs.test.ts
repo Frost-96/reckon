@@ -10,8 +10,6 @@ import {
 } from "./index.ts";
 import { type StackUnderTest, startStackUnderTest } from "./test-support.ts";
 
-// Arm C (故障即转人工) under the test seam A conditions: whatever fails, the run ends handed off,
-// and the handoff information tells what the business database holds.
 let stack: StackUnderTest;
 let environment: ScenarioEnvironment;
 
@@ -26,7 +24,6 @@ afterAll(async () => {
 
 const returnOneKettle = join(import.meta.dirname, "../scenarios/return-one-kettle.json");
 
-// The scenario's run ends with a human: the return written as far as it got, the mug untouched.
 async function handedOffAfter(written: "nothing" | "aftersales" | "both"): Promise<Scenario> {
   const scenario = await loadScenario(returnOneKettle);
   const kettle =
@@ -49,7 +46,6 @@ const recovery = {
   detectionMs: expect.any(Number),
   claimMs: expect.any(Number),
   rebuildMs: expect.any(Number),
-  // Here: rebuilt -> handed off.
   resumeMs: expect.any(Number),
 };
 
@@ -167,7 +163,6 @@ test.each([
   },
 );
 
-// Scaled down with the in-process stack's half-second lease; the service stays away far longer.
 const retryPolicy = { maxAttempts: 2, initialBackoffMs: 100, requestTimeoutMs: 300 };
 
 const outages: [string, BusinessFaults, string[]][] = [

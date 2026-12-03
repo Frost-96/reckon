@@ -12,14 +12,10 @@ import {
 
 export type WriteEndpoint = (typeof writeEndpoints)[number];
 
-// A fault mode that lasts a window of business time. The window opens with the first request in
-// its scope after the mode is set, so it hits the run wherever that request comes in it.
 export type FaultWindow<Setting extends UnavailabilitySetting = UnavailabilitySetting> = Setting & {
-  // Null until a request in scope has arrived.
   openedAt: Date | null;
 };
 
-// The switches and fault modes (see settings.ts), with the state of the fault windows.
 export interface MockConfig extends Omit<ServiceSettings, WindowFaultMode> {
   scenarioSeed: string;
   unavailability: FaultWindow | null;
@@ -37,7 +33,6 @@ export const defaultMockConfig: MockConfig = {
   responseDelay: null,
 };
 
-// Where each window mode's opening is stored, next to its setting.
 const openedAtColumns = {
   unavailability: "unavailabilityOpenedAt",
   responseDelay: "responseDelayOpenedAt",
@@ -89,8 +84,6 @@ export function businessTime(config: Pick<MockConfig, "clock">, now: () => Date)
   return logicalTime(config.clock, now());
 }
 
-// Opens the fault mode's window at `now` unless it is already open; returns when it opened.
-// Concurrent first requests agree: the update sees whichever opening committed first.
 export async function openFaultWindow(
   db: BusinessQueries,
   mode: WindowFaultMode,

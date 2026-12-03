@@ -2,13 +2,8 @@ import type { ExecutionDb } from "@reckon/kernel";
 import { steps, tasks } from "@reckon/kernel/schema";
 import { and, eq, sql } from "drizzle-orm";
 
-// What a run cost in model calls, from the model steps the kernel logged for the run's tasks.
-// Steps a turn rerun discarded count: those calls were made. A call cut off by a crash before its
-// step was logged does not: its response never arrived whole.
 export interface ModelUsageReport {
   modelCalls: number;
-  // Summed over the usage the responses reported (the scripted fake estimates it); null when
-  // no response reported any.
   inputTokens: number | null;
   outputTokens: number | null;
 }

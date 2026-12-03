@@ -19,7 +19,6 @@ export interface ToolRegistry {
 const volatilities: readonly Volatility[] = ["stable", "volatile"];
 const reservedNames: readonly string[] = ["ask_user", "request_confirmation"];
 
-// Checked at runtime too: recheck relies on every read tool declaring its volatility.
 export function createToolRegistry(businessPackage: BusinessPackage): ToolRegistry {
   const confirmed = businessPackage.tools.filter(
     (tool): tool is WriteToolDeclaration => tool.kind === "write" && requiresConfirmation(tool),
@@ -52,12 +51,10 @@ export function createToolRegistry(businessPackage: BusinessPackage): ToolRegist
   return { definitions, find: (name) => byName.get(name) };
 }
 
-// The tool definitions the model is offered for a business package, in the order it sees them.
 export function modelToolDefinitions(businessPackage: BusinessPackage): ModelToolDefinition[] {
   return createToolRegistry(businessPackage).definitions;
 }
 
-// What the model must send, so the input side of the schema.
 function parameterSchema(tool: RegisteredTool): Record<string, unknown> {
   const { $schema: _, ...schema } = z.toJSONSchema(tool.parameters, { io: "input" });
   return schema;

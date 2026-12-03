@@ -17,10 +17,8 @@ const createAftersalesSchema = z
     lineId: z.string().min(1),
     quantity: z.int().positive(),
     reason: z.string().min(1),
-    // The fee the customer confirmed (ADR 0006).
     returnFeeCents: z.int().nonnegative(),
     clientRef: z.string().min(1),
-    // Only stored for now; rejecting expired requests comes with #17.
     deadline: timestamp,
   })
   .strict();
@@ -36,7 +34,6 @@ const createReturnShipmentSchema = z
 type CreateAftersalesInput = z.output<typeof createAftersalesSchema>;
 type CreateReturnShipmentInput = z.output<typeof createReturnShipmentSchema>;
 
-// Runs inside the committing transaction; locks the order so concurrent writes to it serialize.
 async function checkCreateAftersales(
   tx: BusinessTx,
   input: CreateAftersalesInput,
@@ -126,7 +123,6 @@ export function registerWriteRoutes(app: FastifyInstance, db: BusinessDb, now: (
     return sendOutcome(reply, outcome);
   });
 
-  // The fee is settled when the aftersales order is created (ADR 0006), so it is not rechecked.
   app.post<{ Params: { aftersalesId: string } }>(
     "/aftersales/:aftersalesId/return-shipments",
     async (request, reply) => {
@@ -169,7 +165,6 @@ function idempotencyKeyOf(request: FastifyRequest): string | undefined {
 
 function sendOutcome(reply: FastifyReply, outcome: WriteOutcome): FastifyReply {
   if (outcome.dropConnection) {
-    // The write is committed; the client gets no answer, as when a response is lost.
     reply.hijack();
     reply.raw.socket?.destroy();
     return reply;

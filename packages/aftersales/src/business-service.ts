@@ -1,25 +1,19 @@
 import type { ServiceUnavailable, ToolError, ToolOutcome, WriteOutcome } from "@reckon/kernel";
 
-// What the business service answered to a lookup; answered: false when it gave no answer.
 export type LookupOutcome = { answered: true; body: unknown } | { answered: false };
 
-// HTTP access to the business service (the mock in experiments).
 export interface BusinessService {
   get(path: string, signal: AbortSignal): Promise<ToolOutcome | ServiceUnavailable>;
-  // A write under the idempotency key; the operation ID serves as the key, so sending it again
-  // with the same parameters is answered with the first commit instead of writing twice.
   post(
     path: string,
     body: unknown,
     options: { idempotencyKey: string; signal: AbortSignal },
   ): Promise<WriteOutcome>;
-  // A read for verification: an unreachable or failing service is an answer of its own here.
   lookUp(path: string, signal: AbortSignal): Promise<LookupOutcome>;
 }
 
 const businessErrorStatuses = new Set([404, 422]);
 
-// 503: the service turned the request away before handling it, so the kernel may retry it.
 async function unavailableIf(response: Response): Promise<ServiceUnavailable | undefined> {
   if (response.status !== 503) {
     return undefined;
@@ -44,7 +38,6 @@ export function createBusinessService(baseUrl: string): BusinessService {
       if (response.ok) {
         return { ok: true, value: body };
       }
-      // Business answers like "not found" go to the model; anything else is not ours to explain.
       if (businessErrorStatuses.has(response.status) && isBusinessError(body)) {
         return { ok: false, error: body.error };
       }
@@ -67,18 +60,15 @@ export function createBusinessService(baseUrl: string): BusinessService {
         status = response.status;
         body = await response.json();
       } catch (error) {
-        // Cut off by the caller, e.g. the kernel's timeout: the caller knows what that means.
         if (signal.aborted) {
           throw error;
         }
-        // The request went out but no full answer came back: it may have been committed.
         return { status: "unknown" };
       }
       if (status === 201) {
         return { status: "done", result: body };
       }
       if (status === 422 && isBusinessError(body)) {
-        // The idempotency key, our operation ID, already stands for a write with other parameters.
         return body.error.code === "IDEMPOTENCY_KEY_PARAMETER_MISMATCH"
           ? { status: "parameter_mismatch", error: body.error }
           : { status: "rejected", error: body.error };
@@ -117,7 +107,6 @@ function isBusinessError(body: unknown): body is { error: { code: string; messag
   );
 }
 
-// Reshapes an answer's value; errors and unavailability pass through unchanged.
 export function mapValue(
   outcome: ToolOutcome | ServiceUnavailable,
   reshape: (value: unknown) => unknown,

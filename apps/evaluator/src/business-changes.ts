@@ -9,21 +9,13 @@ import {
 import { sql } from "drizzle-orm";
 import { changeBusinessMock } from "./http.ts";
 
-// 故障期间业务状态变化: someone else changes the business data while the task's executor is down.
-// The changes go in through the business mock's admin interface as soon as the run's first
-// planned fault has fired, before the watchdog can find the dead holder's lease run out.
-
 export interface BusinessChangeReport {
   changes: BusinessChange[];
-  // Made once a planned fault fired, by the execution database's clock; null if never made.
   madeAt: string | null;
-  // Made before a peer claimed the task to recover it, so the recovery could see them. Changes
-  // that never came, or came too late, prove nothing about recovery.
   beforeTakeover: boolean;
 }
 
 export interface BusinessChangesDuringFault {
-  // Stops waiting for a fault, and reports.
   finish(): Promise<BusinessChangeReport>;
 }
 
@@ -50,7 +42,6 @@ export function changeBusinessDuringFault(
     }
     return undefined;
   })();
-  // A failure surfaces from finish(), not as an unhandled rejection meanwhile.
   watching.catch(() => {});
   return {
     async finish() {

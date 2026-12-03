@@ -37,13 +37,10 @@ afterAll(async () => {
   await database.close();
 });
 
-// Every write here is answered, so none ever needs verifying.
 async function notVerified(): Promise<never> {
   throw new Error("No write in these tests has an unknown outcome");
 }
 
-// A write service the test controls: holding a room, then issuing a voucher for the hold. It
-// records every request it receives.
 function bookingPackage() {
   const sent: { operation: string; operationId: string }[] = [];
   const businessPackage: BusinessPackage = {
@@ -87,7 +84,6 @@ const bookRoom = (parameters: unknown) => ({
   toolCalls: [{ name: "book_room", arguments: parameters }],
 });
 
-// Turn 1 asks the customer to confirm `booking`; the customer confirms, which starts turn 2.
 async function confirmedBooking(businessPackage: BusinessPackage): Promise<string> {
   const taskId = await taskInArm("turn_rerun", "book R7 for two nights");
   const confirmation = {
@@ -102,7 +98,6 @@ async function confirmedBooking(businessPackage: BusinessPackage): Promise<strin
   return taskId;
 }
 
-// A task of a run under `arm`. The executors in these tests bring their own scripted model.
 async function taskInArm(arm: Arm, content: string): Promise<string> {
   const run = await createRun(db, {
     scenario: "turn-rerun",
@@ -124,7 +119,6 @@ function executor(
 
 const crash = new Error("executor dropped");
 
-// For an executor the test drops at its n-th fault point of `name`: its lease runs out soon after.
 function droppedAt(name: FaultPoint["name"], n = 1): Partial<ExecutorOptions> {
   let reached = 0;
   return {
@@ -161,10 +155,8 @@ test("under turn rerun, a peer reruns the dropped turn from its start: the model
   );
   expect(await peer.executor.runOnce()).toEqual({ taskId, result: "waiting_user" });
 
-  // The rerun starts with the very request the dropped instance started the turn with.
   expect(peer.model.requests).toHaveLength(3);
   expect(peer.model.requests[0]).toEqual(dropped.model.requests[0]);
-  // Its context holds only what the rerun itself did; the dropped attempt's steps are gone.
   expect(peer.model.requests[2]?.messages).toEqual([
     { role: "system", content: "You answer stock questions." },
     { role: "user", content: "how many A and B are left?" },
@@ -181,9 +173,7 @@ test("under turn rerun, a peer reruns the dropped turn from its start: the model
     },
     { role: "tool", toolCallId: "call_2_1", content: '{"sku":"B","units":0}' },
   ]);
-  // The turn's reads ran again, the one whose result was never checkpointed included.
   expect(lookups).toEqual(["A", "B", "A", "B"]);
-  // The log stays append-only: the discarded attempt's steps remain, under their attempt.
   expect((await readStepLog(db, taskId)).map((step) => [step.kind, step.attempt])).toEqual([
     ["model", 1],
     ["tool", 1],
@@ -302,10 +292,7 @@ test("a rerun of a later turn leaves earlier turns as they were: their reads are
     { role: "tool", toolCallId: "call_1_2", content: '{"cents":100,"sku":"A"}' },
     { role: "assistant", content: "3 of A at 1.00.", toolCalls: [] },
   ]);
-  // Only the interrupted turn's read ran again.
   expect(lookups).toEqual(["A", "A", "B", "B"]);
-  // The stock of A, read in both earlier turns, is what the rerun relies on without a recheck;
-  // the stable price is not listed.
   expect(await listTurnReruns(db, taskId)).toMatchObject([
     {
       turn: 3,
@@ -331,13 +318,11 @@ test("a rerun of the turn dropped between two writes replans the confirmed write
   });
   expect(await peer.executor.runOnce()).toEqual({ taskId, result: "waiting_user" });
 
-  // Each operation reached the service once.
   expect(sent.map((write) => write.operation)).toEqual(["hold_room", "issue_voucher"]);
   expect(await listWriteIntents(db, taskId)).toMatchObject([
     { operation: "hold_room", state: "CONFIRMED" },
     { operation: "issue_voucher", state: "CONFIRMED" },
   ]);
-  // The confirmation request was step 2 of turn 1; the rerun called the tool with its parameters.
   expect(await listTurnReruns(db, taskId)).toMatchObject([
     { turn: 2, version: 3, confirmationSeq: 2, replanning: "kept" },
   ]);
@@ -364,7 +349,6 @@ test("a rerun that replans the confirmed write with other parameters is refused 
   );
   expect(await peer.executor.runOnce()).toEqual({ taskId, result: "waiting_user" });
 
-  // The hold from before the crash stands; nothing was sent for the replanned parameters.
   expect(sent.map((write) => write.operation)).toEqual(["hold_room"]);
   expect(peer.model.requests[1]?.messages.at(-1)).toMatchObject({
     role: "tool",
@@ -377,7 +361,6 @@ test("a rerun that replans the confirmed write with other parameters is refused 
 
 test("a rerun that asks the customer to confirm other parameters is a deviation too; one that only replies has no replanned write", async () => {
   const { businessPackage } = bookingPackage();
-  // Drops the confirmed turn between the writes and lets a peer rerun it with `rerun`.
   async function rerunWith(rerun: ScriptedStep[]): Promise<string> {
     const taskId = await confirmedBooking(businessPackage);
     const dropped = executor(businessPackage, [bookRoom(booking)], {

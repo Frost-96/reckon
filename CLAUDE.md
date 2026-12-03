@@ -15,3 +15,7 @@ Single-context: one `GLOSSARY.md` + `docs/adr/` at the repo root. See `docs/agen
 ### Dev environment
 
 Before running tests, starting a compose stack, running scenarios, or adding a migration, read `docs/agents/dev-environment.md`.
+
+## Code comments
+
+TypeScript in this repo has no comments: the code is the only source of truth. Carry intent in names, types and tests; put lasting reasons in `docs/adr/` and domain terms in `GLOSSARY.md`. `#` comments in YAML and shell files stay.

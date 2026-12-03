@@ -1,7 +1,5 @@
 import { createHash } from "node:crypto";
 
-// RFC 8785 (JCS) canonical JSON. Object members are sorted by UTF-16 code units and
-// primitives use ECMAScript JSON serialization, which is exactly what JCS prescribes.
 export function canonicalJson(value: unknown): string {
   if (value === null || typeof value === "boolean" || typeof value === "string") {
     return JSON.stringify(value);

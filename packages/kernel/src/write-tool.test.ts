@@ -52,14 +52,12 @@ async function runTurnWith(
 
 const booking = { roomId: "R7", nights: 2, guest: "Ada" };
 
-// For an executor the test drops: its lease runs out soon after its heartbeat stops.
 const shortLease = { leaseSeconds: 0.5, heartbeatIntervalMs: 100 };
 
 function requestConfirmation(parameters: unknown, message = "Book R7 for 2 nights?") {
   return { name: "request_confirmation", arguments: { tool: "book_room", parameters, message } };
 }
 
-// The seq of the latest confirmation request shown to the customer.
 async function requestedConfirmation(taskId: string): Promise<number> {
   const messages = await listUserVisibleMessages(db, taskId);
   const request = messages.findLast((m) => m.payload?.kind === "confirmation_request");
@@ -69,7 +67,6 @@ async function requestedConfirmation(taskId: string): Promise<number> {
   return request.seq;
 }
 
-// Turn 1 asks to confirm `parameters`; the customer confirms them, which starts turn 2.
 async function confirmedTask(businessPackage: BusinessPackage, parameters: unknown) {
   const taskId = await taskWithMessage(db, "book R7 for two nights for Ada");
   await runTurnWith(businessPackage, [{ toolCalls: [requestConfirmation(parameters)] }]);
@@ -154,7 +151,6 @@ test("once the customer confirms, one call writes through both operations in ord
   const holdId = `H-${hold?.operationId.slice(0, 8)}`;
   const voucherId = `V-${voucher?.operationId.slice(0, 8)}`;
   expect(voucher?.parameters).toEqual({ holdId });
-  // Each request went out only after its intent was SENT with the deadline it carries.
   expect(statesAtSend).toEqual([
     [{ operation: "hold_room", state: "SENT", deadline }],
     [
@@ -211,7 +207,6 @@ test("asking to confirm changed parameters makes the earlier confirmation lapse"
   );
 });
 
-// Room numbers are written in capitals, whatever the model sends.
 const capitalRoom = {
   normalize: (parameters: { roomId: string }) => ({
     ...parameters,
@@ -234,7 +229,6 @@ test("the write tool's normalization is what the customer confirms, and a call w
   await postCustomerMessage(db, taskId, "yes", { confirms: await requestedConfirmation(taskId) });
   const { model } = await runTurnWith(businessPackage, [
     { toolCalls: [{ name: "book_room", arguments: { roomId: "r7", nights: 2 } }] },
-    // Written the other way: the same booking, so the same operation IDs, and nothing new is sent.
     { toolCalls: [{ name: "book_room", arguments: { roomId: "R7", nights: 2 } }] },
     { content: "Booked." },
   ]);
@@ -274,7 +268,6 @@ test("a business rejection ends the write: the intent is REJECTED and the model 
 
   const refused = { error: { ...rejection, operation: "hold_room" } };
   expect(lastToolResult(model.requests[1])).toEqual(refused);
-  // Calling again does not send again: the rejection stands.
   expect(lastToolResult(model.requests[2])).toEqual(refused);
   expect(sent.map((write) => write.operation)).toEqual(["hold_room"]);
   expect(await listWriteIntents(db, taskId)).toMatchObject([
@@ -282,7 +275,6 @@ test("a business rejection ends the write: the intent is REJECTED and the model 
   ]);
 });
 
-// Fast enough for tests; the experiment's policy comes from the run config.
 const quickRetries = {
   maxAttempts: 3,
   initialBackoffMs: 50,
@@ -290,7 +282,6 @@ const quickRetries = {
   requestTimeoutMs: 1000,
 };
 
-// Timers may fire a millisecond before the wall clock says the wait is over.
 const timerSlackMs = 2;
 
 test("a write turned away with 503 is resent under the same operation ID with a fresh deadline after backing off", async () => {
@@ -311,11 +302,9 @@ test("a write turned away with 503 is resent under the same operation ID with a 
   ]);
   const [first, second, third] = sent;
   expect(new Set([first, second, third].map((write) => write?.operationId)).size).toBe(1);
-  // Each attempt carries its own deadline, Δ from when it was sent: 50 ms, then 100 ms apart.
   const deadlineOf = (write: SentWrite | undefined) => write?.deadline.getTime() ?? Number.NaN;
   expect(deadlineOf(second) - deadlineOf(first)).toBeGreaterThanOrEqual(50 - timerSlackMs);
   expect(deadlineOf(third) - deadlineOf(second)).toBeGreaterThanOrEqual(100 - timerSlackMs);
-  // The model sees only the outcome of the call, not the attempts.
   expect(model.requests).toHaveLength(2);
   expect(lastToolResult(model.requests[1])).toEqual({
     hold_room: { holdId: `H-${first?.operationId.slice(0, 8)}` },
@@ -390,7 +379,6 @@ test("an intent still PREPARED is sent with newly confirmed parameters under its
   expect(prepared).toMatchObject({ operation: "hold_room", state: "PREPARED" });
 
   await sweepUntilExpired(db, taskId);
-  // Stand-in for a reconfirm disposition (#14).
   await database.pool.query("UPDATE confirmations SET status = 'INVALIDATED' WHERE task_id = $1", [
     taskId,
   ]);
@@ -400,7 +388,6 @@ test("an intent still PREPARED is sent with newly confirmed parameters under its
     [{ toolCalls: [requestConfirmation(changed, "Three nights instead?")] }],
     { owner: "executor-2" },
   );
-  // The interrupted call ran again and was refused before anything was sent.
   expect(lastToolResult(resumed.model.requests[0])).toMatchObject({
     error: { code: "CONFIRMATION_REQUIRED" },
   });
@@ -472,7 +459,6 @@ test("an instance stalled after PREPARED that wakes after the takeover never sen
   const woken = new Promise<void>((resolve) => {
     wake = resolve;
   });
-  // Stalled with its heartbeat, as under SIGSTOP, so its lease runs out.
   const zombie = createExecutor({
     db,
     owner: "executor-1",

@@ -45,8 +45,6 @@ afterAll(async () => {
   await database.close();
 });
 
-// The booking service with a volatile read of a room's nightly rate, which the test changes
-// while the executor is down, and an assess hook that answers what the test tells it to.
 function roomPackage(
   options: {
     disposition?: Disposition;
@@ -102,7 +100,6 @@ const book = (parameters: unknown = booking) => ({
   toolCalls: [{ name: "book_room", arguments: parameters }],
 });
 
-// A dropped executor's lease runs out soon, and its writes can be verified at once.
 const shortLease = { leaseSeconds: 0.5, heartbeatIntervalMs: 100, writeDeadlineMs: 0 };
 
 async function runTurnWith(
@@ -124,14 +121,10 @@ async function confirmLatest(taskId: string): Promise<void> {
   await postCustomerMessage(db, taskId, "yes", { confirms: request.seq });
 }
 
-// Turn 1 looks up the rate and asks to confirm the booking; the customer confirms, which starts
-// turn 2. Then turn 2 calls book_room and its executor drops itself at `dropAt`, leaving its
-// lease to run out for a peer.
 async function droppedWhileBooking(
   businessPackage: BusinessPackage,
   dropAt: FaultPoint["name"],
   arm?: Arm,
-  // For the executor that drops itself.
   dropped: Partial<ExecutorOptions> = {},
 ): Promise<string> {
   const run =
@@ -207,7 +200,6 @@ const rateChange = {
   after: rateAfter,
 };
 
-// The structured message a disposition other than continue puts into the model's context.
 function parsedNotice(message: ModelMessage | undefined) {
   expect(message?.role).toBe("system");
   return JSON.parse(message?.content ?? "null");
@@ -245,7 +237,6 @@ test("a change goes to assess with the task's write intents and confirmation; re
       confirmation: { tool: "book_room", parameters: booking },
     },
   ]);
-  // The interrupted call ran into the invalidated confirmation; then the model was told why.
   const messages = peer.model.requests[0]?.messages ?? [];
   expect(JSON.parse(messages.at(-2)?.content ?? "null")).toEqual({
     error: { code: "CONFIRMATION_REQUIRED", message: expect.any(String) },
@@ -271,7 +262,6 @@ test("a change goes to assess with the task's write intents and confirmation; re
     },
     { operation: "issue_voucher" },
   ]);
-  // The notice stays in the context where it was given.
   expect(systemMessagesAfterTheFirst(next.model.requests[0])).toEqual([messages.at(-1)]);
 });
 
@@ -287,7 +277,6 @@ test("stop cancels the writes not yet sent and invalidates the confirmation: the
   expect(parsedNotice(peer.model.requests[0]?.messages.at(-1))).toEqual(notice("stop", stopped));
   expect((await listWriteIntents(db, taskId)).map((intent) => intent.state)).toEqual(["CANCELLED"]);
 
-  // Even confirmed again, the cancelled write is not sent.
   await postCustomerMessage(db, taskId, "try again");
   await runTurnWith(rooms.businessPackage, [askToConfirm(booking)]);
   await confirmLatest(taskId);
@@ -318,7 +307,6 @@ test("handoff hands the task to a human at once: no more model calls or writes",
   expect(await listRechecks(db, taskId)).toMatchObject([
     { disposition: "handoff", reason: handoff },
   ]);
-  // The human is told why: the takeover set it off, and the business package's reason says what.
   expect(await getHandoff(db, taskId)).toMatchObject({
     info: {
       reason: "RECHECK_HANDOFF",
@@ -389,7 +377,6 @@ test("a later turn without a takeover rechecks nothing", async () => {
 });
 
 test("a write verified absent takes the parameters the customer confirms again after reconfirm, and goes out under its original operation ID", async () => {
-  // The first hold neither commits nor answers: its outcome is unknown when the executor drops.
   const rooms = roomPackage({
     disposition: { kind: "reconfirm", reason: rateChanged },
     delivery: (operation, n) => (operation === "hold_room" && n === 1 ? "hang" : "answer"),

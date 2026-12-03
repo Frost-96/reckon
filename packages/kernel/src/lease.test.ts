@@ -42,7 +42,6 @@ function executor(script: ScriptedStep[], options: Partial<ExecutorOptions> = {}
   });
 }
 
-// A model step that stays open until released, to look at the task mid-turn.
 function heldStep(response: { content: string } = { content: "ok" }) {
   let entered!: () => void;
   let release!: () => void;
@@ -71,7 +70,6 @@ test("a claim records the owner, bumps the version and sets the lease on the dat
   await turn;
 
   expect(claimed).toMatchObject({ state: "RUNNING", owner: "executor-1", version: 1 });
-  // updatedAt is the claim statement's now(), so the lease is exactly now() + 10s.
   expect(Number(claimed?.leaseUntil) - Number(claimed?.updatedAt)).toBe(10_000);
 
   await postCustomerMessage(db, taskId, "again");
@@ -91,7 +89,6 @@ test("heartbeats keep renewing the lease while a step is still running", async (
   const turn = executor([held.step], { leaseSeconds: 1, heartbeatIntervalMs: 100 }).runOnce();
   await held.entered;
   const initialLeaseUntil = Number((await getTask(db, taskId))?.leaseUntil);
-  // Past the original 1s lease, with no step logged in between.
   await vi.waitFor(
     async () => {
       const leaseUntil = Number((await getTask(db, taskId))?.leaseUntil);
@@ -109,7 +106,6 @@ test("heartbeats keep renewing the lease while a step is still running", async (
 test("a checkpoint under a version that has moved on is rejected as a whole", async () => {
   const taskId = await taskWithMessage(db, "hi");
   const stale = heldStep({ content: "stale reply" });
-  // Its heartbeat stalls along with the step, so its lease runs out and a peer takes over.
   const staleTurn = executor([stale.step], {
     leaseSeconds: 1,
     heartbeatIntervalMs: 60_000,
@@ -117,8 +113,6 @@ test("a checkpoint under a version that has moved on is rejected as a whole", as
   await stale.entered;
   await sweepUntilExpired(db, taskId);
 
-  // Same owner name, as after a restart, and the new lease is live: only the version tells the
-  // two holders apart.
   const current = heldStep({ content: "current reply" });
   const currentTurn = executor([current.step]).runOnce();
   await current.entered;
@@ -146,7 +140,6 @@ test("a heartbeat that finds the lease gone abandons the step still in flight", 
     return { content: "never sent" };
   };
 
-  // The first heartbeat comes only after the lease has run out, as after a long pause.
   const turn = executor([untilAborted], {
     leaseSeconds: 0.5,
     heartbeatIntervalMs: 1500,

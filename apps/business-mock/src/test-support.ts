@@ -7,14 +7,12 @@ import { migrateBusinessDatabase } from "./db/database.ts";
 
 export interface BusinessMockUnderTest {
   app: FastifyInstance;
-  // The mock's own database, as the `business` role.
   databaseUrl: string;
   reset(seed?: string, fixture?: unknown): Promise<void>;
   configure(config: Record<string, unknown>): Promise<void>;
   close(): Promise<void>;
 }
 
-// A business mock on its own freshly migrated database, with the admin interface enabled.
 export async function startBusinessMock(
   options: Omit<AppOptions, "pool" | "adminEnabled"> = {},
 ): Promise<BusinessMockUnderTest> {
@@ -59,7 +57,6 @@ export function inMinutes(minutes: number): string {
   return new Date(Date.now() + minutes * 60 * 1000).toISOString();
 }
 
-// Customer C1 owns O1 (two lines) delivered 2 days ago; C2 owns O2. 7-day window, fee 800.
 export function defaultFixture() {
   return {
     policy: { returnWindowDays: 7, returnFeeCents: 800 },

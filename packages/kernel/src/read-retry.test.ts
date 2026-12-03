@@ -28,10 +28,8 @@ afterAll(async () => {
   await database.close();
 });
 
-// How the stock service fares with one request: turned away (503), never answering, or answering.
 type Attempt = "unavailable" | "silent" | "answers";
 
-// A domain-neutral read service the test controls; it records when each request arrived.
 function stockService(attempts: Attempt[]) {
   const arrivals: number[] = [];
   const businessPackage: BusinessPackage = {
@@ -70,7 +68,6 @@ const quickRetries = {
   requestTimeoutMs: 100,
 };
 
-// Timers may fire a millisecond before the wall clock says the wait is over.
 const timerSlackMs = 2;
 
 const lookUpA: ScriptedStep = { toolCalls: [{ name: "look_up_stock", arguments: { sku: "A" } }] };
@@ -138,7 +135,6 @@ test("a read that does not answer within the timeout is abandoned and made again
 
   expect(arrivals).toHaveLength(2);
   const [first = 0, second = 0] = arrivals;
-  // The 100 ms timeout, then the 50 ms backoff.
   expect(second - first).toBeGreaterThanOrEqual(150 - timerSlackMs);
   expect(model.requests[1]?.messages.at(-1)).toMatchObject({
     role: "tool",

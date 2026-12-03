@@ -9,20 +9,11 @@ import { listUserVisibleMessages } from "./tasks.ts";
 import { inconclusive } from "./verification.ts";
 import { listWriteIntents, type WriteIntent } from "./write-intents.ts";
 
-// Why a task went to a human, recorded on the task. A write intent handed off gives its own
-// reason (its error's code, e.g. VERIFICATION_INCONCLUSIVE); the kernel adds these.
 export const modelCallBudgetExceeded = "MODEL_CALL_BUDGET_EXCEEDED";
-// handoff_on_failure (arm C) hands off on each of these failures, once it has verified the
-// task's writes: the holder's lease ran out (e.g. its process died), a write was left without
-// an answer, or the business service stayed unavailable through the retry policy. As a
-// handoff's trigger they also name the failure behind a handoff given another reason, e.g. a
-// verification that could not tell.
 export const leaseExpired = "LEASE_EXPIRED";
 export const writeOutcomeUnknown = "WRITE_OUTCOME_UNKNOWN";
 export const retriesExhausted = "RETRIES_EXHAUSTED";
 export const externalWaitExceeded = "EXTERNAL_WAIT_EXCEEDED";
-// A recheck found the business conditions changed in a way the task cannot cleanly stop at,
-// e.g. once a write took effect (the assess hook's reason is the handoff's detail).
 export const recheckHandoff = "RECHECK_HANDOFF";
 
 const reasonTexts: Record<string, string> = {
@@ -41,7 +32,6 @@ function withText(code: string): string {
   return text === undefined ? code : `${code}（${text}）`;
 }
 
-// The reason a write intent handed off gives for its task.
 export function handoffReasonOf(intent: WriteIntent): string {
   if (intent.error === null) {
     throw new Error(`Write intent ${intent.operationId} was handed off without a reason`);
@@ -53,27 +43,19 @@ export function recoveryTrigger(lease: Lease): string {
   return lease.recoveringFrom === "external_wait" ? retriesExhausted : leaseExpired;
 }
 
-// The business package's handoff hook, or the kernel's domain-neutral suggestion.
 export type NextStepHook = (situation: HandoffSituation) => string;
 
 export const checkWritesFirst: NextStepHook = () =>
   "先在业务系统中逐一核对上列写入意图是否已生效，再接着处理顾客的诉求";
 
-// What a human taking over the task is given (交接信息), besides its summary.
 export interface HandoffInfo extends HandoffSituation {
-  // The failure that set the handoff off (LEASE_EXPIRED, WRITE_OUTCOME_UNKNOWN or
-  // RETRIES_EXHAUSTED), kept where the reason is another, e.g. VERIFICATION_INCONCLUSIVE; null
-  // when no failure did, e.g. for MODEL_CALL_BUDGET_EXCEEDED.
   trigger: string | null;
-  // The customer's own words, in order, and the parameters they confirmed, if any.
   customerRequest: {
     messages: string[];
     confirmed: { tool: string; parameters: unknown } | null;
   };
   writeIntents: HandoffWriteIntent[];
-  // The last thing the customer was told; null when nothing was.
   lastAgentMessage: string | null;
-  // From the business package's handoff hook, never from the model.
   nextStep: string;
 }
 
@@ -89,18 +71,14 @@ export interface HandoffContext {
   suggestNextStep: NextStepHook;
 }
 
-// Hands the task over to a human with its handoff information and gives up the lease (inside a
-// checkpoint). No executor takes it again and the model is not called for it any more.
 export async function handOff(
   tx: ExecutionTx,
   { lease, suggestNextStep }: HandoffContext,
   reason: string,
   trigger: string | null,
-  // The business's own account of the reason, if it gave one.
   detail?: ToolError,
 ): Promise<void> {
   const { taskId } = lease;
-  // One after another: a transaction runs on one connection.
   const messages = await listUserVisibleMessages(tx, taskId);
   const confirmation = await customerConfirmation(tx, taskId);
   const writeIntents = (await listWriteIntents(tx, taskId)).map(handoffWriteIntent);
@@ -127,8 +105,6 @@ export async function handOff(
   await releaseLeases(tx, [taskId], { state: "HANDED_OFF", handoffReason: reason });
 }
 
-// A hook that fails must not keep the task from a human: the handoff would not commit, and every
-// later holder would fail the same way. The domain-neutral suggestion stands in.
 function nextStepOf(hook: NextStepHook, situation: HandoffSituation): string {
   try {
     return hook(situation);
@@ -172,14 +148,11 @@ function tookEffect({ state }: WriteIntent): boolean | null {
     case "CONFIRMED":
     case "VERIFIED_DONE":
       return true;
-    // Never sent, turned away before being handled, refused, or verified absent past its
-    // deadline: none of these can take effect any more.
     case "PREPARED":
     case "VERIFIED_ABSENT":
     case "REJECTED":
     case "CANCELLED":
       return false;
-    // No answer, or no verification that could tell.
     case "SENT":
     case "UNKNOWN":
     case "HANDOFF":

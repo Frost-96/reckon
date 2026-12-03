@@ -69,7 +69,6 @@ test("the customer reads the agent's reply once an executor has run the turn", a
     businessPackage: { systemPrompt: "", tools: [] },
     model: createScriptedModel(Array(10).fill({ content: "您好，请问需要什么帮助？" })),
   });
-  // Other tests leave READY tasks behind; serve them all.
   while (await executor.runOnce()) {}
 
   const messages = await app.inject({ method: "GET", url: `/tasks/${taskId}/messages` });
@@ -197,7 +196,6 @@ test("the customer reads a confirmation request and confirms it", async () => {
     businessPackage: bookingPackage,
     model: createScriptedModel(Array(10).fill({ toolCalls: [request] })),
   });
-  // Other tests leave READY tasks behind; serve them all.
   while (await executor.runOnce()) {}
   const asked = (await app.inject({ method: "GET", url: `/tasks/${taskId}/messages` })).json();
   expect(asked.at(-1)).toMatchObject({
@@ -235,7 +233,6 @@ test("the customer reads a confirmation request and confirms it", async () => {
 test("the handoff information of a handed-off task can be read; a task not handed off has none", async () => {
   const handedOff = await startTask();
   await sendMessage(handedOff, "我想退货");
-  // One model call per turn: the second the turn needs hands it off.
   const executor = createExecutor({
     db: database.db,
     owner: "executor-1",
@@ -243,7 +240,6 @@ test("the handoff information of a handed-off task can be read; a task not hande
     model: createScriptedModel(Array(10).fill({ toolCalls: [{ name: "look", arguments: {} }] })),
     executionBudget: { modelCallsPerTurn: 1 },
   });
-  // Other tests leave READY tasks behind; serve them all.
   while (await executor.runOnce()) {}
   const notHandedOff = await startTask();
 

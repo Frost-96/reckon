@@ -11,7 +11,6 @@ import { registerWriteRoutes } from "./writes.ts";
 
 export interface AppOptions {
   pool: pg.Pool;
-  // The admin interface exists only in the experiment environment.
   adminEnabled?: boolean;
   now?: () => Date;
 }

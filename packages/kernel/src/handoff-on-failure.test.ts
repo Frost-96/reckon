@@ -27,8 +27,6 @@ import {
   sweepUntilExpired,
 } from "./testing.ts";
 
-// Arm C (故障即转人工): after a crash, a write whose outcome is unknown, or retries running out,
-// the task's writes are verified and the task goes to a human with its handoff information.
 let database: ExecutionTestDatabase;
 let db: ExecutionDb;
 
@@ -50,8 +48,6 @@ const quickDeadline = { writeDeadlineMs: 100, verificationMarginMs: 100 };
 const lostHold = (operation: string, n: number): Delivery =>
   operation === "hold_room" && n === 1 ? "lose" : "answer";
 
-// The booking service with a handoff hook that names what it was given, so the suggestion shows
-// it came from the hook and from what.
 function bookingWithHook(options: BookingServiceOptions = {}) {
   const situations: HandoffSituation[] = [];
   const service = bookingService(options);
@@ -77,7 +73,6 @@ async function runTurnWith(
   return { model, outcome };
 }
 
-// Turn 1 asks to confirm the booking; the customer confirms it, which starts turn 2.
 async function confirmedTask(
   businessPackage: BusinessPackage,
   runConfig: Omit<RunConfigInput, "model" | "arm"> = {},
@@ -159,7 +154,6 @@ test("a write whose response was lost is verified once its deadline and the marg
     summary: expect.stringContaining("follow up WRITE_OUTCOME_UNKNOWN: hold_room=VERIFIED_DONE"),
     createdAt: expect.any(Date),
   });
-  // The call is logged with what stopped it, though the model never sees it.
   expect((await readStepLog(db, taskId)).at(-1)).toMatchObject({
     kind: "tool",
     input: { name: "book_room" },
@@ -167,7 +161,6 @@ test("a write whose response was lost is verified once its deadline and the marg
   });
 });
 
-// The executor drops itself where the plan says, leaving its lease to run out.
 function droppingAt(name: FaultPoint["name"], target?: string) {
   const crash = new Error(`executor dropped at ${name}`);
   return {
@@ -206,7 +199,6 @@ test("a peer taking over from an executor that died between the two writes hands
     handoffReason: "LEASE_EXPIRED",
     owner: null,
   });
-  // The peer rebuilt the task, and its recovery ended in the handoff instead of resuming.
   expect((await listLeaseEvents(db, taskId)).map((event) => event.kind).slice(-3)).toEqual([
     "expired",
     "claimed",

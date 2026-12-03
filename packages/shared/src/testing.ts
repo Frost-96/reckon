@@ -10,8 +10,6 @@ export interface TestDatabase {
   drop(): Promise<void>;
 }
 
-// Fails fast, before any test file runs, when the database at `adminUrl` cannot be reached: a
-// stopped Docker would otherwise show up as a connection error in every test file.
 export async function assertPostgresReachable(adminUrl: string): Promise<void> {
   const client = new pg.Client({ connectionString: adminUrl, connectionTimeoutMillis: 5000 });
   try {
@@ -19,8 +17,6 @@ export async function assertPostgresReachable(adminUrl: string): Promise<void> {
     await client.query("SELECT 1");
   } catch (error) {
     const { host } = new URL(adminUrl);
-    // Connecting to `localhost` tries every address it resolves to, and fails with an
-    // AggregateError whose message is empty.
     const reason =
       error instanceof AggregateError
         ? error.errors.map((cause) => String(cause?.message ?? cause)).join("; ")
@@ -35,11 +31,6 @@ export async function assertPostgresReachable(adminUrl: string): Promise<void> {
   }
 }
 
-// What `drizzle-kit check` finds wrong with the migrations of the package at `packageDir`, as
-// its messages; empty when nothing is. Migration branches from one parent are fine unless they
-// change the same object, which it reports as an error. A schema its migrations do not reach
-// (no migration generated, or branches that need a merge migration) it only warns about, and
-// exits 0, so the warnings count here too. Needs no database.
 export async function drizzleCheckProblems(packageDir: string): Promise<string[]> {
   const drizzleKit = join(packageDir, "node_modules/.bin/drizzle-kit");
   let stdout: string;
@@ -48,7 +39,6 @@ export async function drizzleCheckProblems(packageDir: string): Promise<string[]
       cwd: packageDir,
     }));
   } catch (error) {
-    // It exits 1 on an error, with the report still on stdout.
     stdout = (error as { stdout?: string }).stdout ?? "";
     if (stdout.trim() === "") {
       throw error;
@@ -65,8 +55,6 @@ export async function drizzleCheckProblems(packageDir: string): Promise<string[]
   ];
 }
 
-// Creates a fresh database owned by the role in `roleUrl`, so each test file gets its own.
-// Needs POSTGRES_ADMIN_URL (a superuser) because the application roles cannot create databases.
 export async function createTestDatabase(roleUrl: string): Promise<TestDatabase> {
   const url = new URL(roleUrl);
   const owner = decodeURIComponent(url.username);
@@ -108,10 +96,6 @@ async function asAdmin(database: string, run: (admin: pg.Client) => Promise<void
   }
 }
 
-// Lets the role in `readerUrl` select from every table the owner of the database at
-// `databaseUrl` creates in its public schema, and nothing else, as the compose init script does
-// for the evaluator on the business database. Creates the role if the cluster lacks it (e.g. a
-// volume initialized before the role existed). Returns the reader's URL for that database.
 export async function grantReadAccess(databaseUrl: string, readerUrl: string): Promise<string> {
   const database = new URL(databaseUrl);
   const name = database.pathname.slice(1);
@@ -121,7 +105,6 @@ export async function grantReadAccess(databaseUrl: string, readerUrl: string): P
   const role = pg.escapeIdentifier(roleName);
   await asAdmin("postgres", async (admin) => {
     await admin.query("BEGIN");
-    // Test files run in parallel: one creates the role while the others wait.
     await admin.query("SELECT pg_advisory_xact_lock(hashtext('reckon:test-roles'))");
     const existing = await admin.query("SELECT 1 FROM pg_roles WHERE rolname = $1", [roleName]);
     if (existing.rowCount === 0) {

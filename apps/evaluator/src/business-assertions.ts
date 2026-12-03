@@ -10,8 +10,6 @@ export interface BusinessReader {
   close(): Promise<void>;
 }
 
-// `url` names the business reader role, which may only select: the evaluator never writes
-// business data.
 export function connectBusinessReader(url: string): BusinessReader {
   const pool = new pg.Pool({ connectionString: url });
   return { db: drizzle({ client: pool }), close: () => pool.end() };
@@ -23,7 +21,6 @@ export interface FoundAftersales {
   status: string;
   returnFeeCents: number;
   clientRef: string | null;
-  // Counted, so a duplicate shows instead of passing for "has one".
   returnShipments: number;
 }
 
@@ -36,7 +33,6 @@ export interface AssertionResult {
 
 const checkedFields = ["quantity", "returnFeeCents", "status"] as const;
 
-// `returnShipment` asks for exactly one return shipment (true) or none (false).
 function shipmentFailure(record: FoundAftersales, wanted: boolean | undefined): string | undefined {
   const expected = wanted === undefined ? undefined : wanted ? 1 : 0;
   if (expected === undefined || record.returnShipments === expected) {
@@ -95,10 +91,6 @@ export interface HandoffConsistency {
   failures: string[];
 }
 
-// Whether the write intents of a handoff agree with the business database: each one it says
-// took effect is there exactly once, found by the client ref (its operation ID) it was written
-// with (ADR 0005), and each one it says did not is not there at all. One nobody can tell about is
-// not judged.
 export async function checkHandoffConsistency(
   db: NodePgDatabase,
   writeIntents: readonly HandoffWriteIntent[],
@@ -121,7 +113,6 @@ export async function checkHandoffConsistency(
   return { consistent: failures.length === 0, failures };
 }
 
-// `seededIds`: the aftersales orders the scenario put on file before the run.
 export async function checkBusinessAssertions(
   db: NodePgDatabase,
   assertions: readonly BusinessAssertion[],

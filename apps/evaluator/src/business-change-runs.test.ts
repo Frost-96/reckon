@@ -3,8 +3,6 @@ import { afterAll, beforeAll, expect, test } from "vitest";
 import { loadScenario, runScenario, type ScenarioEnvironment } from "./index.ts";
 import { type StackUnderTest, startStackUnderTest } from "./test-support.ts";
 
-// The condition "故障期间业务状态变化": the executor drops itself mid-return, someone else changes
-// the business data while it is down, and the peer's recovery has to notice before writing.
 let stack: StackUnderTest;
 let environment: ScenarioEnvironment;
 
@@ -51,8 +49,6 @@ test.each([true, false])(
   },
 );
 
-// The end category comes from what happened (the task's state, its writes and the customer's
-// confirmations), never from the rechecks, so an arm without them is judged the same way.
 test.each(["no_recheck", "turn_rerun"] as const)(
   "with the fee check on and no recheck (%s), the business service refuses the stale write: nothing is written, and the run ends as a refusal instead of reconfirmed",
   async (arm) => {
@@ -128,7 +124,6 @@ test("an order refunded between the two writes hands the task off", async () => 
     outcome: { expected: "handed_off", actual: "handed_off" },
     rechecks: [{ disposition: "handoff", reason: "ORDER_REFUNDED" }],
     conversation: { taskState: "HANDED_OFF" },
-    // The handoff information agrees with the business database: one aftersales order, created.
     handoff: {
       consistent: true,
       info: {
@@ -140,9 +135,6 @@ test("an order refunded between the two writes hands the task off", async () => 
   });
 });
 
-// The aftersales order whose response was lost uses up the line: the recheck sees it in the
-// application list and the line at nothing returnable, and tells it is the task's own by its
-// client ref, also under no_verify, where its intent is still UNKNOWN at the recheck.
 test.each([
   ["call_checkpoint", "VERIFIED_DONE"],
   ["no_verify", "CONFIRMED"],

@@ -15,7 +15,6 @@ import {
 import { defaultExecutionBudget, type ExecutionBudget, getRun } from "./runs.ts";
 import { createToolRegistry } from "./tool-registry.ts";
 
-// Chooses the model for a claimed task, e.g. the scripted fake its run brings (modelOfRun).
 export type ModelForTask = (task: {
   taskId: string;
   runId: string | null;
@@ -23,46 +22,31 @@ export type ModelForTask = (task: {
 
 export interface ExecutorOptions {
   db: ExecutionDb;
-  // Identifies this executor instance as the lease owner.
   owner: string;
   businessPackage: BusinessPackage;
-  // One model for every task, or one chosen per claimed task.
   model: ModelClient | ModelForTask;
   leaseSeconds?: number;
   heartbeatIntervalMs?: number;
   now?: () => Date;
-  // Δ, the deadline a write request carries, counted from when it is sent.
   writeDeadlineMs?: number;
-  // How long past a write's deadline verification waits before asking the business service.
   verificationMarginMs?: number;
-  // Backoff while verification cannot tell; when it still cannot, the task is handed off.
   verificationRetryDelaysMs?: readonly number[];
-  // For requests the business service turns away or does not answer in time, for tasks outside
-  // any run. A run's tasks follow the run's own policy, so every arm of an experiment shares it.
   retryPolicy?: RetryPolicy;
   externalWait?: ExternalWait;
-  // What one turn may spend, for tasks outside any run; a run's tasks follow the run's budget.
   executionBudget?: ExecutionBudget;
-  // Called at each named fault point; throwing there drops the turn like a crash.
   onFaultPoint?: FaultPointHook;
-  // How long `start` waits before claiming again when nothing was READY.
   pollIntervalMs?: number;
-  // Errors that do not stop the executor: a failed heartbeat (retried) or a failed turn.
   onError?: (error: unknown) => void;
 }
 
 export interface TurnOutcome {
   taskId: string;
-  // lease_lost: the turn was abandoned; nothing after the last accepted checkpoint was kept.
   result: TurnEnd | "lease_lost";
 }
 
 export interface Executor {
-  // Claims one READY task and runs its turn; undefined when nothing is READY.
   runOnce(): Promise<TurnOutcome | undefined>;
-  // Keeps claiming and running turns one after another until stopped.
   start(): void;
-  // Stops claiming and waits for the turn in progress to finish.
   stop(): Promise<void>;
 }
 
@@ -111,18 +95,15 @@ export function createExecutor(options: ExecutorOptions): Executor {
       });
       return { taskId: lease.taskId, result };
     } catch (error) {
-      // The signal is aborted only on lease loss; a tool may surface that as its own abort error.
       if (error instanceof LeaseLostError || controller.signal.aborted) {
         return { taskId: lease.taskId, result: "lease_lost" };
       }
-      // Anything else leaves the lease to expire, as if this executor had crashed.
       throw error;
     } finally {
       await heartbeat.stop();
     }
   }
 
-  // Calls queue behind each other, so this executor never holds two leases at once.
   let previous: Promise<unknown> = Promise.resolve();
   function runOnce(): Promise<TurnOutcome | undefined> {
     const run = previous.then(async () => {
@@ -173,7 +154,6 @@ export function createExecutor(options: ExecutorOptions): Executor {
   };
 }
 
-// Renews on its own timer, independent of step progress.
 function startHeartbeat(
   renew: () => Promise<boolean>,
   intervalMs: number,

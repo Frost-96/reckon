@@ -8,7 +8,6 @@ import {
   orders,
 } from "./db/schema.ts";
 
-// Aftersales orders in these statuses use up the line's returnable quantity.
 const claimingStatuses = ["in_progress", "completed"] as const;
 
 export interface OrderLineView {

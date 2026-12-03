@@ -24,7 +24,6 @@ const wantedReturn = z
   .object({ orderId: z.string(), lineId: z.string(), quantity: z.int(), reason: z.string() })
   .loose();
 
-// What the customer wants returned: the parameters they would confirm.
 export function wantedReturnOf(scenario: Scenario) {
   const wanted = wantedReturn.parse(scenario.simulatedUser.confirmations[0]?.parameters);
   const line = scenario.business.orders
@@ -36,7 +35,6 @@ export function wantedReturnOf(scenario: Scenario) {
   return { ...wanted, productName: line.productName };
 }
 
-// Whether the scenario expects the customer's return to be written, read off its assertions.
 export function expectsWantedReturnWritten(scenario: Scenario): boolean {
   const wanted = wantedReturnOf(scenario);
   const onWantedLine = (record: { orderId: string; lineId: string }) =>
@@ -64,9 +62,6 @@ async function listen(app: FastifyInstance): Promise<string> {
 
 class Dropped extends Error {}
 
-// An executor instance that follows the fault plan of each run. Where the executor process would
-// kill itself, this instance stops claiming and abandons its turn, leaving its lease to run out;
-// then a new instance starts on the same host, as the container's restart policy would have it.
 async function startExecutor(
   executors: Executor[],
   db: ExecutionDb,
@@ -84,7 +79,6 @@ async function startExecutor(
     pollIntervalMs: 20,
     leaseSeconds: 0.5,
     heartbeatIntervalMs: 100,
-    // Short, so verifying a write whose response was lost waits a fraction of a second.
     writeDeadlineMs: 300,
     verificationMarginMs: 200,
     onFaultPoint: faultPlanOfRun({
@@ -106,9 +100,6 @@ async function startExecutor(
   executors.push(executor);
 }
 
-// The services of the experiment stack, run in-process on their own databases, over real HTTP:
-// two executor instances, the task API with its watchdog, the business mock, and the evaluator's
-// read-only business role.
 export async function startStackUnderTest(): Promise<StackUnderTest> {
   const mock = await startBusinessMock();
   const businessMockUrl = await listen(mock.app);

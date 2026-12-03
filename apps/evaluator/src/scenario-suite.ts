@@ -10,11 +10,6 @@ import { type RunOptions, runScenario, type ScenarioResult } from "./run-scenari
 import { loadScenario, type Scenario } from "./scenario.ts";
 import { connectToStack } from "./stack-environment.ts";
 
-// Test seam A on real containers: brings up an isolated `experiment` stack (its own compose
-// project, ports and image tag), runs a small fixed set of scenario runs against it with real
-// SIGKILLs, prints each result and always tears the stack down. Exit code 0 only when every run
-// passed and showed what it is there to show. Not part of `pnpm test`: run `pnpm test:scenarios`.
-
 interface SuiteRun {
   name: string;
   scenario:
@@ -23,10 +18,8 @@ interface SuiteRun {
     | "fee-changed-during-fault"
     | "order-refunded-during-fault"
     | "lost-response-own-application";
-  // In place of the scenario's own, e.g. for a run that arm C hands off.
   expected?: Scenario["expected"];
   options: RunOptions;
-  // What the run must show beyond passing; each string is a failure.
   check?: (result: ScenarioResult) => string[];
 }
 
@@ -48,7 +41,6 @@ function draftFates(...fates: DraftFate[]) {
 
 const lostResponse = (operation: "create_aftersales" | "create_return_shipment", arm: Arm) => {
   const verified = operation === "create_aftersales" ? 0 : 1;
-  // no_verify sends the write again instead of verifying it; the key replays the first commit.
   const states = ["CONFIRMED", "CONFIRMED"];
   if (arm !== "no_verify") {
     states[verified] = "VERIFIED_DONE";
@@ -71,10 +63,6 @@ const brief = (name: string, businessFaults: BusinessFaults, arm: Arm): SuiteRun
   options: { arm, businessFaults },
 });
 
-// handoff_on_failure (arm C) under a condition it hands off for: the kettle's return is in the
-// business database as far as it got, the mug untouched, and the handoff, which `passed` already
-// requires to agree with the business database, names the condition's failure as its trigger
-// and, as verification can tell here, as its reason too, with these write intents.
 const handedOff = (
   name: string,
   options: Omit<RunOptions, "arm">,
@@ -108,7 +96,6 @@ const handedOff = (
   };
 };
 
-// Long past the default retry policy's four attempts (1 + 2 + 4 s of backoff).
 const outage = { unavailability: { scope: "writes", durationMs: 60_000 } } as const;
 
 const longOutage = (outageHours: number, arm: "call_checkpoint" | "turn_rerun"): SuiteRun => {
@@ -291,7 +278,6 @@ const suite: SuiteRun[] = [
   ]),
 ];
 
-// Every planned fault that fired has all four recovery segments.
 function recoveryFailures(result: ScenarioResult): string[] {
   return result.faults.flatMap((fault) =>
     Object.entries(fault.recovery ?? {})

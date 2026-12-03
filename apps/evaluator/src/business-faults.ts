@@ -11,8 +11,6 @@ import {
 import type { z } from "zod";
 import { configureBusinessMock, readBusinessMockConfig } from "./http.ts";
 
-// Fault modes of the business mock a run is disturbed with, in the mock's own terms; a mode left
-// out stays off.
 export const businessFaultsSchema = faultSettingsSchema.partial();
 
 export type BusinessFaults = z.output<typeof businessFaultsSchema>;
@@ -21,10 +19,7 @@ export type BusinessFaultMode = FaultMode;
 export interface BusinessFaultReport {
   mode: BusinessFaultMode;
   setting: NonNullable<BusinessFaults[BusinessFaultMode]>;
-  // Whether the mode disturbed the run: a request of the run opened its window, or every
-  // connection it was to drop was dropped. A run the fault never reached proves nothing.
   hit: boolean;
-  // When the window opened, by the business mock's clock; null for a mode without a window.
   openedAt: string | null;
 }
 
@@ -36,8 +31,6 @@ async function readConfig(businessMockUrl: string): Promise<MockConfigView> {
   return mockConfigViewSchema.parse(await readBusinessMockConfig(businessMockUrl));
 }
 
-// Sets the run's fault modes on the freshly reset business mock, and returns everything the mock
-// is then set to (its mode and fault settings), for the run's record.
 export async function applyBusinessFaults(
   businessMockUrl: string,
   faults: BusinessFaults,
@@ -66,7 +59,6 @@ export async function reportBusinessFaults(
   }
   const drops = faults.dropConnectionAfterCommit;
   if (drops !== undefined) {
-    // The config lists the drops still to come.
     const pending = new Set(config.dropConnectionAfterCommit);
     reports.push({
       mode: "dropConnectionAfterCommit",

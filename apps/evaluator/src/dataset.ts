@@ -3,9 +3,6 @@ import { join } from "node:path";
 import { loadScenario, type Scenario } from "./scenario.ts";
 import { type ScenarioFile, scenarioTemplates } from "./scenario-templates.ts";
 
-// The development set is for tuning, the test set for the experiment. Every variant of every
-// template appears in both: once in the development set and twice in the test set, each time
-// with other facts.
 export const scenarioSets = { dev: 1, test: 2 } as const;
 export type ScenarioSet = keyof typeof scenarioSets;
 
@@ -31,7 +28,6 @@ export function generateDataset(): Dataset {
   return { dev: generate("dev"), test: generate("test") };
 }
 
-// Where a set's scenario files are committed, one file per scenario.
 export function scenarioSetDirectory(set: ScenarioSet): string {
   return join(import.meta.dirname, "../scenarios", set);
 }
@@ -49,7 +45,6 @@ export async function loadScenarioSet(directory: string): Promise<Scenario[]> {
   return Promise.all(files.map((file) => loadScenario(join(directory, file))));
 }
 
-// Replaces each set's files with the generated ones; returns the paths written.
 export async function writeDataset(dataset: Dataset): Promise<string[]> {
   const written: string[] = [];
   for (const set of Object.keys(scenarioSets) as ScenarioSet[]) {

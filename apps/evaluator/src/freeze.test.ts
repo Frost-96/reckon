@@ -146,8 +146,6 @@ test("a run of a frozen test scenario is refused once anything frozen changed, a
   ).toEqual([]);
 });
 
-// Once the test set is frozen (#29), changing the prompt, a tool or a test scenario without
-// freezing again fails the suite.
 const committed = defaultFreezeOptions();
 test.skipIf(!existsSync(committed.recordPath))(
   "the committed freeze record matches the committed test set, prompt and tool definitions",

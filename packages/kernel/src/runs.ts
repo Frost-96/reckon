@@ -23,9 +23,6 @@ const scriptedResponse = z
   })
   .strict();
 
-// How a run's tasks recover after a takeover (实验组): turn_rerun (A) reruns the interrupted turn
-// from its start; call_checkpoint (B) goes on from the last logged step; handoff_on_failure (C)
-// verifies and hands off; no_verify and no_recheck are B without verification or recheck.
 export const arms = [
   "turn_rerun",
   "call_checkpoint",
@@ -36,11 +33,8 @@ export const arms = [
 
 export type Arm = (typeof arms)[number];
 
-// What one turn may spend before the task goes to a human instead (story 53).
 export const executionBudgetSchema = z
   .object({
-    // Model calls one turn may make. Counted over the calls in the turn's context, so a turn
-    // that a rerun starts over counts again from its start.
     modelCallsPerTurn: z.int().positive().default(20),
   })
   .strict();
@@ -48,36 +42,26 @@ export const executionBudgetSchema = z
 export type ExecutionBudget = z.output<typeof executionBudgetSchema>;
 export const defaultExecutionBudget: ExecutionBudget = executionBudgetSchema.parse({});
 
-// What the executors serving a run's tasks need to know about the run.
 export const runConfigSchema = z
   .object({
-    // The scripted fake model: per turn, the responses to that turn's model calls in order.
     model: z
       .object({ kind: z.literal("scripted"), turns: z.array(z.array(scriptedResponse)) })
       .strict(),
-    // Where the executor serving the run drops itself, each point at most once in the run.
     faultPlan: z.array(plannedFaultSchema).default([]),
-    // For a business service that is briefly unavailable; the same for every arm.
     retryPolicy: retryPolicySchema.prefault({}),
     externalWait: externalWaitSchema.prefault({}),
-    // The same for every arm unless a run sets its own.
     executionBudget: executionBudgetSchema.prefault({}),
     clock: logicalClockSchema.optional(),
     idleTimeoutMs: z
       .int()
       .positive()
       .default(24 * 60 * 60_000),
-    // The only setting that differs between the arms of an experiment: its runs share the
-    // model, prompt, tools, retry policy and execution budget (story 53).
     arm: z.enum(arms).default("call_checkpoint"),
-    // How the run's business service was set up (its mode and fault settings), in its own terms.
-    // Recorded with the run; no executor reads it.
     businessService: z.record(z.string(), z.unknown()).optional(),
   })
   .strict();
 
 export type RunConfig = z.output<typeof runConfigSchema>;
-// What a run is created from; defaults are filled in.
 export type RunConfigInput = z.input<typeof runConfigSchema>;
 
 export interface Run {
@@ -114,7 +98,6 @@ export async function getRun(db: ExecutionQueries, runId: string): Promise<Run |
   return run === undefined ? undefined : { ...run, config: runConfigSchema.parse(run.config) };
 }
 
-// The model each task's run brings. A task outside any run has none, so it cannot be served.
 export function modelOfRun(db: ExecutionDb): ModelForTask {
   return async ({ taskId, runId }) => {
     const run = runId === null ? undefined : await getRun(db, runId);

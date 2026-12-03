@@ -22,8 +22,6 @@ afterAll(async () => {
 const dataset = generateDataset();
 const generated = [...dataset.dev, ...dataset.test].map(({ scenario }) => parseScenario(scenario));
 
-// Each scenario's scripted model follows its template, so the whole dataset runs before a real
-// model exists, and each run proves the expectations hold against the real business service.
 test.each(generated.map((scenario) => [scenario.name, scenario] as const))(
   "%s passes with its scripted model",
   async (_name, scenario) => {
@@ -35,7 +33,6 @@ test.each(generated.map((scenario) => [scenario.name, scenario] as const))(
   },
 );
 
-// A run that writes nothing proves little on its own: the agent may simply not have tried.
 test.each(
   generated
     .filter((scenario) => !expectsWantedReturnWritten(scenario))

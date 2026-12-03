@@ -42,16 +42,13 @@ export interface TurnContext extends WriteContext, ExternalWaitContext {
   tools: ToolRegistry;
   assess: RecheckContext["assess"];
   model: ModelClient;
-  // The run's, the same for every arm: a turn that would go past it is handed off instead.
   executionBudget: ExecutionBudget;
 }
 
 interface TaskHistory {
   customerMessages: UserVisibleMessage[];
-  // The steps the context is built from: the log without the steps turn reruns discarded.
   steps: NewStep[];
   nextSeq: number;
-  // What rechecks told the model, each in its turn after the step it follows.
   notices: RecheckNotice[];
 }
 
@@ -94,7 +91,6 @@ async function continueTurn(context: TurnContext, history: TaskHistory): Promise
       const executed = await runToolCall(context, pendingCall, history.nextSeq);
       const { step, question } = executed;
       if (executed.handOff !== undefined) {
-        // The model is not called again: the call's outcome is logged as the turn's last step.
         const { reason, trigger } = executed.handOff;
         await checkpoint(db, lease, async (tx) => {
           await appendStep(tx, step);
@@ -107,7 +103,6 @@ async function continueTurn(context: TurnContext, history: TaskHistory): Promise
         logged(step);
         continue;
       }
-      // The call, the results of the calls it cut off and the question land together.
       const skipped = laterCalls.map((call, k) => notExecutedStep(lease, call, step.seq + 1 + k));
       await checkpoint(db, lease, async (tx) => {
         for (const logged of [step, ...skipped]) {
@@ -168,7 +163,6 @@ async function continueTurn(context: TurnContext, history: TaskHistory): Promise
   }
 }
 
-// Pushes the text of the model call that will be logged as step `seq` as it streams in.
 function draftPublisher(context: TurnContext, seq: number): (text: string) => Promise<void> {
   const { db, lease } = context;
   const draft = { taskId: lease.taskId, turn: lease.turn, stepSeq: seq, attempt: lease.version };
@@ -197,13 +191,10 @@ async function loadHistory(db: ExecutionDb, taskId: string): Promise<TaskHistory
   };
 }
 
-// The model calls the turn has made, as far as its context goes (a rerun starts it over).
 function modelCallsOfTurn(steps: readonly NewStep[], turn: number): number {
   return steps.filter((step) => step.turn === turn && step.kind === "model").length;
 }
 
-// The calls of the turn's latest model step that have no tool step yet. Tool steps follow
-// their model step in call order, so the count of tool steps after it is the next call's index.
 function nextPendingToolCalls(steps: NewStep[], turn: number): ModelToolCall[] {
   const turnSteps = steps.filter((step) => step.turn === turn);
   const modelIndex = turnSteps.findLastIndex((step) => step.kind === "model");
@@ -216,14 +207,10 @@ function nextPendingToolCalls(steps: NewStep[], turn: number): ModelToolCall[] {
 
 interface ExecutedToolCall {
   step: ToolStep;
-  // Set when the call ended the turn to wait for the customer.
   question?: Question;
-  // Set when the call hands the task over to a human: why, and the failure behind it if any.
   handOff?: { reason: string; trigger: string | null };
 }
 
-// The failure that set off a handoff a tool call ends in. Verification is only ever of a write
-// left without an answer, so one that cannot tell was set off by that.
 function failureBehind(reason: string): string | null {
   if (reason === writeOutcomeUnknown || reason === inconclusive.code) {
     return writeOutcomeUnknown;
@@ -231,7 +218,6 @@ function failureBehind(reason: string): string | null {
   return reason === retriesExhausted ? retriesExhausted : null;
 }
 
-// A tool's outcome, or the task going to a human instead of the model being told.
 type OutcomeOrHandOff = ToolOutcome | { ok: false; error: ToolError; handOff: true };
 
 async function runToolCall(
@@ -302,7 +288,6 @@ function toolStep(
     attempt: lease.version,
     inputHash: toolInputHash(call.name, parameters),
     input: { toolCallId: call.id, name: call.name, arguments: call.arguments },
-    // In its stored JSON form, so the live context equals the one rebuilt from the log.
     output: asStoredJson(outcome.ok ? outcome.value : { error: outcome.error }),
   };
 }
@@ -315,7 +300,6 @@ type ParsedToolCall =
   | { ok: true; tool: RegisteredTool; parameters: unknown }
   | { ok: false; error: ToolError };
 
-// A call the kernel cannot run goes back to the model as a structured error, not to the tool.
 function parseToolCall(tools: ToolRegistry, call: ModelToolCall): ParsedToolCall {
   const tool = tools.find(call.name);
   if (tool === undefined) {
@@ -342,8 +326,6 @@ function buildModelRequest(context: TurnContext, history: TaskHistory): ModelReq
   const messages: ModelMessage[] = [{ role: "system", content: context.systemPrompt }];
   for (const customerMessage of history.customerMessages) {
     messages.push({ role: "user", content: customerContent(customerMessage) });
-    // A notice goes before the turn's first model step after it: past the step it follows and the
-    // results of that model step's calls.
     const notices = history.notices.filter((notice) => notice.turn === customerMessage.turn);
     for (const step of history.steps) {
       if (step.turn !== customerMessage.turn) {
@@ -368,7 +350,6 @@ function buildModelRequest(context: TurnContext, history: TaskHistory): ModelReq
   return { messages, tools: context.tools.definitions };
 }
 
-// A confirmation reaches the model together with what the customer confirmed.
 function customerContent(message: UserVisibleMessage): string {
   const { payload } = message;
   if (payload?.kind !== "confirmation") {

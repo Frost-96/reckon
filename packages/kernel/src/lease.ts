@@ -95,7 +95,6 @@ export async function claimTask(
   });
 }
 
-// Held means: still the owner at the claimed version, and not expired by the database clock.
 function isHeld(lease: Lease) {
   return and(
     eq(tasks.id, lease.taskId),
@@ -106,7 +105,6 @@ function isHeld(lease: Lease) {
   );
 }
 
-// False once the lease is no longer held; it is then never renewed again.
 export async function renewLease(
   db: ExecutionDb,
   lease: Lease,
@@ -120,7 +118,6 @@ export async function renewLease(
   return renewed.length > 0;
 }
 
-// Runs `write` in one transaction with the version check; a lease no longer held rejects it all.
 export async function checkpoint<T>(
   db: ExecutionDb,
   lease: Lease,
@@ -147,7 +144,6 @@ export type LeaseRelease =
     }
   | { state: "HANDED_OFF"; handoffReason: string };
 
-// Gives up the lease on the tasks and moves them on, inside the caller's transaction.
 export async function releaseLeases(
   tx: ExecutionTx,
   taskIds: readonly string[],
@@ -159,7 +155,6 @@ export async function releaseLeases(
     .where(inArray(tasks.id, [...taskIds]));
 }
 
-// Hands the task back to the customer and gives up the lease (inside a checkpoint).
 export async function releaseToCustomer(tx: ExecutionTx, lease: Lease): Promise<void> {
   await releaseLeases(tx, [lease.taskId], {
     state: "WAITING_USER",

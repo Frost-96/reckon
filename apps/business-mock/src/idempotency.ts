@@ -10,7 +10,6 @@ import { takeConnectionDrop } from "./faults.ts";
 export interface WriteRequest {
   endpoint: WriteEndpoint;
   key: string | undefined;
-  // Path parameters and body of the request, minus fields a retry may legitimately change.
   parameters: unknown;
 }
 
@@ -21,12 +20,9 @@ export interface WriteResult {
 
 export interface WriteOutcome extends WriteResult {
   replayed: boolean;
-  // Fault mode: the write committed, but its connection is to be dropped instead of answered.
   dropConnection: boolean;
 }
 
-// Idempotency key mode. The key is registered in the same transaction as the write, so only a
-// committed write takes it: a request refused by a business rule leaves the key free.
 export async function runIdempotentWrite(
   db: BusinessDb,
   request: WriteRequest,
@@ -39,7 +35,6 @@ export async function runIdempotentWrite(
     if (key === undefined || key === "") {
       throw new Rejection(400, "IDEMPOTENCY_KEY_REQUIRED", "Send an Idempotency-Key header");
     }
-    // Held until commit or rollback, so it marks the key as in flight for exactly that long.
     const lock = await tx.execute<{ locked: boolean }>(
       sql`select pg_try_advisory_xact_lock(hashtextextended(${canonicalJson([endpoint, key])}, 0)) as locked`,
     );

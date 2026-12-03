@@ -10,7 +10,6 @@ import type { FastifyInstance } from "fastify";
 import type pg from "pg";
 import { ApiError, messageView, taskIdOf, taskNotFound } from "./tasks.ts";
 
-// One server-sent event: its name and its JSON data.
 export interface TaskEvent {
   event: string;
   data: unknown;
@@ -18,21 +17,15 @@ export interface TaskEvent {
 
 export interface TaskEventSubscriber {
   onEvent(event: TaskEvent): void;
-  // No more events will come, e.g. the hub lost its connection; the client should follow anew.
   onEnd(): void;
 }
 
 export interface TaskEventHub {
-  // Resolves once the hub listens for the executors' notifications; rejects (and reports) if it
-  // cannot.
   ready(): Promise<void>;
-  // Events committed after this call reach the subscriber, in commit order, until it unsubscribes.
   subscribe(taskId: string, subscriber: TaskEventSubscriber): () => void;
   close(): Promise<void>;
 }
 
-// What a client is sent for a notification. Drafts go out as they are; a written message is
-// read back, so the client gets it exactly as GET /tasks/:taskId/messages shows it.
 async function present(
   db: ExecutionDb,
   notification: TaskNotification,
@@ -49,8 +42,6 @@ async function present(
   }
 }
 
-// Fans the notifications of one dedicated listening connection out to the clients following each
-// task. The connection is opened by the first follower, not at startup.
 export function createTaskEventHub(
   pool: pg.Pool,
   db: ExecutionDb,
@@ -60,7 +51,6 @@ export function createTaskEventHub(
   let listener: TaskNotificationListener | undefined;
   let connecting: Promise<void> | undefined;
   let closed = false;
-  // One at a time, so a message read back does not overtake the drafts committed after it.
   let delivery = Promise.resolve();
 
   async function deliver(notification: TaskNotification): Promise<void> {
@@ -146,9 +136,6 @@ export function createTaskEventHub(
   };
 }
 
-// GET /tasks/:taskId/events: a server-sent event stream of what happens to the task from now on.
-// `draft`: a text fragment of a model call in progress {turn, stepSeq, attempt, index, text}.
-// `message`: a message written to the conversation, as GET /tasks/:taskId/messages shows it.
 export function registerTaskEventRoutes(
   app: FastifyInstance,
   db: ExecutionDb,
@@ -172,7 +159,6 @@ export function registerTaskEventRoutes(
       connection: "keep-alive",
     });
     raw.flushHeaders();
-    // Subscribed only now, so no event can be written ahead of the headers.
     const unsubscribe = hub.subscribe(taskId, {
       onEvent({ event, data }) {
         raw.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);

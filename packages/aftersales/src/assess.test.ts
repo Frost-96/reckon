@@ -2,7 +2,6 @@ import type { AssessedWrite, AssessInput, ReadChange, WriteIntentState } from "@
 import { expect, test } from "vitest";
 import { createAftersalesPackage } from "./index.ts";
 
-// The aftersales package's disposition rules, as the kernel calls them after a recheck.
 function assess(input: Partial<AssessInput>) {
   const { assess } = createAftersalesPackage({ businessServiceUrl: "http://business.invalid" });
   if (assess === undefined) {
@@ -144,7 +143,6 @@ test("another party's application in progress on the line stops the task", () =>
 });
 
 test("the task's own aftersales order, whose response was lost, is told by its client ref: not a conflicting application", () => {
-  // Found by verification; it shows in the application list and claims one kettle.
   const ownWrite = {
     changes: [
       aftersalesChange([application("op-create")]),
@@ -154,7 +152,6 @@ test("the task's own aftersales order, whose response was lost, is told by its c
   };
 
   expect(assess(ownWrite)).toEqual({ kind: "continue" });
-  // The same record under a client ref that is not the task's is someone else's.
   expect(
     assess({ ...ownWrite, changes: [aftersalesChange([application("op-someone-else")])] }),
   ).toMatchObject({ kind: "handoff", reason: { code: "ACTIVE_AFTERSALES_BY_OTHERS" } });
@@ -223,7 +220,6 @@ test("the highest disposition any change calls for wins: stop over reconfirm", (
 });
 
 test("an aftersales order is the task's own by its client ref whatever its intent says: a lost response that used up the line, not yet verified, is no reason to stop", () => {
-  // The kettle line has 1 left and the task returns it; no_verify leaves the intent UNKNOWN.
   const lastKettle = {
     changes: [
       aftersalesChange([application("op-create")]),
@@ -233,14 +229,12 @@ test("an aftersales order is the task's own by its client ref whatever its inten
   };
 
   expect(assess(lastKettle)).toEqual({ kind: "continue" });
-  // Seen in effect by its client ref, it also makes a stop impossible to carry out cleanly.
   expect(assess({ ...lastKettle, changes: [...lastKettle.changes, refunded] })).toMatchObject({
     kind: "handoff",
     reason: { code: "ORDER_REFUNDED" },
   });
 });
 
-// Order O1 as read by number, with what is returnable of the kettle (L1) and the mug (L2).
 function returnable(kettles: number, mugs: number, deliveredAt = "2026-11-30T00:00:00.000Z") {
   const { lines, ...rest } = order();
   const [kettle, mug] = lines;
@@ -263,7 +257,6 @@ test("before anything is confirmed, a line counts as used up only when it change
     kind: "stop",
     reason: { code: "NOTHING_RETURNABLE", message: expect.stringContaining("L2") },
   });
-  // The kettle line was used up already before; something else about the order changed.
   expect(
     assess({
       ...nothingConfirmed,
