@@ -42,7 +42,9 @@ afterAll(async () => {
 const noTools: BusinessPackage = { systemPrompt: "You are a test agent.", tools: [] };
 
 function notificationsOf(taskId: string): TaskNotification[] {
-  return notifications.filter((notification) => notification.taskId === taskId);
+  return notifications.filter(
+    (notification) => notification.taskId === taskId && notification.kind !== "timeline",
+  );
 }
 
 function executor(script: ScriptedStep[], options: Partial<ExecutorOptions> = {}) {

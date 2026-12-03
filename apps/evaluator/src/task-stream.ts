@@ -52,7 +52,10 @@ async function readEvents(
       buffer = buffer.slice(end + 2);
       const event = fields.get("event");
       const data = fields.get("data");
-      if ((event === "draft" || event === "message") && data !== undefined) {
+      if (
+        (event === "draft" || event === "message" || event === "timeline") &&
+        data !== undefined
+      ) {
         onEvent({ event, data: JSON.parse(data) } as StreamEvent);
       }
     }

@@ -1,7 +1,7 @@
 import { and, asc, eq, gt, inArray, sql } from "drizzle-orm";
 import type { ExecutionDb, ExecutionTx } from "./db/database.ts";
 import { leaseEvents, tasks } from "./db/schema.ts";
-import { recordLeaseEvent } from "./lease-events.ts";
+import { recordLeaseEvent, recordLeaseEventOnce } from "./lease-events.ts";
 
 export interface Lease {
   taskId: string;
@@ -128,10 +128,10 @@ export async function checkpoint<T>(
     return held === undefined ? undefined : { value: await write(tx) };
   });
   if (written === undefined) {
-    await db
-      .insert(leaseEvents)
-      .values({ taskId: lease.taskId, version: lease.version, kind: "fenced", owner: lease.owner })
-      .onConflictDoNothing();
+    const { taskId, version, owner } = lease;
+    await db.transaction((tx) =>
+      recordLeaseEventOnce(tx, { taskId, version, kind: "fenced", owner }),
+    );
     throw new LeaseLostError(lease.taskId);
   }
   return written.value;

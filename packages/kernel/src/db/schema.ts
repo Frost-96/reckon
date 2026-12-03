@@ -19,6 +19,7 @@ import type { HandoffInfo } from "../handoff.ts";
 import type { RecheckedRead } from "../recheck.ts";
 import type { ToolCallInput } from "../step-log.ts";
 import type { MessagePayload } from "../tasks.ts";
+import type { TimelineEntry } from "../timeline.ts";
 import type { InheritedRead } from "../turn-reruns.ts";
 
 const pgTable = snakeCase.table;
@@ -55,6 +56,7 @@ export const runs = pgTable("runs", {
   id: uuid().primaryKey().defaultRandom(),
   scenario: text().notNull(),
   config: jsonb().notNull(),
+  demo: boolean().notNull().default(false),
   createdAt: timestamptz().notNull().defaultNow(),
 });
 
@@ -257,3 +259,16 @@ export const handoffs = pgTable("handoffs", {
   summary: text().notNull(),
   createdAt: timestamptz().notNull().defaultNow(),
 });
+
+export const timelineEvents = pgTable(
+  "timeline_events",
+  {
+    id: bigint({ mode: "number" }).primaryKey().generatedAlwaysAsIdentity(),
+    taskId: uuid()
+      .notNull()
+      .references(() => tasks.id),
+    entry: jsonb().$type<TimelineEntry>().notNull(),
+    at: timestamptz().notNull().defaultNow(),
+  },
+  (t) => [index("timeline_events_by_task").on(t.taskId, t.at, t.id)],
+);

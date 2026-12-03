@@ -4,7 +4,7 @@ import { z } from "zod";
 import type { ExecutionDb, ExecutionQueries } from "./db/database.ts";
 import { runs } from "./db/schema.ts";
 import type { ModelForTask } from "./executor.ts";
-import { plannedFaultSchema } from "./fault-points.ts";
+import { faultPointLabel, type PlannedFault, plannedFaultSchema } from "./fault-points.ts";
 import { externalWaitSchema, retryPolicySchema } from "./retry.ts";
 import { createTurnScriptedModel } from "./scripted-model.ts";
 
@@ -68,6 +68,7 @@ export interface Run {
   id: string;
   scenario: string;
   config: RunConfig;
+  demo: boolean;
   createdAt: Date;
 }
 
@@ -96,6 +97,53 @@ export async function createRun(
 export async function getRun(db: ExecutionQueries, runId: string): Promise<Run | undefined> {
   const [run] = await db.select().from(runs).where(eq(runs.id, runId));
   return run === undefined ? undefined : { ...run, config: runConfigSchema.parse(run.config) };
+}
+
+export class FaultAlreadyPlannedError extends Error {
+  readonly runId: string;
+  readonly faultPoint: string;
+
+  constructor(runId: string, faultPoint: string) {
+    super(`Run ${runId} already plans a fault at ${faultPoint}, which fires only once per run`);
+    this.name = "FaultAlreadyPlannedError";
+    this.runId = runId;
+    this.faultPoint = faultPoint;
+  }
+}
+
+export async function markDemoRun(db: ExecutionQueries, runId: string): Promise<void> {
+  const marked = await db
+    .update(runs)
+    .set({ demo: true })
+    .where(eq(runs.id, runId))
+    .returning({ id: runs.id });
+  if (marked.length === 0) {
+    throw new RunNotFoundError(runId);
+  }
+}
+
+export async function planDemoFault(
+  db: ExecutionDb,
+  runId: string,
+  fault: PlannedFault,
+): Promise<PlannedFault[]> {
+  return db.transaction(async (tx) => {
+    const [run] = await tx.select().from(runs).where(eq(runs.id, runId)).for("update");
+    if (run === undefined) {
+      throw new RunNotFoundError(runId);
+    }
+    const config = runConfigSchema.parse(run.config);
+    const label = faultPointLabel(fault);
+    if (config.faultPlan.some((planned) => faultPointLabel(planned) === label)) {
+      throw new FaultAlreadyPlannedError(runId, label);
+    }
+    const faultPlan = [...config.faultPlan, fault];
+    await tx
+      .update(runs)
+      .set({ config: { ...config, faultPlan }, demo: true })
+      .where(eq(runs.id, runId));
+    return faultPlan;
+  });
 }
 
 export function modelOfRun(db: ExecutionDb): ModelForTask {

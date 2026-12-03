@@ -3,6 +3,7 @@ import { asc, eq } from "drizzle-orm";
 import type { ExecutionQueries } from "./db/database.ts";
 import { type stepStatuses, steps } from "./db/schema.ts";
 import type { ModelResponse } from "./model.ts";
+import { recordTimelineEvent, type TimelineEntry } from "./timeline.ts";
 
 export type StepStatus = (typeof stepStatuses)[number];
 
@@ -41,6 +42,26 @@ export function toolInputHash(tool: string, parameters: unknown): string {
 
 export async function appendStep(db: ExecutionQueries, step: NewStep): Promise<void> {
   await db.insert(steps).values({ ...step, input: step.kind === "tool" ? step.input : null });
+  await recordTimelineEvent(db, step.taskId, stepEntry(step));
+}
+
+function stepEntry(step: NewStep): TimelineEntry {
+  const { seq, turn, status, attempt } = step;
+  if (step.kind === "model") {
+    const { content, toolCalls } = step.output;
+    return { kind: "model_step", seq, turn, status, attempt, content, toolCalls };
+  }
+  const { name, arguments: args } = step.input;
+  return {
+    kind: "tool_step",
+    seq,
+    turn,
+    status,
+    attempt,
+    tool: name,
+    arguments: args,
+    output: step.output,
+  };
 }
 
 export async function readStepLog(db: ExecutionQueries, taskId: string): Promise<Step[]> {

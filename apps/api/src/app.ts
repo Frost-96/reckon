@@ -1,12 +1,14 @@
 import { connectExecutionDb, createScheduler, createWatchdog } from "@reckon/kernel";
 import Fastify, { type FastifyInstance } from "fastify";
 import type pg from "pg";
+import { type DemoControlOptions, registerDemoRoutes } from "./demo.ts";
 import { createTaskEventHub, registerTaskEventRoutes } from "./task-events.ts";
 import { ApiError, registerTaskRoutes } from "./tasks.ts";
 
 export interface AppOptions {
   watchdogScanIntervalMs?: number;
   schedulerScanIntervalMs?: number;
+  demoControls?: DemoControlOptions;
 }
 
 export function buildApp(pool: pg.Pool, options: AppOptions = {}): FastifyInstance {
@@ -32,6 +34,9 @@ export function buildApp(pool: pg.Pool, options: AppOptions = {}): FastifyInstan
   });
 
   registerTaskRoutes(app, db);
+  if (options.demoControls !== undefined) {
+    registerDemoRoutes(app, db, options.demoControls);
+  }
 
   const hub = createTaskEventHub(pool, db, (error) => console.error(error));
   registerTaskEventRoutes(app, db, hub);

@@ -1,6 +1,7 @@
 import { and, asc, eq, max } from "drizzle-orm";
 import type { ExecutionQueries } from "./db/database.ts";
 import { type leaseEventKinds, leaseEvents } from "./db/schema.ts";
+import { recordTimelineEvent } from "./timeline.ts";
 
 export type LeaseEventKind = (typeof leaseEventKinds)[number];
 
@@ -17,6 +18,28 @@ export async function recordLeaseEvent(
   event: Omit<LeaseEvent, "at">,
 ): Promise<void> {
   await db.insert(leaseEvents).values(event);
+  await recordOnTimeline(db, event);
+}
+
+export async function recordLeaseEventOnce(
+  db: ExecutionQueries,
+  event: Omit<LeaseEvent, "at">,
+): Promise<void> {
+  const recorded = await db
+    .insert(leaseEvents)
+    .values(event)
+    .onConflictDoNothing()
+    .returning({ id: leaseEvents.id });
+  if (recorded.length > 0) {
+    await recordOnTimeline(db, event);
+  }
+}
+
+async function recordOnTimeline(
+  db: ExecutionQueries,
+  { taskId, version, kind, owner }: Omit<LeaseEvent, "at">,
+): Promise<void> {
+  await recordTimelineEvent(db, taskId, { kind: "lease", version, event: kind, owner });
 }
 
 export async function listLeaseEvents(db: ExecutionQueries, taskId: string): Promise<LeaseEvent[]> {

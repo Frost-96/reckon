@@ -22,6 +22,8 @@ docker compose -p <name> --profile experiment up --build --detach --wait
 
 `pnpm scenario` finds the stack through the same variables, so run it from that shell. When you are done, run `docker compose -p <name> --profile experiment down -v`, then `docker image rm reckon-app:<name>`. A project whose volume predates an init-script change or a regenerated migration needs that `down -v` before its next `up`.
 
+Demo controls (`/demo/...` on the experiment profile's task API) drop write responses and change business state on the stack's one business mock, whatever task they name. Demo in a project of its own, such as `-p reckon-demo`, never in one running experiment scenarios.
+
 `pnpm test:scenarios` starts and tears down a project of its own on free ports, so it is safe from any checkout. It builds the image and takes minutes, so it stays out of CI.
 
 ## Migrations

@@ -1,4 +1,4 @@
-import type { MessageView } from "./http.ts";
+import type { MessageView, TimelineView } from "./http.ts";
 
 export interface DraftEvent {
   turn: number;
@@ -10,7 +10,8 @@ export interface DraftEvent {
 
 export type StreamEvent =
   | { event: "draft"; data: DraftEvent }
-  | { event: "message"; data: MessageView };
+  | { event: "message"; data: MessageView }
+  | { event: "timeline"; data: TimelineView };
 
 export type DraftFate = "replaced" | "discarded" | "superseded" | "ignored" | "left";
 
@@ -35,6 +36,9 @@ export function viewOf(events: readonly StreamEvent[]): CustomerView {
   let latestAttempt = 0;
   let writtenUpTo = 0;
   for (const { event, data } of events) {
+    if (event === "timeline") {
+      continue;
+    }
     if (event === "message") {
       const key = `${data.turn}:${data.seq}`;
       if (!messages.has(key)) {

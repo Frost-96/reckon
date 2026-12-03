@@ -1,4 +1,4 @@
-import type { MessagePayload, TaskState } from "@reckon/kernel";
+import type { MessagePayload, TaskState, TimelineEventKind } from "@reckon/kernel";
 
 export interface TaskView {
   id: string;
@@ -15,6 +15,13 @@ export interface MessageView {
   content: string;
   payload: MessagePayload | null;
   createdAt: string;
+}
+
+export interface TimelineView {
+  id: number;
+  at: string;
+  kind: TimelineEventKind;
+  [field: string]: unknown;
 }
 
 async function call(
@@ -42,6 +49,7 @@ export interface TaskApi {
   getTask(taskId: string): Promise<TaskView>;
   postMessage(taskId: string, content: string, confirms?: number): Promise<{ turn: number }>;
   listMessages(taskId: string): Promise<MessageView[]>;
+  listTimeline(taskId: string): Promise<TimelineView[]>;
   closeTask(taskId: string): Promise<TaskView>;
 }
 
@@ -56,6 +64,8 @@ export function taskApi(baseUrl: string): TaskApi {
       })) as { turn: number },
     listMessages: async (taskId) =>
       (await call(baseUrl, "GET", `/tasks/${taskId}/messages`, 200)) as MessageView[],
+    listTimeline: async (taskId) =>
+      (await call(baseUrl, "GET", `/tasks/${taskId}/timeline`, 200)) as TimelineView[],
     closeTask: async (taskId) =>
       (await call(baseUrl, "POST", `/tasks/${taskId}/close`, 200)) as TaskView,
   };

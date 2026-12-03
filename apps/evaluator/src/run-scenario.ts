@@ -7,6 +7,7 @@ import {
   type ExecutionDb,
   type ExternalWaitInput,
   getHandoff,
+  getRun,
   type HandoffInfo,
   listRechecks,
   listTurnReruns,
@@ -33,7 +34,14 @@ import {
   reportBusinessFaults,
 } from "./business-faults.ts";
 import { type DraftRecord, viewOf } from "./customer-view.ts";
-import { configureBusinessMock, type MessageView, resetBusinessMock, taskApi } from "./http.ts";
+import {
+  configureBusinessMock,
+  type MessageView,
+  resetBusinessMock,
+  type TaskApi,
+  type TimelineView,
+  taskApi,
+} from "./http.ts";
 import { type ModelUsageReport, reportModelUsage } from "./model-usage.ts";
 import { type FaultReport, reportFaults } from "./recovery-timings.ts";
 import { businessFixture, type OutcomeCategory, type Scenario } from "./scenario.ts";
@@ -79,12 +87,14 @@ export interface RecheckReport {
 export interface StreamReport {
   consistent: boolean;
   drafts: DraftRecord[];
+  timeline: { consistent: boolean; received: number };
 }
 
 export interface ScenarioResult {
   scenario: string;
   runId: string;
   arm: Arm;
+  demo: boolean;
   passed: boolean;
   outcome: { expected: OutcomeCategory; actual: OutcomeCategory | null; achieved: boolean };
   conversation: Conversation;
@@ -141,12 +151,13 @@ export async function runScenario(
     run.id,
     scenario.businessChangesDuringFault,
   );
+  const api = taskApi(environment.taskApiUrl);
   const watched: { stream?: TaskStream } = {};
   let conversation: Conversation;
   let stream: StreamReport | undefined;
   let businessChanges: BusinessChangeReport;
   try {
-    conversation = await converse(taskApi(environment.taskApiUrl), scenario.simulatedUser, {
+    conversation = await converse(api, scenario.simulatedUser, {
       runId: run.id,
       pollIntervalMs: environment.pollIntervalMs ?? 100,
       turnTimeoutMs: environment.turnTimeoutMs ?? 60_000,
@@ -160,7 +171,7 @@ export async function runScenario(
         : {}),
     });
     if (watched.stream !== undefined) {
-      stream = await judgeStream(watched.stream, conversation.messages);
+      stream = await judgeStream(watched.stream, conversation, api);
     }
   } finally {
     await watched.stream?.close().catch(() => {});
@@ -186,10 +197,12 @@ export async function runScenario(
   const actual = outcomeOf(conversation, intents);
   const changed = scenario.businessChangesDuringFault.length > 0;
   const achieved = actual === scenario.expected.outcome;
+  const demo = (await getRun(environment.executionDb, run.id))?.demo ?? false;
   return {
     scenario: scenario.name,
     runId: run.id,
     arm: run.config.arm,
+    demo,
     passed:
       achieved &&
       assertions.every((result) => result.passed) &&
@@ -197,7 +210,7 @@ export async function runScenario(
       businessFaultReports.every((fault) => fault.hit) &&
       (handoff === null || handoff.consistent) &&
       (!changed || businessChanges.beforeTakeover) &&
-      (stream === undefined || stream.consistent),
+      (stream === undefined || (stream.consistent && stream.timeline.consistent)),
     outcome: { expected: scenario.expected.outcome, actual, achieved },
     conversation,
     assertions,
@@ -240,16 +253,41 @@ async function reportHandoff(
 
 const streamSettleMs = 5000;
 
-async function judgeStream(stream: TaskStream, written: MessageView[]): Promise<StreamReport> {
+function timelineOf(stream: TaskStream): TimelineView[] {
+  return stream.events.flatMap((event) => (event.event === "timeline" ? [event.data] : []));
+}
+
+function inTimelineOrder(events: TimelineView[]): TimelineView[] {
+  const byId = new Map(events.map((event) => [event.id, event]));
+  return [...byId.values()].sort((a, b) => a.at.localeCompare(b.at) || a.id - b.id);
+}
+
+async function judgeStream(
+  stream: TaskStream,
+  conversation: Conversation,
+  api: TaskApi,
+): Promise<StreamReport> {
+  const written: MessageView[] = conversation.messages;
   const giveUpAt = Date.now() + streamSettleMs;
-  while (viewOf(stream.events).messages.length < written.length && Date.now() < giveUpAt) {
+  let listed = await api.listTimeline(conversation.taskId);
+  while (
+    (viewOf(stream.events).messages.length < written.length ||
+      timelineOf(stream).length < listed.length) &&
+    Date.now() < giveUpAt
+  ) {
     await sleep(20);
+    listed = await api.listTimeline(conversation.taskId);
   }
   await stream.close();
   const view = viewOf(stream.events);
+  const received = inTimelineOrder(timelineOf(stream));
   return {
     consistent: view.draft === null && canonicalJson(view.messages) === canonicalJson(written),
     drafts: view.drafts,
+    timeline: {
+      consistent: canonicalJson(received) === canonicalJson(listed),
+      received: received.length,
+    },
   };
 }
 

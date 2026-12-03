@@ -396,7 +396,10 @@ function failuresOf(run: SuiteRun, result: ScenarioResult): string[] {
         `assertions ${result.assertions.map((a) => (a.passed ? "ok" : a.failures.join("; "))).join(" | ")}, ` +
         `faults ${JSON.stringify(result.faults.map((f) => [f.faultPoint, f.fired]))}, ` +
         `business faults ${JSON.stringify(result.businessFaults.map((f) => [f.mode, f.hit]))}` +
-        (result.stream === undefined ? "" : `, stream consistent ${result.stream.consistent}`),
+        (result.stream === undefined
+          ? ""
+          : `, stream consistent ${result.stream.consistent}` +
+            `, timeline consistent ${result.stream.timeline.consistent}`),
     );
   }
   return failures;
