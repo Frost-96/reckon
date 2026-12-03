@@ -10,8 +10,13 @@ export interface Lease {
   turn: number;
   owner: string;
   version: number;
-  // The previous holder's lease ran out: this holder recovers the task before going on.
+  // The previous holder's lease ran out, or the task waited for an external service: this holder
+  // recovers the task before going on.
   needsRecovery: boolean;
+  // When the turn first went to wait for an external service (business time), and how often it
+  // did; null and 0 while it has not.
+  externalWaitSince: Date | null;
+  externalWaits: number;
 }
 
 export class LeaseLostError extends Error {
@@ -72,6 +77,8 @@ export async function claimTask(
       owner,
       version: claimed.version,
       needsRecovery: claimed.needsRecovery,
+      externalWaitSince: claimed.externalWaitSince,
+      externalWaits: claimed.externalWaits,
     };
   });
 }
@@ -117,10 +124,18 @@ export async function checkpoint<T>(
 }
 
 // Where a task goes when its lease is given up. READY only after the holder's lease ran out, so
-// the next holder recovers it.
+// the next holder recovers it; so does the one taking it after it waited for an external service.
+// Back with the customer, the turn is over and so is any wait of it.
 export type LeaseRelease =
   | { state: "READY"; needsRecovery: true }
-  | { state: "WAITING_USER" }
+  | { state: "WAITING_USER"; externalWaitSince: null; externalWaits: 0 }
+  | {
+      state: "WAITING_EXTERNAL";
+      needsRecovery: true;
+      externalWaitSince: Date;
+      externalWaits: number;
+      nextProbeAt: Date;
+    }
   | { state: "HANDED_OFF"; handoffReason: string };
 
 // Gives up the lease on the tasks and moves them on, inside the caller's transaction.
@@ -137,5 +152,9 @@ export async function releaseLeases(
 
 // Hands the task back to the customer and gives up the lease (inside a checkpoint).
 export async function releaseToCustomer(tx: ExecutionTx, lease: Lease): Promise<void> {
-  await releaseLeases(tx, [lease.taskId], { state: "WAITING_USER" });
+  await releaseLeases(tx, [lease.taskId], {
+    state: "WAITING_USER",
+    externalWaitSince: null,
+    externalWaits: 0,
+  });
 }

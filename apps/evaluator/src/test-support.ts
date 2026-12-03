@@ -113,7 +113,7 @@ export async function startStackUnderTest(): Promise<StackUnderTest> {
   const mock = await startBusinessMock();
   const businessMockUrl = await listen(mock.app);
   const database = await startExecutionTestDatabase();
-  const api = buildApp(database.pool, { watchdogScanIntervalMs: 50 });
+  const api = buildApp(database.pool, { watchdogScanIntervalMs: 50, schedulerScanIntervalMs: 20 });
   const businessPackage = createAftersalesPackage({ businessServiceUrl: businessMockUrl });
   const executors: Executor[] = [];
   await startExecutor(executors, database.db, "host-1", businessPackage);

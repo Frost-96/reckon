@@ -2,8 +2,8 @@ import { canonicalHash, canonicalJson } from "@reckon/shared";
 import { z } from "zod";
 import { normalizedParameters, type ToolError, type ToolOutcome } from "./business-package.ts";
 import type { ExecutionDb } from "./db/database.ts";
+import { type ExternalWaitContext, waitForExternalService } from "./external-wait.ts";
 import {
-  type HandoffContext,
   handOff,
   modelCallBudgetExceeded,
   retriesExhausted,
@@ -37,7 +37,7 @@ import { keptSteps, readTurnReruns } from "./turn-reruns.ts";
 import { inconclusive } from "./verification.ts";
 import { runWriteTool, type WriteContext } from "./write-tool.ts";
 
-export interface TurnContext extends WriteContext, HandoffContext {
+export interface TurnContext extends WriteContext, ExternalWaitContext {
   systemPrompt: string;
   tools: ToolRegistry;
   assess: RecheckContext["assess"];
@@ -50,20 +50,39 @@ interface TaskHistory {
   customerMessages: UserVisibleMessage[];
   // The steps the context is built from: the log without the steps turn reruns discarded.
   steps: NewStep[];
-  // Discarded steps keep their seqs, so the next seq follows the whole log.
+  // Discarded steps keep their seqs, so the next seq follows the whole log, and every message:
+  // the kernel's notice of a wait takes a seq no step takes.
   nextSeq: number;
   // What rechecks told the model, each in its turn after the step it follows.
   notices: RecheckNotice[];
 }
 
-// How a turn ended: waiting for the customer, or handed over to a human.
-export type TurnEnd = "waiting_user" | "handed_off";
+// How a turn ended: waiting for the customer, waiting for an external service, or handed over
+// to a human.
+export type TurnEnd = "waiting_user" | "waiting_external" | "handed_off";
 
 // Runs the lease holder's current turn until the agent replies to the customer or asks them
 // something. Progress comes from the step log, so a turn resumes after the last logged step.
+// When the business service stays unavailable through the retry policy, the turn waits for it
+// instead, apart from handoff_on_failure (arm C), which hands the task off.
 export async function runTurn(context: TurnContext): Promise<TurnEnd> {
+  const history = await loadHistory(context.db, context.lease.taskId);
+  try {
+    return await continueTurn(context, history);
+  } catch (error) {
+    if (
+      error instanceof ServiceUnavailableError &&
+      context.arm !== "handoff_on_failure" &&
+      !context.signal.aborted
+    ) {
+      return waitForExternalService(context, history.nextSeq);
+    }
+    throw error;
+  }
+}
+
+async function continueTurn(context: TurnContext, history: TaskHistory): Promise<TurnEnd> {
   const { db, lease, model, signal } = context;
-  const history = await loadHistory(db, lease.taskId);
   if (lease.needsRecovery) {
     const recovery = await recover(context, history.steps);
     if (recovery.handedOff) {
@@ -181,7 +200,7 @@ async function loadHistory(db: ExecutionDb, taskId: string): Promise<TaskHistory
   return {
     customerMessages: messages.filter((m) => m.role === "customer"),
     steps: keptSteps(steps, reruns),
-    nextSeq: (steps.at(-1)?.seq ?? 0) + 1,
+    nextSeq: Math.max(steps.at(-1)?.seq ?? 0, ...messages.map((m) => m.seq)) + 1,
     notices,
   };
 }
@@ -260,8 +279,8 @@ async function runToolCall(
   return { step: toolStep(lease, call, seq, parameters, outcome) };
 }
 
-// The other arms let the turn fail like a crash when the business service stays unavailable
-// through the retry policy; handoff_on_failure hands the task off instead. It has nothing to
+// The other arms wait for the business service when it stays unavailable through the retry
+// policy (see runTurn); handoff_on_failure hands the task off instead. It has nothing to
 // verify first: a write turned away was certainly not committed, and under this arm no write is
 // left without an answer while a turn goes on (an unknown outcome is handed off at once).
 async function handOffWhenRetriesRunOut(

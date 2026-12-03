@@ -111,6 +111,49 @@ const handedOff = (
 // Long past the default retry policy's four attempts (1 + 2 + 4 s of backoff).
 const outage = { unavailability: { scope: "writes", durationMs: 60_000 } } as const;
 
+// Condition "长时间不可用" (ADR 0002): writes turned away for hours of business time, on a logical
+// clock 360 times real time, so an hour is 10 s. The task waits without holding an executor and
+// is told once; 3 hours are waited out, 7 outlast the longest wait (6 hours) and go to a human.
+const longOutage = (outageHours: number, arm: "call_checkpoint" | "turn_rerun"): SuiteRun => {
+  const waitedOut = outageHours < 6;
+  return {
+    name: `writes turned away for ${outageHours} h of business time`,
+    scenario: "return-one-kettle",
+    ...(waitedOut
+      ? {}
+      : {
+          expected: {
+            outcome: "handed_off",
+            business: [
+              { kind: "aftersales", orderId: "O1", lineId: "L1", includeSeeded: true, count: 0 },
+            ],
+          },
+        }),
+    options: {
+      arm,
+      clockRate: 360,
+      businessFaults: {
+        unavailability: { scope: "writes", durationMs: outageHours * 60 * 60_000 },
+      },
+    },
+    check: (result) => {
+      const notices = result.conversation.messages.filter(
+        (message) => message.payload?.kind === "waiting_external",
+      ).length;
+      const reason = result.handoff?.info.reason ?? null;
+      return [
+        ...(waitedOut
+          ? intentStates("CONFIRMED", "CONFIRMED")(result)
+          : intentStates("PREPARED")(result)),
+        ...(notices === 1 ? [] : [`the customer was told of the wait ${notices} times`]),
+        ...(reason === (waitedOut ? null : "EXTERNAL_WAIT_EXCEEDED")
+          ? []
+          : [`handed off for ${reason}`]),
+      ];
+    },
+  };
+};
+
 const suite: SuiteRun[] = [
   {
     name: "no fault",
@@ -244,6 +287,10 @@ const suite: SuiteRun[] = [
       { responseDelay: { scope: "reads", delayMs: 5000, durationMs: 2000 } },
       arm,
     ),
+  ]),
+  ...(["call_checkpoint", "turn_rerun"] as const).flatMap((arm) => [
+    longOutage(3, arm),
+    longOutage(7, arm),
   ]),
 ];
 

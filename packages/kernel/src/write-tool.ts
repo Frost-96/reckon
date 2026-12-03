@@ -229,7 +229,7 @@ async function send(
   const { db, lease, retryPolicy } = context;
   const { operation, operationId, parameters } = pending;
   for (let attempt = 1; ; attempt++) {
-    const deadline = new Date(context.now().getTime() + context.writeDeadlineMs);
+    const deadline = new Date(context.clock.now().getTime() + context.writeDeadlineMs);
     await checkpoint(db, lease, (tx) =>
       transitionWriteIntent(
         tx,
@@ -289,7 +289,7 @@ async function send(
         if (attempt >= retryPolicy.maxAttempts) {
           throw new ServiceUnavailableError(operation.name, attempt, outcome.error);
         }
-        await backOff(retryPolicy, attempt, context.signal);
+        await backOff(context, attempt);
       }
     }
   }

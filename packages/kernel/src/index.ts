@@ -53,6 +53,7 @@ export {
   parseFaultPointLabel,
 } from "./fault-points.ts";
 export {
+  externalWaitExceeded,
   getHandoff,
   type Handoff,
   type HandoffInfo,
@@ -80,7 +81,11 @@ export {
   type RecheckedRead,
 } from "./recheck.ts";
 export {
+  defaultExternalWait,
   defaultRetryPolicy,
+  type ExternalWait,
+  type ExternalWaitInput,
+  externalWaitSchema,
   type RetryPolicy,
   type RetryPolicyInput,
   retryPolicySchema,
@@ -101,6 +106,14 @@ export {
   RunNotFoundError,
   runConfigSchema,
 } from "./runs.ts";
+export {
+  closeIdleTasks,
+  createScheduler,
+  type Scheduler,
+  type SchedulerOptions,
+  type SweepOptions,
+  wakeDueTasks,
+} from "./scheduler.ts";
 export {
   createScriptedModel,
   createTurnScriptedModel,

@@ -27,7 +27,10 @@ export interface Conversation {
 export interface ConversationOptions {
   runId: string;
   pollIntervalMs: number;
+  // How long the agent may take over a turn.
   turnTimeoutMs: number;
+  // How much longer once the turn waits for an external service: the longest wait the run allows.
+  externalWaitMs: number;
   // Runs once the task exists, before the user says anything.
   onTaskCreated?: (taskId: string) => Promise<void>;
 }
@@ -98,16 +101,22 @@ function respond(user: SimulatedUser, message: MessageView, followUps: string[])
   return next === undefined ? { end: "script_completed" } : { content: next };
 }
 
-// The task's state once the agent stops working on the turn; undefined on timeout.
+// The task's state once the agent stops working on the turn; undefined on timeout. A turn
+// waiting for an external service is still being worked on, for as long as the run lets it wait.
 async function waitForTurnEnd(
   api: TaskApi,
   taskId: string,
   options: ConversationOptions,
 ): Promise<TaskState | undefined> {
-  const deadline = Date.now() + options.turnTimeoutMs;
+  let deadline = Date.now() + options.turnTimeoutMs;
+  let waitedExternal = false;
   for (;;) {
     const { state } = await api.getTask(taskId);
-    if (state !== "READY" && state !== "RUNNING") {
+    if (state === "WAITING_EXTERNAL" && !waitedExternal) {
+      waitedExternal = true;
+      deadline += options.externalWaitMs;
+    }
+    if (state !== "READY" && state !== "RUNNING" && state !== "WAITING_EXTERNAL") {
       return state;
     }
     if (Date.now() >= deadline) {

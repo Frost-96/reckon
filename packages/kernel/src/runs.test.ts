@@ -110,7 +110,7 @@ test("a run's tasks are retried under the run's retry policy, not the executor's
     model: modelOfRun(db),
   }).runOnce();
 
-  await expect(turn).rejects.toMatchObject({ name: "ServiceUnavailableError", attempts: 2 });
+  expect(await turn).toMatchObject({ result: "waiting_external" });
   expect(arrivals).toBe(2);
 });
 

@@ -96,6 +96,7 @@ test("reset restores the default idempotency mode and switches, with every fault
     idempotencyMode: "key",
     checkFee: true,
     processingDelayMs: 0,
+    clock: null,
     dropConnectionAfterCommit: [],
     unavailability: null,
     responseDelay: null,

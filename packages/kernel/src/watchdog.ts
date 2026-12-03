@@ -3,6 +3,7 @@ import type { ExecutionDb } from "./db/database.ts";
 import { tasks } from "./db/schema.ts";
 import { releaseLeases } from "./lease.ts";
 import { recordLeaseEvent } from "./lease-events.ts";
+import { createSweeper, type Sweeper } from "./sweeper.ts";
 
 export interface WatchdogOptions {
   db: ExecutionDb;
@@ -12,44 +13,15 @@ export interface WatchdogOptions {
   onError?: (error: unknown) => void;
 }
 
-export interface Watchdog {
-  start(): void;
-  // Stops sweeping and waits for a sweep in progress to finish.
-  stop(): Promise<void>;
-}
+export type Watchdog = Sweeper;
 
 // Runs apart from the executors, so a lease still runs out when every holder is gone.
 export function createWatchdog(options: WatchdogOptions): Watchdog {
-  const scanIntervalMs = options.scanIntervalMs ?? 1000;
-  const onError = options.onError ?? ((error: unknown) => console.error(error));
-  let running = false;
-  let timer: NodeJS.Timeout | undefined;
-  let sweeping = Promise.resolve();
-  const sweep = () => {
-    sweeping = (async () => {
-      try {
-        await expireLeases(options.db);
-      } catch (error) {
-        onError(error);
-      }
-      if (running) {
-        timer = setTimeout(sweep, scanIntervalMs);
-      }
-    })();
-  };
-  return {
-    start() {
-      if (!running) {
-        running = true;
-        timer = setTimeout(sweep, scanIntervalMs);
-      }
-    },
-    async stop() {
-      running = false;
-      clearTimeout(timer);
-      await sweeping;
-    },
-  };
+  return createSweeper(
+    () => expireLeases(options.db),
+    options.scanIntervalMs ?? 1000,
+    options.onError,
+  );
 }
 
 export interface ExpiredLease {

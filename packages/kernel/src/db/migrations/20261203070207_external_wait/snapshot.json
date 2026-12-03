@@ -1,0 +1,115 @@
+{
+  "type": "diff",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "b942c76d-258a-43df-bf0e-5282af3e11ac",
+  "prevIds": ["596b422d-01ff-4264-9fac-0abf2e94fe71", "08ced43e-c98e-4470-a60b-7a61e563d34b"],
+  "footprints": [
+    {
+      "statementType": "add_column",
+      "statementTarget": ["column", "public", "tasks", "external_wait_since"],
+      "writes": [
+        "s|col|public.tasks.external_wait_since",
+        "n|col|public.tasks.external_wait_since",
+        "e|col|public.tasks.external_wait_since"
+      ],
+      "reads": ["n|tbl|public.tasks", "n|sch|public"]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": ["column", "public", "tasks", "external_waits"],
+      "writes": [
+        "s|col|public.tasks.external_waits",
+        "n|col|public.tasks.external_waits",
+        "e|col|public.tasks.external_waits"
+      ],
+      "reads": ["n|tbl|public.tasks", "n|sch|public"]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": ["column", "public", "tasks", "next_probe_at"],
+      "writes": [
+        "s|col|public.tasks.next_probe_at",
+        "n|col|public.tasks.next_probe_at",
+        "e|col|public.tasks.next_probe_at"
+      ],
+      "reads": ["n|tbl|public.tasks", "n|sch|public"]
+    },
+    {
+      "statementType": "add_check",
+      "statementTarget": ["table", "public", "tasks"],
+      "writes": [
+        "s|ck|public.tasks.tasks_next_probe_iff_waiting_external",
+        "n|ck|public.tasks.tasks_next_probe_iff_waiting_external",
+        "e|ck|public.tasks.tasks_next_probe_iff_waiting_external",
+        "n|con|public.tasks.tasks_next_probe_iff_waiting_external"
+      ],
+      "reads": [
+        "n|tbl|public.tasks",
+        "n|sch|public",
+        "n|col|public.tasks.state",
+        "n|col|public.tasks.next_probe_at"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "tasks",
+        "name": "external_wait_since",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "tasks",
+        "name": "external_waits",
+        "type": "integer",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "0",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "tasks",
+        "name": "next_probe_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "tasks",
+        "name": "tasks_next_probe_iff_waiting_external",
+        "value": "(\"state\" = 'WAITING_EXTERNAL') = (\"next_probe_at\" IS NOT NULL)",
+        "entityType": "checks"
+      }
+    }
+  ]
+}

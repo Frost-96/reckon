@@ -22,13 +22,17 @@ import { connectToStack } from "./stack-environment.ts";
 // --watch-stream follows the task's event stream as the customer's client would and reports the
 // drafts it showed; the run then passes only if the view ended as the written conversation.
 // --arm picks how the run recovers (default call_checkpoint).
+// --clock-rate k runs business time k times real time from the run's start (ADR 0002), for the
+// executors and the business mock alike, e.g. --unavailable writes:10800000 --clock-rate 360 for
+// 3 hours of unavailability in 30 s. Leases stay on real time.
 // --fee-check off turns the business mock's fee check off (ADR 0006): with it off, a recheck is
 // the only defence against a return fee changed during a fault (the scenario's
 // businessChangesDuringFault, made once the first planned fault has fired).
 
 const usage = `Usage: pnpm scenario <scenario.json> [--arm <arm>] [--fault <point>[:<target>]]...
   [--unavailable <scope>:<durationMs>] [--response-delay <scope>:<delayMs>:<durationMs>]
-  [--drop-connection-after-commit <endpoint>]... [--fee-check on|off] [--watch-stream]
+  [--drop-connection-after-commit <endpoint>]... [--fee-check on|off] [--clock-rate <k>]
+  [--watch-stream]
 Arms: ${arms.join(", ")}
 Fault points: ${faultPointNames.join(", ")}
 Scopes: reads, writes, all
@@ -49,6 +53,7 @@ function parseCommandLine() {
       "response-delay": { type: "string" },
       "drop-connection-after-commit": { type: "string", multiple: true, default: [] },
       "fee-check": { type: "string" },
+      "clock-rate": { type: "string" },
       "watch-stream": { type: "boolean", default: false },
     },
   });
@@ -76,6 +81,11 @@ const arm = parsedArm.success ? parsedArm.data : fail(`Unknown arm ${args.values
 const feeCheck = args.values["fee-check"];
 if (feeCheck !== undefined && feeCheck !== "on" && feeCheck !== "off") {
   fail(`--fee-check takes on or off, not ${feeCheck}.`);
+}
+const clockRateFlag = args.values["clock-rate"];
+const clockRate = clockRateFlag === undefined ? undefined : Number(clockRateFlag);
+if (clockRate !== undefined && !(clockRate >= 1)) {
+  fail(`--clock-rate takes a number of at least 1, not ${clockRateFlag}.`);
 }
 
 // Each flag is colon-separated numbers after the scope.
@@ -135,6 +145,7 @@ try {
     watchStream: args.values["watch-stream"],
     ...(feeCheck === undefined ? {} : { checkFee: feeCheck === "on" }),
     ...(arm === undefined ? {} : { arm }),
+    ...(clockRate === undefined ? {} : { clockRate }),
   });
   console.log(JSON.stringify(result, null, 2));
   process.exitCode = result.passed ? 0 : 1;

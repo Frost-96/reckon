@@ -2,7 +2,7 @@ import { and, eq } from "drizzle-orm";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { findAftersales, toReturnShipmentView } from "./aftersales.ts";
-import type { MockConfig } from "./config.ts";
+import { businessTime, type MockConfig } from "./config.ts";
 import type { BusinessDb, BusinessTx } from "./db/database.ts";
 import { aftersalesOrders, orders, returnShipments } from "./db/schema.ts";
 import { businessRejection, parseRequest, timestamp } from "./errors.ts";
@@ -100,7 +100,7 @@ export function registerWriteRoutes(app: FastifyInstance, db: BusinessDb, now: (
       db,
       { endpoint: "create_aftersales", key: idempotencyKeyOf(request), parameters },
       async (tx, config) => {
-        await checkCreateAftersales(tx, input, config, now());
+        await checkCreateAftersales(tx, input, config, businessTime(config, now));
         const id = deriveDocumentId("AS", config.scenarioSeed, input.clientRef);
         await tx.insert(aftersalesOrders).values({
           id,

@@ -4,6 +4,7 @@ import {
   createRun,
   type DispositionKind,
   type ExecutionDb,
+  type ExternalWaitInput,
   getHandoff,
   type HandoffInfo,
   listRechecks,
@@ -15,7 +16,7 @@ import {
   type WriteIntent,
   type WriteIntentState,
 } from "@reckon/kernel";
-import { canonicalJson } from "@reckon/shared";
+import { canonicalJson, realDuration, startLogicalClock } from "@reckon/shared";
 import {
   type AssertionResult,
   type BusinessReader,
@@ -65,6 +66,13 @@ export interface RunOptions {
   checkFee?: boolean;
   // The kernel's default unless given; the same for every arm of an experiment.
   retryPolicy?: RetryPolicyInput;
+  // How a task waits for a business service unavailable past the retry policy: the kernel's
+  // default (probes backing off from 1 minute, at most 6 hours) unless given.
+  externalWait?: ExternalWaitInput;
+  // k of the run's logical clock (ADR 0002), shared by its executors and the business service:
+  // business time runs k times real time from the run's start, so hours of unavailability pass
+  // in minutes. 1 (the wall clock) unless given; leases stay on real time either way.
+  clockRate?: number;
   // Follow the task's event stream as the customer's client would, and judge what it showed.
   watchStream?: boolean;
 }
@@ -138,8 +146,12 @@ export async function runScenario(
     seed: scenario.seed,
     fixture: businessFixture(scenario.business, now()),
   });
-  if (options.checkFee !== undefined) {
-    await configureBusinessMock(environment.businessMockUrl, { checkFee: options.checkFee });
+  const clock = options.clockRate === undefined ? undefined : startLogicalClock(options.clockRate);
+  if (options.checkFee !== undefined || clock !== undefined) {
+    await configureBusinessMock(environment.businessMockUrl, {
+      ...(options.checkFee === undefined ? {} : { checkFee: options.checkFee }),
+      ...(clock === undefined ? {} : { clock }),
+    });
   }
   const businessFaults = options.businessFaults ?? {};
   const businessService = await applyBusinessFaults(environment.businessMockUrl, businessFaults);
@@ -151,6 +163,8 @@ export async function runScenario(
       businessService,
       ...(options.arm === undefined ? {} : { arm: options.arm }),
       ...(options.retryPolicy === undefined ? {} : { retryPolicy: options.retryPolicy }),
+      ...(options.externalWait === undefined ? {} : { externalWait: options.externalWait }),
+      ...(clock === undefined ? {} : { clock }),
     },
   });
   const changes = changeBusinessDuringFault(
@@ -168,6 +182,8 @@ export async function runScenario(
       runId: run.id,
       pollIntervalMs: environment.pollIntervalMs ?? 100,
       turnTimeoutMs: environment.turnTimeoutMs ?? 60_000,
+      // A turn waiting for the business service may wait this much longer, in real time.
+      externalWaitMs: realDuration(run.config.clock, run.config.externalWait.maxWaitMs),
       ...(options.watchStream === true
         ? {
             onTaskCreated: async (taskId: string) => {

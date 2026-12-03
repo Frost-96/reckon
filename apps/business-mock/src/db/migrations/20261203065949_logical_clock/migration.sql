@@ -1,0 +1,1 @@
+ALTER TABLE "mock_config" ADD COLUMN "clock" jsonb;

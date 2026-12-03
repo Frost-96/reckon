@@ -1,7 +1,14 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import { and, eq, sql } from "drizzle-orm";
 import type { FastifyInstance, FastifyRequest } from "fastify";
-import { type FaultWindow, openFaultWindow, readMockConfig, type WriteEndpoint } from "./config.ts";
+import {
+  businessTime,
+  type FaultWindow,
+  type MockConfig,
+  openFaultWindow,
+  readMockConfig,
+  type WriteEndpoint,
+} from "./config.ts";
 import type { BusinessDb, BusinessTx } from "./db/database.ts";
 import { type faultScopes, mockConfig } from "./db/schema.ts";
 import type { WindowFaultMode } from "./settings.ts";
@@ -27,11 +34,16 @@ function inScope(scope: FaultScope, kind: RequestKind): boolean {
 // Registers the fault modes ahead of every route, so a refusal comes before any processing.
 export function registerFaults(app: FastifyInstance, db: BusinessDb, now: () => Date): void {
   // Whether the window of `mode` covers a request of `kind` arriving now; opens it if due.
-  async function hits(mode: WindowFaultMode, window: FaultWindow | null, kind: RequestKind) {
+  async function hits(
+    config: MockConfig,
+    mode: WindowFaultMode,
+    window: FaultWindow | null,
+    kind: RequestKind,
+  ) {
     if (window === null || !inScope(window.scope, kind)) {
       return false;
     }
-    const arrival = now();
+    const arrival = businessTime(config, now);
     const openedAt = window.openedAt ?? (await openFaultWindow(db, mode, arrival));
     return arrival.getTime() < openedAt.getTime() + window.durationMs;
   }
@@ -43,11 +55,12 @@ export function registerFaults(app: FastifyInstance, db: BusinessDb, now: () => 
     if (kind === undefined) {
       return;
     }
-    const { unavailability, responseDelay } = await readMockConfig(db);
-    if (responseDelay !== null && (await hits("responseDelay", responseDelay, kind))) {
+    const config = await readMockConfig(db);
+    const { unavailability, responseDelay } = config;
+    if (responseDelay !== null && (await hits(config, "responseDelay", responseDelay, kind))) {
       responseDelays.set(request, responseDelay.delayMs);
     }
-    if (await hits("unavailability", unavailability, kind)) {
+    if (await hits(config, "unavailability", unavailability, kind)) {
       // Turned away before processing: nothing was committed and no idempotency key was taken.
       return reply.code(503).send({
         error: {

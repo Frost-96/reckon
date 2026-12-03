@@ -13,7 +13,6 @@ import {
   postCustomerMessage,
   readStepLog,
   type ScriptedStep,
-  ServiceUnavailableError,
 } from "./index.ts";
 import { type ExecutionTestDatabase, startExecutionTestDatabase } from "./testing.ts";
 
@@ -120,17 +119,15 @@ test("a read the business service turns away is retried after backing off, and t
   ]);
 });
 
-test("a read still not answered at its last attempt fails the turn, and nothing of the call is logged", async () => {
+test("a read still not answered at its last attempt leaves the turn waiting for the service, and nothing of the call is logged", async () => {
   const { arrivals, businessPackage } = stockService(["unavailable", "silent", "unavailable"]);
 
   const { taskId, turn } = await runTurnWith(businessPackage, [lookUpA, { content: "Never." }]);
 
-  await expect(turn).rejects.toThrow(ServiceUnavailableError);
-  await expect(turn).rejects.toMatchObject({ target: "look_up_stock", attempts: 3 });
+  expect(await turn).toEqual({ taskId, result: "waiting_external" });
   expect(arrivals).toHaveLength(3);
   expect((await readStepLog(db, taskId)).map((step) => step.kind)).toEqual(["model"]);
-  // Left for its lease to run out, as after a crash.
-  expect(await getTask(db, taskId)).toMatchObject({ state: "RUNNING" });
+  expect(await getTask(db, taskId)).toMatchObject({ state: "WAITING_EXTERNAL", owner: null });
 });
 
 test("a read that does not answer within the timeout is abandoned and made again", async () => {

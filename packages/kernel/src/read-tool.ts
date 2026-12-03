@@ -1,3 +1,4 @@
+import type { BusinessClock } from "./business-clock.ts";
 import type { ReadToolDeclaration, ServiceUnavailable, ToolOutcome } from "./business-package.ts";
 import type { Lease } from "./lease.ts";
 import { backOff, type RetryPolicy, ServiceUnavailableError } from "./retry.ts";
@@ -7,6 +8,8 @@ export interface ReadContext {
   // Aborted when the lease is lost.
   signal: AbortSignal;
   retryPolicy: RetryPolicy;
+  // Business time, which backoffs count (ADR 0002).
+  clock: BusinessClock;
 }
 
 // The attempt was abandoned at the retry policy's timeout.
@@ -31,7 +34,7 @@ export async function runReadTool(
     if (attempt >= retryPolicy.maxAttempts) {
       throw new ServiceUnavailableError(tool.name, attempt, outcome.error);
     }
-    await backOff(retryPolicy, attempt, context.signal);
+    await backOff(context, attempt);
   }
 }
 

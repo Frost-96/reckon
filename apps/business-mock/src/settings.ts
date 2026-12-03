@@ -1,3 +1,4 @@
+import { logicalClockSchema } from "@reckon/shared";
 import { z } from "zod";
 import { faultScopes, idempotencyModes, writeEndpoints } from "./db/schema.ts";
 import { timestamp } from "./errors.ts";
@@ -46,6 +47,9 @@ const switches = {
   checkFee: z.boolean(),
   // Non-atomic processing time during which the idempotency key is in flight.
   processingDelayMs: z.int().nonnegative(),
+  // The run's logical clock (ADR 0002): business time (fault windows, deadlines, the aftersales
+  // window) follows it. Null, the default, keeps business time on the wall clock.
+  clock: logicalClockSchema.nullable(),
 };
 
 const { unavailability, responseDelay, dropConnectionAfterCommit } = faultSettingsSchema.shape;

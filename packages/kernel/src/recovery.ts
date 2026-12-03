@@ -2,7 +2,13 @@ import { eq } from "drizzle-orm";
 import type { WriteOperationDeclaration } from "./business-package.ts";
 import { customerConfirmation } from "./confirmations.ts";
 import { tasks } from "./db/schema.ts";
-import { type HandoffContext, handOff, handoffReasonOf, leaseExpired } from "./handoff.ts";
+import {
+  type HandoffContext,
+  handOff,
+  handoffReasonOf,
+  leaseExpired,
+  recoveryTrigger,
+} from "./handoff.ts";
 import { checkpoint } from "./lease.ts";
 import { recordLeaseEvent } from "./lease-events.ts";
 import { type RecheckContext, recheck, rechecksOnRecovery } from "./recheck.ts";
@@ -28,7 +34,7 @@ export type Recovery =
   // hands off after any failure.
   | { handedOff: true };
 
-// Runs after a takeover, once the turn's progress has been rebuilt from the step log. The
+// Runs after a takeover or a wait for an external service, once the turn's progress has been rebuilt from the step log. The
 // spec's order is rebuild, verify writes whose outcome is unknown, recheck volatile reads;
 // those two belong between the rebuilt and resumed events. Until resumed is checkpointed the
 // task still needs recovery, so a holder dropped halfway leaves it to the next one.
@@ -69,7 +75,7 @@ export async function recover(
     const verified = await verifyWriteIntent(context, operationOf(context.tools, intent), intent);
     if (verified.state === "HANDOFF") {
       const reason = handoffReasonOf(verified);
-      await checkpoint(db, lease, (tx) => handOff(tx, context, reason, leaseExpired));
+      await checkpoint(db, lease, (tx) => handOff(tx, context, reason, recoveryTrigger(lease)));
       return { handedOff: true };
     }
   }

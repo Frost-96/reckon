@@ -1,10 +1,11 @@
+import { logicalClockSchema } from "@reckon/shared";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
 import type { ExecutionDb, ExecutionQueries } from "./db/database.ts";
 import { runs } from "./db/schema.ts";
 import type { ModelForTask } from "./executor.ts";
 import { plannedFaultSchema } from "./fault-points.ts";
-import { retryPolicySchema } from "./retry.ts";
+import { externalWaitSchema, retryPolicySchema } from "./retry.ts";
 import { createTurnScriptedModel } from "./scripted-model.ts";
 
 const scriptedToolCall = z
@@ -58,8 +59,18 @@ export const runConfigSchema = z
     faultPlan: z.array(plannedFaultSchema).default([]),
     // For a business service that is briefly unavailable; the same for every arm.
     retryPolicy: retryPolicySchema.prefault({}),
+    // For a business service that stays unavailable past the retry policy; the same for every arm.
+    externalWait: externalWaitSchema.prefault({}),
     // The same for every arm unless a run sets its own.
     executionBudget: executionBudgetSchema.prefault({}),
+    // Business time of the run's tasks (ADR 0002), shared with the business service: absent, it
+    // is the wall clock; a faster one compresses hours of unavailability into minutes.
+    clock: logicalClockSchema.optional(),
+    // A task left waiting for its customer this long in business time is closed (闲置超时).
+    idleTimeoutMs: z
+      .int()
+      .positive()
+      .default(24 * 60 * 60_000),
     // The only setting that differs between the arms of an experiment: its runs share the
     // model, prompt, tools, retry policy and execution budget (story 53).
     arm: z.enum(arms).default("call_checkpoint"),

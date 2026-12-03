@@ -66,6 +66,7 @@ test.each(arms)(
       idempotencyMode: "key",
       checkFee: true,
       processingDelayMs: 0,
+      clock: null,
       unavailability: { scope: "writes", durationMs: 250 },
       responseDelay: null,
       dropConnectionAfterCommit: [],

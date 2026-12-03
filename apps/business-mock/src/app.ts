@@ -2,6 +2,7 @@ import Fastify, { type FastifyInstance } from "fastify";
 import type pg from "pg";
 import { registerAdminRoutes } from "./admin.ts";
 import { findAftersales } from "./aftersales.ts";
+import { businessTime, readMockConfig } from "./config.ts";
 import { connectBusinessDb } from "./db/database.ts";
 import { Rejection } from "./errors.ts";
 import { registerFaults } from "./faults.ts";
@@ -12,7 +13,7 @@ export interface AppOptions {
   pool: pg.Pool;
   // The admin interface exists only in the experiment environment.
   adminEnabled?: boolean;
-  // Business "now", used for the aftersales window; the logical clock plugs in here.
+  // The real time; business time is the logical clock the run configures (ADR 0002) read at it.
   now?: () => Date;
 }
 
@@ -64,7 +65,8 @@ export function buildApp({
     "/customers/:customerId/orders/:orderId/aftersales-rules",
     async (request) => {
       const { customerId, orderId } = request.params;
-      return (await findAftersalesRules(db, customerId, orderId, now())) ?? orderNotFound();
+      const at = businessTime(await readMockConfig(db), now);
+      return (await findAftersalesRules(db, customerId, orderId, at)) ?? orderNotFound();
     },
   );
 

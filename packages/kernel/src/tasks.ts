@@ -17,7 +17,9 @@ export type MessagePayload =
   // Agent: the normalized parameters the customer is asked to confirm.
   | { kind: "confirmation_request"; tool: string; parameters: unknown }
   // Customer: confirms the request shown in the agent message with this seq.
-  | { kind: "confirmation"; seq: number; tool: string; parameters: unknown };
+  | { kind: "confirmation"; seq: number; tool: string; parameters: unknown }
+  // Agent (the kernel, not the model): the turn waits for an external service to come back.
+  | { kind: "waiting_external" };
 
 export interface UserVisibleMessage {
   taskId: string;
