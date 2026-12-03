@@ -1,6 +1,6 @@
 import { and, asc, eq, gt, inArray, sql } from "drizzle-orm";
 import type { ExecutionDb, ExecutionTx } from "./db/database.ts";
-import { tasks } from "./db/schema.ts";
+import { leaseEvents, tasks } from "./db/schema.ts";
 import { recordLeaseEvent } from "./lease-events.ts";
 
 export interface Lease {
@@ -13,6 +13,9 @@ export interface Lease {
   // The previous holder's lease ran out, or the task waited for an external service: this holder
   // recovers the task before going on.
   needsRecovery: boolean;
+  // What the recovery follows: the previous lease running out (also when that holder was
+  // serving a probe), or the wait; null when no recovery is needed.
+  recoveringFrom: "lease_expired" | "external_wait" | null;
   // When the turn first went to wait for an external service (business time), and how often it
   // did; null and 0 while it has not.
   externalWaitSince: Date | null;
@@ -69,6 +72,20 @@ export async function claimTask(
       kind: "claimed",
       owner,
     });
+    let recoveringFrom: Lease["recoveringFrom"] = null;
+    if (claimed.needsRecovery) {
+      const [expired] = await tx
+        .select({ version: leaseEvents.version })
+        .from(leaseEvents)
+        .where(
+          and(
+            eq(leaseEvents.taskId, claimed.id),
+            eq(leaseEvents.version, claimed.version - 1),
+            eq(leaseEvents.kind, "expired"),
+          ),
+        );
+      recoveringFrom = expired === undefined ? "external_wait" : "lease_expired";
+    }
     return {
       taskId: claimed.id,
       customerId: claimed.customerId,
@@ -77,6 +94,7 @@ export async function claimTask(
       owner,
       version: claimed.version,
       needsRecovery: claimed.needsRecovery,
+      recoveringFrom,
       externalWaitSince: claimed.externalWaitSince,
       externalWaits: claimed.externalWaits,
     };

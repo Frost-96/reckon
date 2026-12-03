@@ -11,13 +11,18 @@ import {
   type ExecutorOptions,
   getHandoff,
   getTask,
+  listRechecks,
   listUserVisibleMessages,
   postCustomerMessage,
   readStepLog,
   type ScriptedStep,
   wakeDueTasks,
 } from "./index.ts";
-import { type ExecutionTestDatabase, startExecutionTestDatabase } from "./testing.ts";
+import {
+  type ExecutionTestDatabase,
+  startExecutionTestDatabase,
+  sweepUntilExpired,
+} from "./testing.ts";
 
 // Long unavailability (长时间不可用): once the retry policy runs out, the task waits for the
 // external service without holding an executor, and the customer is told once.
@@ -34,8 +39,9 @@ afterAll(async () => {
   await database.close();
 });
 
-// A domain-neutral stock service that is down until the test brings it back.
-function stockService() {
+// A domain-neutral stock service that is down until the test brings it back; while down it still
+// answers for the items in `alwaysUp`.
+function stockService(alwaysUp: string[] = []) {
   const service = { up: false, lookups: 0 };
   const businessPackage: BusinessPackage = {
     systemPrompt: "You answer stock questions.",
@@ -48,7 +54,7 @@ function stockService() {
         volatility: "volatile",
         async run({ sku }) {
           service.lookups += 1;
-          return service.up
+          return service.up || alwaysUp.includes(sku)
             ? { ok: true, value: { sku, units: 3 } }
             : { status: "unavailable", error: { code: "SERVICE_UNAVAILABLE", message: "later" } };
         },
@@ -216,4 +222,86 @@ test("a task still unable to reach the service when its longest wait is up goes 
     (message) => message.payload?.kind === "waiting_external",
   );
   expect(notices).toHaveLength(1);
+});
+
+test("a task coming back from the wait rechecks its volatile reads before going on", async () => {
+  // B's lookup goes through; A's is turned away until the service is back.
+  const { service, businessPackage } = stockService(["B"]);
+  const taskId = await taskAsking();
+  const lookUpB: ScriptedStep = {
+    toolCalls: [{ name: "look_up_stock", arguments: { sku: "B" } }],
+  };
+  const { executor } = executorFor(businessPackage, [lookUpB, lookUpA, { content: "3 of each." }], {
+    externalWait: quickProbes,
+  });
+
+  await executor.runOnce();
+  const rechecksWhileWaiting = await listRechecks(db, taskId);
+  service.up = true;
+  await sleep(Math.max(0, await nextProbeIn(taskId)) + 5);
+  await wakeDueTasks(db);
+  const resumed = await executor.runOnce();
+
+  expect(rechecksWhileWaiting).toEqual([]);
+  expect(resumed?.result).toBe("waiting_user");
+  expect(await listRechecks(db, taskId)).toMatchObject([
+    { turn: 1, reads: [{ tool: "look_up_stock", changed: false }], disposition: "continue" },
+  ]);
+});
+
+test("when the executor serving a probe dies, the next holder's recovery names the lease running out as its trigger, not the wait", async () => {
+  // B's stock changes while the task waits, and the first recheck of it crashes its executor.
+  const stock: Record<string, number> = { B: 3 };
+  let bLookups = 0;
+  let aUp = false;
+  const businessPackage: BusinessPackage = {
+    systemPrompt: "You answer stock questions.",
+    tools: [
+      defineReadTool({
+        kind: "read",
+        name: "look_up_stock",
+        description: "Current stock of one item",
+        parameters: z.object({ sku: z.string() }),
+        volatility: "volatile",
+        async run({ sku }) {
+          if (sku === "A" && !aUp) {
+            return { status: "unavailable", error: { code: "SERVICE_UNAVAILABLE", message: "x" } };
+          }
+          if (sku === "B" && ++bLookups === 2) {
+            throw new Error("executor dropped during the probe");
+          }
+          return { ok: true, value: { sku, units: stock[sku] ?? 0 } };
+        },
+      }),
+    ],
+    assess: () => ({ kind: "handoff", reason: { code: "STOCK_CHANGED", message: "B changed" } }),
+  };
+  const taskId = await taskAsking();
+  const script: ScriptedStep[] = [
+    { toolCalls: [{ name: "look_up_stock", arguments: { sku: "B" } }] },
+    lookUpA,
+    { content: "Done." },
+  ];
+  const options = {
+    externalWait: quickProbes,
+    leaseSeconds: 0.3,
+    heartbeatIntervalMs: 100,
+    onError: () => {},
+  };
+  const first = executorFor(businessPackage, script, options).executor;
+  await first.runOnce();
+  stock.B = 1;
+  aUp = true;
+  await sleep(Math.max(0, await nextProbeIn(taskId)) + 5);
+  await wakeDueTasks(db);
+  await expect(first.runOnce()).rejects.toThrow("executor dropped during the probe");
+  await sweepUntilExpired(db, taskId);
+
+  const second = executorFor(businessPackage, script, { ...options, owner: "executor-2" });
+  expect((await second.executor.runOnce())?.result).toBe("handed_off");
+
+  expect((await getHandoff(db, taskId))?.info).toMatchObject({
+    reason: "RECHECK_HANDOFF",
+    trigger: "LEASE_EXPIRED",
+  });
 });

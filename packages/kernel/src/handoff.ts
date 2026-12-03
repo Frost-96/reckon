@@ -54,7 +54,7 @@ export function handoffReasonOf(intent: WriteIntent): string {
 // The failure a recovery follows: the previous holder's lease ran out, or the turn waited for an
 // external service that stayed unavailable through the retry policy.
 export function recoveryTrigger(lease: Lease): string {
-  return lease.externalWaitSince === null ? leaseExpired : retriesExhausted;
+  return lease.recoveringFrom === "external_wait" ? retriesExhausted : leaseExpired;
 }
 
 // The business package's handoff hook, or the kernel's domain-neutral suggestion.

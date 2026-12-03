@@ -1,3 +1,4 @@
+import { startLogicalClock } from "@reckon/shared";
 import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
 import { type BusinessMockUnderTest, inMinutes, startBusinessMock } from "./test-support.ts";
 
@@ -129,9 +130,10 @@ test("an unavailability window over all routes refuses reads too, while health a
   });
 });
 
-// ADR 0002: business time runs on the logical clock the run configures, T0 + (now − R0) × k.
+// ADR 0002: business time runs on the logical clock the run configures, T0 + (now − R0) × k,
+// here starting at the test's clock.
 function logicalClock(rate: number) {
-  return { rate, realStart: clock.toISOString(), logicalStart: clock.toISOString() };
+  return startLogicalClock(rate, clock);
 }
 
 test("under a logical clock an unavailability window of hours closes after as many real seconds", async () => {

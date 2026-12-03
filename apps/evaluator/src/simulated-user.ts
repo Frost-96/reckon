@@ -49,7 +49,7 @@ export async function converse(
   let reply: Reply = { content: opening ?? "" };
   while (!("end" in reply)) {
     const { turn } = await api.postMessage(task.id, reply.content, reply.confirms);
-    const state = await waitForTurnEnd(api, task.id, options);
+    const state = await waitForTurnEnd(api, task.id, turn, options);
     if (state === undefined) {
       return ended(api, task.id, "turn_timeout");
     }
@@ -103,27 +103,36 @@ function respond(user: SimulatedUser, message: MessageView, followUps: string[])
 
 // The task's state once the agent stops working on the turn; undefined on timeout. A turn
 // waiting for an external service is still being worked on, for as long as the run lets it wait.
+// The wait is known by the notice the turn's customer was sent, which a poll cannot miss the way
+// it can miss a short spell of WAITING_EXTERNAL.
 async function waitForTurnEnd(
   api: TaskApi,
   taskId: string,
+  turn: number,
   options: ConversationOptions,
 ): Promise<TaskState | undefined> {
   let deadline = Date.now() + options.turnTimeoutMs;
-  let waitedExternal = false;
+  let waitAllowed = false;
   for (;;) {
     const { state } = await api.getTask(taskId);
-    if (state === "WAITING_EXTERNAL" && !waitedExternal) {
-      waitedExternal = true;
-      deadline += options.externalWaitMs;
-    }
     if (state !== "READY" && state !== "RUNNING" && state !== "WAITING_EXTERNAL") {
       return state;
     }
     if (Date.now() >= deadline) {
-      return undefined;
+      if (waitAllowed || !(await toldOfWait(api, taskId, turn))) {
+        return undefined;
+      }
+      waitAllowed = true;
+      deadline += options.externalWaitMs;
     }
     await sleep(options.pollIntervalMs);
   }
+}
+
+async function toldOfWait(api: TaskApi, taskId: string, turn: number): Promise<boolean> {
+  return (await api.listMessages(taskId)).some(
+    (message) => message.turn === turn && message.payload?.kind === "waiting_external",
+  );
 }
 
 async function ended(api: TaskApi, taskId: string, end: ConversationEnd): Promise<Conversation> {

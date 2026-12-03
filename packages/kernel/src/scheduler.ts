@@ -1,8 +1,8 @@
-import { type LogicalClock, logicalTime } from "@reckon/shared";
+import { logicalTime } from "@reckon/shared";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import type { ExecutionDb, ExecutionTx } from "./db/database.ts";
 import { runs, tasks } from "./db/schema.ts";
-import { runConfigSchema } from "./runs.ts";
+import { type RunConfig, runConfigSchema } from "./runs.ts";
 import { createSweeper, type Sweeper } from "./sweeper.ts";
 import type { TaskState } from "./tasks.ts";
 
@@ -49,19 +49,15 @@ const defaultIdleTimeoutMs = runConfigSchema.shape.idleTimeoutMs.parse(undefined
 
 interface ScheduledTask {
   id: string;
-  clock: LogicalClock | undefined;
-  idleTimeoutMs: number;
   nextProbeAt: Date | null;
   updatedAt: Date;
+  // The config of the task's run; undefined outside any run.
+  run: RunConfig | undefined;
 }
 
-// The tasks in `state` no one else holds right now, each with its run's clock and idle timeout,
-// locked until the end of the transaction.
-async function lockTasksIn(
-  tx: ExecutionTx,
-  state: TaskState,
-  idleTimeoutMs: number,
-): Promise<ScheduledTask[]> {
+// The tasks in `state` no one else holds right now, each with its run's config, locked until the
+// end of the transaction.
+async function lockTasksIn(tx: ExecutionTx, state: TaskState): Promise<ScheduledTask[]> {
   const rows = await tx
     .select({
       id: tasks.id,
@@ -73,14 +69,10 @@ async function lockTasksIn(
     .leftJoin(runs, eq(runs.id, tasks.runId))
     .where(eq(tasks.state, state))
     .for("update", { of: tasks, skipLocked: true });
-  return rows.map(({ config, ...task }) => {
-    const run = config === null ? undefined : runConfigSchema.parse(config);
-    return {
-      ...task,
-      clock: run?.clock,
-      idleTimeoutMs: run?.idleTimeoutMs ?? idleTimeoutMs,
-    };
-  });
+  return rows.map(({ config, ...task }) => ({
+    ...task,
+    run: config === null ? undefined : runConfigSchema.parse(config),
+  }));
 }
 
 // One sweep: every WAITING_EXTERNAL task whose next probe is due by its business clock goes back
@@ -88,12 +80,10 @@ async function lockTasksIn(
 export async function wakeDueTasks(db: ExecutionDb, options: SweepOptions = {}): Promise<string[]> {
   const now = options.now ?? (() => new Date());
   return db.transaction(async (tx) => {
-    const waiting = await lockTasksIn(tx, "WAITING_EXTERNAL", defaultIdleTimeoutMs);
-    const due = waiting
+    const due = (await lockTasksIn(tx, "WAITING_EXTERNAL"))
       .filter(
-        (task) =>
-          task.nextProbeAt !== null &&
-          task.nextProbeAt.getTime() <= logicalTime(task.clock, now()).getTime(),
+        ({ nextProbeAt, run }) =>
+          nextProbeAt !== null && nextProbeAt.getTime() <= logicalTime(run?.clock, now()).getTime(),
       )
       .map((task) => task.id);
     if (due.length > 0) {
@@ -113,20 +103,15 @@ export async function closeIdleTasks(
   options: SweepOptions = {},
 ): Promise<string[]> {
   const now = options.now ?? (() => new Date());
+  const idleTimeoutMs = options.idleTimeoutMs ?? defaultIdleTimeoutMs;
   return db.transaction(async (tx) => {
-    const waiting = await lockTasksIn(
-      tx,
-      "WAITING_USER",
-      options.idleTimeoutMs ?? defaultIdleTimeoutMs,
-    );
     // updatedAt is when the task began waiting for the customer, by the database clock: on the
     // same host as this process, so the logical clock reads it as it reads this process's time.
-    const idle = waiting
+    const idle = (await lockTasksIn(tx, "WAITING_USER"))
       .filter(
-        (task) =>
-          logicalTime(task.clock, now()).getTime() -
-            logicalTime(task.clock, task.updatedAt).getTime() >=
-          task.idleTimeoutMs,
+        ({ updatedAt, run }) =>
+          logicalTime(run?.clock, now()).getTime() - logicalTime(run?.clock, updatedAt).getTime() >=
+          (run?.idleTimeoutMs ?? idleTimeoutMs),
       )
       .map((task) => task.id);
     if (idle.length > 0) {

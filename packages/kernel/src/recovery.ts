@@ -34,9 +34,9 @@ export type Recovery =
   // hands off after any failure.
   | { handedOff: true };
 
-// Runs after a takeover or a wait for an external service, once the turn's progress has been rebuilt from the step log. The
-// spec's order is rebuild, verify writes whose outcome is unknown, recheck volatile reads;
-// those two belong between the rebuilt and resumed events. Until resumed is checkpointed the
+// Runs after a takeover or a wait for an external service, once the turn's progress has been
+// rebuilt from the step log. The spec's order is rebuild, verify writes whose outcome is unknown,
+// recheck volatile reads; those two belong between the rebuilt and resumed events. Until resumed is checkpointed the
 // task still needs recovery, so a holder dropped halfway leaves it to the next one.
 //
 // Under turn_rerun (arm A) the rebuild keeps only what outlives a turn: the conversation so far,
