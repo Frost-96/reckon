@@ -25,6 +25,7 @@ import { parseRequest, Rejection, timestamp } from "./errors.ts";
 import type { LateCommits } from "./faults.ts";
 import { readPolicy } from "./orders.ts";
 import { configPatchSchema, type UnavailabilitySetting } from "./settings.ts";
+import type { WriteRequestLog } from "./write-requests.ts";
 
 const fixtureSchema = z.object({
   policy: z.object({
@@ -73,8 +74,15 @@ function patchedWindow<Setting extends UnavailabilitySetting>(
   return patch === undefined ? current : patch && { ...patch, openedAt: null };
 }
 
-export function registerAdminRoutes(app: FastifyInstance, db: BusinessDb, late: LateCommits): void {
+export function registerAdminRoutes(
+  app: FastifyInstance,
+  db: BusinessDb,
+  late: LateCommits,
+  writeRequests: WriteRequestLog,
+): void {
   app.get("/admin/held-writes", async () => late.held());
+
+  app.get("/admin/write-requests", async () => writeRequests.list());
 
   app.post("/admin/reset", async (request, reply) => {
     const { seed, fixture } = parseRequest(resetSchema, request.body);
@@ -105,6 +113,7 @@ export function registerAdminRoutes(app: FastifyInstance, db: BusinessDb, late: 
       }
       await writeMockConfig(tx, { ...defaultMockConfig, scenarioSeed: seed });
     });
+    writeRequests.clear();
     return reply.code(204).send();
   });
 

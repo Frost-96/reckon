@@ -38,6 +38,7 @@ import { type ModelUsageReport, reportModelUsage } from "./model-usage.ts";
 import { type FaultReport, reportFaults } from "./recovery-timings.ts";
 import { businessFixture, type OutcomeCategory, type Scenario } from "./scenario.ts";
 import { type Conversation, converse } from "./simulated-user.ts";
+import { reportStalls } from "./stall-report.ts";
 import { followTask, type TaskStream } from "./task-stream.ts";
 
 export interface ScenarioEnvironment {
@@ -170,7 +171,11 @@ export async function runScenario(
     scenario.expected.business,
     othersAftersalesIds(scenario),
   );
-  const faults = await reportFaults(environment.executionDb, run.id, faultPlan);
+  const stalls = await reportStalls(environment, run.id, conversation.taskId, faultPlan);
+  const faults = (await reportFaults(environment.executionDb, run.id, faultPlan)).map((fault) => {
+    const stall = stalls.get(fault.faultPoint);
+    return stall === undefined ? fault : { ...fault, stall };
+  });
   const businessFaultReports = await reportBusinessFaults(
     environment.businessMockUrl,
     businessFaults,
@@ -188,7 +193,7 @@ export async function runScenario(
     passed:
       achieved &&
       assertions.every((result) => result.passed) &&
-      faults.every((fault) => fault.fired) &&
+      faults.every((fault) => fault.fired && (fault.stall?.contained ?? true)) &&
       businessFaultReports.every((fault) => fault.hit) &&
       (handoff === null || handoff.consistent) &&
       (!changed || businessChanges.beforeTakeover) &&

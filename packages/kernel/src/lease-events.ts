@@ -1,4 +1,4 @@
-import { asc, eq } from "drizzle-orm";
+import { and, asc, eq, max } from "drizzle-orm";
 import type { ExecutionQueries } from "./db/database.ts";
 import { type leaseEventKinds, leaseEvents } from "./db/schema.ts";
 
@@ -31,4 +31,26 @@ export async function listLeaseEvents(db: ExecutionQueries, taskId: string): Pro
     .from(leaseEvents)
     .where(eq(leaseEvents.taskId, taskId))
     .orderBy(asc(leaseEvents.id));
+}
+
+export async function isTakenOver(
+  db: ExecutionQueries,
+  stalled: { taskId: string; owner: string },
+): Promise<boolean> {
+  const latestClaimVersion = (owner?: string) =>
+    db
+      .select({ version: max(leaseEvents.version) })
+      .from(leaseEvents)
+      .where(
+        and(
+          eq(leaseEvents.taskId, stalled.taskId),
+          eq(leaseEvents.kind, "claimed"),
+          owner === undefined ? undefined : eq(leaseEvents.owner, owner),
+        ),
+      );
+  const [[held], [latest]] = await Promise.all([
+    latestClaimVersion(stalled.owner),
+    latestClaimVersion(),
+  ]);
+  return held?.version != null && latest?.version != null && latest.version > held.version;
 }

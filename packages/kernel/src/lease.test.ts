@@ -6,6 +6,8 @@ import {
   type ExecutionDb,
   type ExecutorOptions,
   getTask,
+  isTakenOver,
+  listLeaseEvents,
   listUserVisibleMessages,
   postCustomerMessage,
   readStepLog,
@@ -125,6 +127,42 @@ test("a checkpoint under a version that has moved on is rejected as a whole", as
   expect(await listUserVisibleMessages(db, taskId)).toMatchObject([
     { role: "customer" },
     { role: "agent", content: "current reply" },
+  ]);
+});
+
+test("a stalled owner is taken over only once a peer has claimed the task after it, and its next checkpoint is recorded as fenced", async () => {
+  const taskId = await taskWithMessage(db, "hi");
+  const stalled = heldStep({ content: "stale reply" });
+  const stalledTurn = executor([stalled.step], {
+    leaseSeconds: 0.5,
+    heartbeatIntervalMs: 60_000,
+  }).runOnce();
+  await stalled.entered;
+  const stalledOwner = { taskId, owner: "executor-1" };
+  expect(await isTakenOver(db, stalledOwner)).toBe(false);
+
+  await sweepUntilExpired(db, taskId);
+  expect(await isTakenOver(db, stalledOwner)).toBe(false);
+
+  const peer = heldStep({ content: "peer reply" });
+  const peerTurn = executor([peer.step], { owner: "executor-2" }).runOnce();
+  await peer.entered;
+  expect(await isTakenOver(db, stalledOwner)).toBe(true);
+  expect(await isTakenOver(db, { taskId, owner: "executor-2" })).toBe(false);
+
+  stalled.release();
+  expect(await stalledTurn).toEqual({ taskId, result: "lease_lost" });
+  peer.release();
+  expect(await peerTurn).toEqual({ taskId, result: "waiting_user" });
+  expect(
+    (await listLeaseEvents(db, taskId)).map(({ kind, owner, version }) => [kind, owner, version]),
+  ).toEqual([
+    ["claimed", "executor-1", 1],
+    ["expired", "executor-1", 1],
+    ["claimed", "executor-2", 2],
+    ["rebuilt", "executor-2", 2],
+    ["resumed", "executor-2", 2],
+    ["fenced", "executor-1", 1],
   ]);
 });
 

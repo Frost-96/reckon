@@ -9,6 +9,7 @@ import { takeOneShotFault } from "./faults.ts";
 
 export interface WriteRequest {
   endpoint: WriteEndpoint;
+  clientRef: string;
   key: string | undefined;
   parameters: unknown;
   deadline: Date;
@@ -24,11 +25,13 @@ export interface WriteOutcome extends WriteResult {
   dropConnection: boolean;
 }
 
+export type PerformWrite = (tx: BusinessTx, config: MockConfig) => Promise<WriteResult>;
+
 export async function runWrite(
   db: BusinessDb,
   now: () => Date,
   request: WriteRequest,
-  perform: (tx: BusinessTx, config: MockConfig) => Promise<WriteResult>,
+  perform: PerformWrite,
 ): Promise<WriteOutcome> {
   const { endpoint, deadline } = request;
   return db.transaction(async (tx) => {

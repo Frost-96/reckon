@@ -9,6 +9,7 @@ import { InvalidScenarioError, loadScenario } from "./scenario.ts";
 import { connectToStack } from "./stack-environment.ts";
 
 const usage = `Usage: pnpm scenario <scenario.json> [--arm <arm>] [--fault <point>[:<target>]]...
+  [--stall <point>[:<target>]]...
   [--unavailable <scope>:<durationMs>] [--response-delay <scope>:<delayMs>:<durationMs>]
   [--drop-connection-after-commit <endpoint>]... [--late-commit <endpoint>]...
   [--idempotency key|none] [--fee-check on|off] [--clock-rate <k>] [--watch-stream]
@@ -28,6 +29,7 @@ function parseCommandLine() {
     options: {
       arm: { type: "string" },
       fault: { type: "string", multiple: true, default: [] },
+      stall: { type: "string", multiple: true, default: [] },
       unavailable: { type: "string" },
       "response-delay": { type: "string" },
       "drop-connection-after-commit": { type: "string", multiple: true, default: [] },
@@ -50,13 +52,17 @@ const [path, ...extra] = args.positionals;
 if (path === undefined || extra.length > 0) {
   fail("Give exactly one scenario file.");
 }
-const faultPlan: PlannedFault[] = args.values.fault.map((label) => {
+function plannedFault(label: string): PlannedFault {
   try {
     return parseFaultPointLabel(label);
   } catch {
     return fail(`Unknown fault point ${label}.`);
   }
-});
+}
+const faultPlan: PlannedFault[] = [
+  ...args.values.fault.map(plannedFault),
+  ...args.values.stall.map((label) => ({ ...plannedFault(label), effect: "stall" as const })),
+];
 const parsedArm = z.enum(arms).optional().safeParse(args.values.arm);
 const arm = parsedArm.success ? parsedArm.data : fail(`Unknown arm ${args.values.arm}.`);
 const feeCheck = args.values["fee-check"];

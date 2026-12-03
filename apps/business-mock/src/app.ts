@@ -7,6 +7,7 @@ import { connectBusinessDb } from "./db/database.ts";
 import { Rejection } from "./errors.ts";
 import { lateCommits, registerFaults } from "./faults.ts";
 import { findAftersalesRules, findOrders } from "./orders.ts";
+import { unloggedWriteRequests, writeRequestLog } from "./write-requests.ts";
 import { registerWriteRoutes } from "./writes.ts";
 
 export interface AppOptions {
@@ -86,10 +87,11 @@ export function buildApp({
     return found;
   });
 
-  registerWriteRoutes(app, db, now, late);
+  const writeRequests = adminEnabled ? writeRequestLog() : unloggedWriteRequests;
+  registerWriteRoutes(app, db, now, late, writeRequests);
 
   if (adminEnabled) {
-    registerAdminRoutes(app, db, late);
+    registerAdminRoutes(app, db, late, writeRequests);
   }
 
   return app;

@@ -1,4 +1,5 @@
 import type { AddressInfo } from "node:net";
+import { setTimeout as sleep } from "node:timers/promises";
 import { createAftersalesPackage } from "@reckon/aftersales";
 import { buildApp } from "@reckon/api";
 import { type BusinessMockUnderTest, startBusinessMock } from "@reckon/business-mock/test-support";
@@ -7,13 +8,18 @@ import {
   createExecutor,
   type ExecutionDb,
   type Executor,
+  type FaultPoint,
   faultPlanOfRun,
+  isTakenOver,
+  listWriteIntents,
   modelOfRun,
   recordExecutorStart,
 } from "@reckon/kernel";
+import { tasks } from "@reckon/kernel/schema";
 import { startExecutionTestDatabase } from "@reckon/kernel/testing";
 import { requireEnv } from "@reckon/shared";
 import { grantReadAccess } from "@reckon/shared/testing";
+import { and, eq, sql } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { connectBusinessReader } from "./business-assertions.ts";
@@ -62,6 +68,26 @@ async function listen(app: FastifyInstance): Promise<string> {
 
 class Dropped extends Error {}
 
+async function stallInProcess(db: ExecutionDb, point: FaultPoint, owner: string): Promise<void> {
+  const { taskId } = point;
+  const builtRequestDeadline =
+    "operationId" in point
+      ? (await listWriteIntents(db, taskId)).find(
+          (intent) => intent.operationId === point.operationId,
+        )?.deadline
+      : undefined;
+  await db
+    .update(tasks)
+    .set({ leaseUntil: sql`now()` })
+    .where(and(eq(tasks.id, taskId), eq(tasks.owner, owner)));
+  while (!(await isTakenOver(db, { taskId, owner }))) {
+    await sleep(20);
+  }
+  if (builtRequestDeadline != null) {
+    await sleep(Math.max(0, builtRequestDeadline.getTime() - Date.now() + 1));
+  }
+}
+
 async function startExecutor(
   executors: Executor[],
   db: ExecutionDb,
@@ -84,7 +110,11 @@ async function startExecutor(
     onFaultPoint: faultPlanOfRun({
       db,
       owner,
-      fire() {
+      async fire(point, fault) {
+        if (fault.effect === "stall") {
+          await stallInProcess(db, point, owner);
+          return;
+        }
         void executor.stop();
         void startExecutor(executors, db, host, businessPackage, generation + 1);
         throw new Dropped(`${owner} dropped itself`);

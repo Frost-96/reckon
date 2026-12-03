@@ -4,7 +4,7 @@ import { businessDuration, type LogicalClock, logicalTime, realDuration } from "
 export interface BusinessClock {
   now(): Date;
   afterReal(realMs: number, from?: Date): Date;
-  sleep(ms: number, signal: AbortSignal): Promise<void>;
+  sleep(ms: number, signal?: AbortSignal): Promise<void>;
   waitUntil(at: number, signal: AbortSignal): Promise<void>;
 }
 

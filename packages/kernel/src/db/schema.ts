@@ -33,7 +33,7 @@ export const taskStates = [
   "HANDED_OFF",
   "CLOSED",
 ] as const;
-export const leaseEventKinds = ["claimed", "expired", "rebuilt", "resumed"] as const;
+export const leaseEventKinds = ["claimed", "expired", "rebuilt", "resumed", "fenced"] as const;
 export const stepKinds = ["model", "tool"] as const;
 export const stepStatuses = ["ok", "error"] as const;
 export const messageRoles = ["customer", "agent"] as const;

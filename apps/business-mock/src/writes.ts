@@ -9,7 +9,13 @@ import { businessRejection, parseRequest, timestamp } from "./errors.ts";
 import type { LateCommits } from "./faults.ts";
 import { deriveDocumentId } from "./ids.ts";
 import { findOrders, readPolicy, returnDeadline } from "./orders.ts";
-import { runWrite, type WriteOutcome } from "./write-transaction.ts";
+import type { WriteRequestLog } from "./write-requests.ts";
+import {
+  type PerformWrite,
+  runWrite,
+  type WriteOutcome,
+  type WriteRequest,
+} from "./write-transaction.ts";
 
 const createAftersalesSchema = z
   .object({
@@ -95,16 +101,19 @@ export function registerWriteRoutes(
   db: BusinessDb,
   now: () => Date,
   late: LateCommits,
+  writeRequests: WriteRequestLog,
 ): void {
+  const write = (request: WriteRequest, perform: PerformWrite) =>
+    writeRequests.logged(request, () => runWrite(db, now, request, perform));
+
   app.post("/aftersales", async (request, reply) => {
     const input = parseRequest(createAftersalesSchema, request.body);
     await late.holdIfDue("create_aftersales", input.clientRef);
     const { deadline, ...parameters } = input;
-    const outcome = await runWrite(
-      db,
-      now,
+    const outcome = await write(
       {
         endpoint: "create_aftersales",
+        clientRef: input.clientRef,
         key: idempotencyKeyOf(request),
         parameters,
         deadline: new Date(deadline),
@@ -148,11 +157,10 @@ export function registerWriteRoutes(
       const input = parseRequest(createReturnShipmentSchema, request.body);
       await late.holdIfDue("create_return_shipment", input.clientRef);
       const { deadline, ...body } = input;
-      const outcome = await runWrite(
-        db,
-        now,
+      const outcome = await write(
         {
           endpoint: "create_return_shipment",
+          clientRef: input.clientRef,
           key: idempotencyKeyOf(request),
           parameters: { aftersalesId, ...body },
           deadline: new Date(deadline),

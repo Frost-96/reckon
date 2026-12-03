@@ -133,3 +133,33 @@ test("a planned fault point narrowed to one write operation fires only after tha
   expect(sent.map((write) => write.operation)).toEqual(["hold_room", "issue_voucher"]);
   expect((await listUserVisibleMessages(db, taskId)).at(-1)).toMatchObject({ content: "Booked." });
 });
+
+test("a planned stall reaches the hook with its effect, and the executor carries on once the hook returns", async () => {
+  const { sent, businessPackage } = bookingService();
+  const effects: [string, PlannedFault["effect"]][] = [];
+  const executor = createExecutor({
+    db,
+    owner: "executor-1",
+    businessPackage,
+    model: modelOfRun(db),
+    onFaultPoint: faultPlanOfRun({
+      db,
+      owner: "executor-1",
+      fire(point, fault) {
+        effects.push([point.name, fault.effect]);
+      },
+    }),
+  });
+  const { runId, taskId } = await confirmedBooking(
+    [{ point: "after_sent", target: "hold_room", effect: "stall" }],
+    executor,
+  );
+
+  expect(await executor.runOnce()).toEqual({ taskId, result: "waiting_user" });
+
+  expect(effects).toEqual([["after_sent", "stall"]]);
+  expect(await listFaultFirings(db, runId)).toMatchObject([
+    { faultPoint: "after_sent:hold_room", owner: "executor-1" },
+  ]);
+  expect(sent.map((write) => write.operation)).toEqual(["hold_room", "issue_voucher"]);
+});

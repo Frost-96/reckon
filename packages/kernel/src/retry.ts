@@ -47,7 +47,7 @@ export class ServiceUnavailableError extends Error {
 }
 
 export async function backOff(
-  context: { retryPolicy: RetryPolicy; clock: BusinessClock; signal: AbortSignal },
+  context: { retryPolicy: RetryPolicy; clock: BusinessClock; signal?: AbortSignal },
   failedAttempt: number,
 ): Promise<void> {
   const policy = context.retryPolicy;

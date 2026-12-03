@@ -121,6 +121,29 @@ const lateCommit = (operation: Operation, arm: Arm, idempotencyMode: Idempotency
   };
 };
 
+const stalledBeforeSending = (
+  operation: Operation,
+  idempotencyMode: IdempotencyMode,
+): SuiteRun => ({
+  name: `executor stalled before sending ${operation}, idempotency ${idempotencyMode}`,
+  scenario: "return-one-kettle",
+  options: {
+    idempotencyMode,
+    faultPlan: [{ point: "after_sent", target: operation, effect: "stall" }],
+  },
+  check: (result) => {
+    const stall = result.faults[0]?.stall;
+    return [
+      ...intentStates("CONFIRMED", "CONFIRMED")(result),
+      ...(stall?.fenced === true ? [] : ["the woken executor's checkpoint was not fenced"]),
+      ...(stall?.staleRequest === "DEADLINE_EXCEEDED"
+        ? []
+        : [`the request built before the stall ended ${stall?.staleRequest ?? "unsent"}`]),
+      ...(result.faults[0]?.containerRestartMs == null ? [] : ["the stalled container restarted"]),
+    ];
+  },
+});
+
 const brief = (name: string, businessFaults: BusinessFaults, arm: Arm): SuiteRun => ({
   name,
   scenario: "return-one-kettle",
@@ -235,6 +258,9 @@ const suite: SuiteRun[] = [
     (["call_checkpoint", "turn_rerun", "handoff_on_failure"] as const).flatMap((arm) =>
       writeEndpoints.map((operation) => lateCommit(operation, arm, mode)),
     ),
+  ),
+  ...idempotencyModes.flatMap((mode) =>
+    writeEndpoints.map((operation) => stalledBeforeSending(operation, mode)),
   ),
   {
     name: "crash after a read",
