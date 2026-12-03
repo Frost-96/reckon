@@ -22,10 +22,13 @@ import { connectToStack } from "./stack-environment.ts";
 // --watch-stream follows the task's event stream as the customer's client would and reports the
 // drafts it showed; the run then passes only if the view ended as the written conversation.
 // --arm picks how the run recovers (default call_checkpoint).
+// --fee-check off turns the business mock's fee check off (ADR 0006): with it off, a recheck is
+// the only defence against a return fee changed during a fault (the scenario's
+// businessChangesDuringFault, made once the first planned fault has fired).
 
 const usage = `Usage: pnpm scenario <scenario.json> [--arm <arm>] [--fault <point>[:<target>]]...
   [--unavailable <scope>:<durationMs>] [--response-delay <scope>:<delayMs>:<durationMs>]
-  [--drop-connection-after-commit <endpoint>]... [--watch-stream]
+  [--drop-connection-after-commit <endpoint>]... [--fee-check on|off] [--watch-stream]
 Arms: ${arms.join(", ")}
 Fault points: ${faultPointNames.join(", ")}
 Scopes: reads, writes, all
@@ -45,6 +48,7 @@ function parseCommandLine() {
       unavailable: { type: "string" },
       "response-delay": { type: "string" },
       "drop-connection-after-commit": { type: "string", multiple: true, default: [] },
+      "fee-check": { type: "string" },
       "watch-stream": { type: "boolean", default: false },
     },
   });
@@ -69,6 +73,10 @@ const faultPlan: PlannedFault[] = args.values.fault.map((label) => {
 });
 const parsedArm = z.enum(arms).optional().safeParse(args.values.arm);
 const arm = parsedArm.success ? parsedArm.data : fail(`Unknown arm ${args.values.arm}.`);
+const feeCheck = args.values["fee-check"];
+if (feeCheck !== undefined && feeCheck !== "on" && feeCheck !== "off") {
+  fail(`--fee-check takes on or off, not ${feeCheck}.`);
+}
 
 // Each flag is colon-separated numbers after the scope.
 function businessFaultsOf(
@@ -125,6 +133,7 @@ try {
     faultPlan,
     businessFaults,
     watchStream: args.values["watch-stream"],
+    ...(feeCheck === undefined ? {} : { checkFee: feeCheck === "on" }),
     ...(arm === undefined ? {} : { arm }),
   });
   console.log(JSON.stringify(result, null, 2));

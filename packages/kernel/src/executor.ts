@@ -90,6 +90,7 @@ export function createExecutor(options: ExecutorOptions): Executor {
         systemPrompt: options.businessPackage.systemPrompt,
         suggestNextStep,
         tools,
+        assess: options.businessPackage.assess?.bind(options.businessPackage),
         model,
         signal: controller.signal,
         now: options.now ?? (() => new Date()),

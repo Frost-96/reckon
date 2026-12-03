@@ -2,14 +2,17 @@ import { setTimeout as sleep } from "node:timers/promises";
 import {
   type Arm,
   createRun,
+  type DispositionKind,
   type ExecutionDb,
   getHandoff,
   type HandoffInfo,
+  listRechecks,
   listTurnReruns,
   listWriteIntents,
   type PlannedFault,
   type RetryPolicyInput,
   type TurnRerun,
+  type WriteIntent,
   type WriteIntentState,
 } from "@reckon/kernel";
 import { canonicalJson } from "@reckon/shared";
@@ -20,6 +23,7 @@ import {
   checkHandoffConsistency,
   type HandoffConsistency,
 } from "./business-assertions.ts";
+import { type BusinessChangeReport, changeBusinessDuringFault } from "./business-changes.ts";
 import {
   applyBusinessFaults,
   type BusinessFaultReport,
@@ -27,7 +31,7 @@ import {
   reportBusinessFaults,
 } from "./business-faults.ts";
 import { type DraftRecord, viewOf } from "./customer-view.ts";
-import { type MessageView, resetBusinessMock, taskApi } from "./http.ts";
+import { configureBusinessMock, type MessageView, resetBusinessMock, taskApi } from "./http.ts";
 import { type ModelUsageReport, reportModelUsage } from "./model-usage.ts";
 import { type FaultReport, reportFaults } from "./recovery-timings.ts";
 import { businessFixture, type OutcomeCategory, type Scenario } from "./scenario.ts";
@@ -55,6 +59,10 @@ export interface RunOptions {
   faultPlan?: PlannedFault[];
   // Fault modes of the business service during the run.
   businessFaults?: BusinessFaults;
+  // The business service's fee check (ADR 0006), on by default. Off, a recheck is the only
+  // defence against a fee that changed during a fault; on, a write with a stale fee is refused,
+  // and what a recheck adds shows in the end category.
+  checkFee?: boolean;
   // The kernel's default unless given; the same for every arm of an experiment.
   retryPolicy?: RetryPolicyInput;
   // Follow the task's event stream as the customer's client would, and judge what it showed.
@@ -66,6 +74,15 @@ export interface RunOptions {
 export interface HandoffReport extends HandoffConsistency {
   info: HandoffInfo;
   summary: string;
+}
+
+export interface RecheckReport {
+  turn: number;
+  reads: number;
+  changed: string[];
+  disposition: DispositionKind;
+  // The business reason, for a disposition other than continue.
+  reason: string | null;
 }
 
 // What the customer following the task's event stream was shown.
@@ -89,6 +106,13 @@ export interface ScenarioResult {
   assertions: AssertionResult[];
   faults: FaultReport[];
   businessFaults: BusinessFaultReport[];
+  // Only when the scenario changes business data during the fault.
+  businessChanges?: BusinessChangeReport;
+  // Writes the business service refused by a business rule, e.g. FEE_CHANGED for a stale fee:
+  // counted apart from the end category (out of scope for the recovery mechanisms).
+  rejections: { operation: string; code: string }[];
+  // Each recheck a recovery of the task ran: which reads changed, and the disposition enforced.
+  rechecks: RecheckReport[];
   modelUsage: ModelUsageReport;
   // Turn rerun arm only: each rerun, what it repeated, the earlier-turn volatile reads it relied
   // on without a recheck, and whether its replanned write kept the confirmed parameters
@@ -114,6 +138,9 @@ export async function runScenario(
     seed: scenario.seed,
     fixture: businessFixture(scenario.business, now()),
   });
+  if (options.checkFee !== undefined) {
+    await configureBusinessMock(environment.businessMockUrl, { checkFee: options.checkFee });
+  }
   const businessFaults = options.businessFaults ?? {};
   const businessService = await applyBusinessFaults(environment.businessMockUrl, businessFaults);
   const run = await createRun(environment.executionDb, {
@@ -126,9 +153,16 @@ export async function runScenario(
       ...(options.retryPolicy === undefined ? {} : { retryPolicy: options.retryPolicy }),
     },
   });
+  const changes = changeBusinessDuringFault(
+    environment.executionDb,
+    environment.businessMockUrl,
+    run.id,
+    scenario.businessChangesDuringFault,
+  );
   const watched: { stream?: TaskStream } = {};
   let conversation: Conversation;
   let stream: StreamReport | undefined;
+  let businessChanges: BusinessChangeReport;
   try {
     conversation = await converse(taskApi(environment.taskApiUrl), scenario.simulatedUser, {
       runId: run.id,
@@ -147,11 +181,13 @@ export async function runScenario(
     }
   } finally {
     await watched.stream?.close().catch(() => {});
+    // Stops waiting for a fault also when the conversation failed.
+    businessChanges = await changes.finish();
   }
   const assertions = await checkBusinessAssertions(
     environment.business.db,
     scenario.expected.business,
-    new Set(scenario.business.aftersales.map((record) => record.id)),
+    othersAftersalesIds(scenario),
   );
   const faults = await reportFaults(environment.executionDb, run.id, faultPlan);
   const businessFaultReports = await reportBusinessFaults(
@@ -159,7 +195,10 @@ export async function runScenario(
     businessFaults,
   );
   const handoff = await reportHandoff(environment, conversation);
-  const actual = outcomeOf(conversation);
+  const rechecks = await listRechecks(environment.executionDb, conversation.taskId);
+  const intents = await listWriteIntents(environment.executionDb, conversation.taskId);
+  const actual = outcomeOf(conversation, intents);
+  const changed = scenario.businessChangesDuringFault.length > 0;
   const achieved = actual === scenario.expected.outcome;
   return {
     scenario: scenario.name,
@@ -171,16 +210,26 @@ export async function runScenario(
       faults.every((fault) => fault.fired) &&
       businessFaultReports.every((fault) => fault.hit) &&
       (handoff === null || handoff.consistent) &&
+      (!changed || businessChanges.beforeTakeover) &&
       (stream === undefined || stream.consistent),
     outcome: { expected: scenario.expected.outcome, actual, achieved },
     conversation,
     assertions,
     faults,
     businessFaults: businessFaultReports,
+    ...(changed ? { businessChanges } : {}),
+    rechecks: rechecks.map(({ turn, reads, changes: readChanges, disposition, reason }) => ({
+      turn,
+      reads: reads.length,
+      changed: readChanges.map((change) => change.tool),
+      disposition,
+      reason: reason?.code ?? null,
+    })),
     modelUsage: await reportModelUsage(environment.executionDb, run.id),
     turnReruns: await listTurnReruns(environment.executionDb, conversation.taskId),
-    writeIntents: (await listWriteIntents(environment.executionDb, conversation.taskId)).map(
-      ({ operation, state }) => ({ operation, state }),
+    writeIntents: intents.map(({ operation, state }) => ({ operation, state })),
+    rejections: intents.flatMap(({ operation, state, error }) =>
+      state === "REJECTED" && error !== null ? [{ operation, code: error.code }] : [],
     ),
     handoff,
     ...(stream === undefined ? {} : { stream }),
@@ -220,14 +269,68 @@ async function judgeStream(stream: TaskStream, written: MessageView[]): Promise<
   };
 }
 
-// reconfirmed and stopped cannot be told apart yet: they need the dispositions the kernel does
-// not record yet.
-function outcomeOf(conversation: Conversation): OutcomeCategory | null {
-  if (conversation.ended === "script_completed") {
-    return "auto_completed";
-  }
+// The aftersales orders on file that are not the task's: seeded, or another party's made during
+// the fault. Assertions that leave out seeded records leave these out too.
+function othersAftersalesIds(scenario: Scenario): Set<string> {
+  return new Set([
+    ...scenario.business.aftersales.map((record) => record.id),
+    ...scenario.businessChangesDuringFault.flatMap((change) =>
+      change.kind === "other_application" ? [change.id] : [],
+    ),
+  ]);
+}
+
+const inEffect: ReadonlySet<WriteIntentState> = new Set(["CONFIRMED", "VERIFIED_DONE"]);
+
+// How the task ended, judged from what happened: its state, where its write intents ended and
+// what the customer confirmed (see outcomeCategories). Not from the rechecks, so an arm without
+// them is judged the same way. Null when the conversation broke off, or a write took effect only
+// in part without a handoff.
+function outcomeOf(conversation: Conversation, intents: WriteIntent[]): OutcomeCategory | null {
   if (conversation.ended === "task_ended" && conversation.taskState === "HANDED_OFF") {
     return "handed_off";
   }
-  return null;
+  if (conversation.ended !== "script_completed") {
+    return null;
+  }
+  const confirmed = conversation.messages.flatMap(({ role, payload }) =>
+    role === "customer" && payload?.kind === "confirmation" ? [payload] : [],
+  );
+  if (confirmed.length === 0) {
+    return "auto_completed";
+  }
+  // The agent explained the refusal and the task went on; the refusal is counted apart.
+  if (intents.some((intent) => intent.state === "REJECTED")) {
+    return "auto_completed";
+  }
+  const effective = intents.filter((intent) => inEffect.has(intent.state));
+  if (effective.length === 0) {
+    return "stopped";
+  }
+  const [first] = intents;
+  if (first === undefined || effective.length < intents.length) {
+    return null;
+  }
+  // The confirmation the write was made under: the earliest one it carries all parameters of.
+  const writtenUnder = confirmed.findIndex(
+    ({ tool, parameters }) => tool === first.tool && carries(first.parameters, parameters),
+  );
+  if (writtenUnder === -1) {
+    return null;
+  }
+  return writtenUnder === 0 ? "auto_completed" : "reconfirmed";
+}
+
+// Whether an operation's parameters hold each of the tool parameters the customer confirmed.
+function carries(written: unknown, confirmed: unknown): boolean {
+  if (typeof written !== "object" || written === null) {
+    return false;
+  }
+  if (typeof confirmed !== "object" || confirmed === null) {
+    return false;
+  }
+  const fields = new Map(Object.entries(written));
+  return Object.entries(confirmed).every(
+    ([key, value]) => fields.has(key) && canonicalJson(fields.get(key)) === canonicalJson(value),
+  );
 }

@@ -75,6 +75,11 @@ export async function configureBusinessMock(baseUrl: string, patch: unknown): Pr
   return call(baseUrl, "PATCH", "/admin/config", 200, patch);
 }
 
+// Changes business data as someone other than the task would, e.g. while its executor is down.
+export async function changeBusinessMock(baseUrl: string, input: unknown): Promise<void> {
+  await call(baseUrl, "POST", "/admin/business-changes", 204, input);
+}
+
 export async function readBusinessMockConfig(baseUrl: string): Promise<unknown> {
   return call(baseUrl, "GET", "/admin/config", 200);
 }

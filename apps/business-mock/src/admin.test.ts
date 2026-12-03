@@ -102,6 +102,69 @@ test("reset restores the default idempotency mode and switches, with every fault
   });
 });
 
+test("business changes made during a fault show in reads and are enforced on writes: another party's application, a refunded order, a new return fee", async () => {
+  await mock.reset("seed-1");
+
+  // Made in order: the application comes in before the fee changes.
+  const changed = await mock.app.inject({
+    method: "POST",
+    url: "/admin/business-changes",
+    payload: {
+      changes: [
+        { kind: "other_application", id: "AS-OTHER", orderId: "O1", lineId: "L1", quantity: 1 },
+        { kind: "order_refunded", orderId: "O2" },
+        { kind: "return_fee", returnFeeCents: 1200 },
+      ],
+    },
+  });
+
+  expect(changed.statusCode).toBe(204);
+  const aftersales = await mock.app.inject({ url: "/customers/C1/aftersales?orderId=O1" });
+  expect(aftersales.json()).toMatchObject([
+    {
+      id: "AS-OTHER",
+      lineId: "L1",
+      quantity: 1,
+      status: "in_progress",
+      returnFeeCents: 800,
+      clientRef: null,
+    },
+  ]);
+  const o1 = await mock.app.inject({ url: "/customers/C1/orders/O1" });
+  expect(o1.json().lines[0]).toMatchObject({ id: "L1", returnableQuantity: 1 });
+  const o2 = await mock.app.inject({ url: "/customers/C2/orders/O2" });
+  expect(o2.json()).toMatchObject({ status: "refunded", lines: [{ returnableQuantity: 0 }] });
+  const rules = await mock.app.inject({ url: "/customers/C1/orders/O1/aftersales-rules" });
+  expect(rules.json()).toMatchObject({ returnFeeCents: 1200 });
+  const staleFee = await write("/aftersales", "op-create-1", {
+    orderId: "O1",
+    lineId: "L2",
+    quantity: 1,
+    reason: "Arrived broken",
+    returnFeeCents: 800,
+  });
+  expect(staleFee.json()).toMatchObject({ error: { code: "FEE_CHANGED" } });
+});
+
+test("a business change the data does not allow is refused, and none of its batch is made", async () => {
+  await mock.reset("seed-1");
+
+  const refused = await mock.app.inject({
+    method: "POST",
+    url: "/admin/business-changes",
+    payload: {
+      changes: [
+        { kind: "return_fee", returnFeeCents: 1200 },
+        { kind: "order_refunded", orderId: "NO-SUCH-ORDER" },
+      ],
+    },
+  });
+
+  expect(refused.statusCode).toBe(409);
+  const rules = await mock.app.inject({ url: "/customers/C1/orders/O1/aftersales-rules" });
+  expect(rules.json()).toMatchObject({ returnFeeCents: 800 });
+});
+
 test("the admin interface does not exist unless enabled", async () => {
   const pool = new pg.Pool({ connectionString: requireEnv("BUSINESS_DATABASE_URL") });
   const app = buildApp({ pool });

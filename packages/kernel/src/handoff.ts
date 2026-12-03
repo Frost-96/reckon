@@ -1,6 +1,6 @@
 import { canonicalJson } from "@reckon/shared";
 import { eq } from "drizzle-orm";
-import type { HandoffSituation, HandoffWriteIntent } from "./business-package.ts";
+import type { HandoffSituation, HandoffWriteIntent, ToolError } from "./business-package.ts";
 import { customerConfirmation } from "./confirmations.ts";
 import type { ExecutionQueries, ExecutionTx } from "./db/database.ts";
 import { handoffs } from "./db/schema.ts";
@@ -20,12 +20,16 @@ export const modelCallBudgetExceeded = "MODEL_CALL_BUDGET_EXCEEDED";
 export const leaseExpired = "LEASE_EXPIRED";
 export const writeOutcomeUnknown = "WRITE_OUTCOME_UNKNOWN";
 export const retriesExhausted = "RETRIES_EXHAUSTED";
+// A recheck found the business conditions changed in a way the task cannot cleanly stop at,
+// e.g. once a write took effect (the assess hook's reason is the handoff's detail).
+export const recheckHandoff = "RECHECK_HANDOFF";
 
 const reasonTexts: Record<string, string> = {
   [modelCallBudgetExceeded]: "本轮模型调用次数超出预算",
   [leaseExpired]: "执行进程失联，租约过期",
   [writeOutcomeUnknown]: "写入没有收到应答，结果不确定",
   [retriesExhausted]: "业务服务持续不可用，重试已用尽",
+  [recheckHandoff]: "恢复时复查发现业务条件已变化，无法干净停止",
   [inconclusive.code]: "核验无法判断写入是否生效",
   IDEMPOTENCY_KEY_PARAMETER_MISMATCH: "操作标识已被另一组参数的写入占用",
 };
@@ -86,14 +90,22 @@ export async function handOff(
   { lease, suggestNextStep }: HandoffContext,
   reason: string,
   trigger: string | null,
+  // The business's own account of the reason, if it gave one.
+  detail?: ToolError,
 ): Promise<void> {
   const { taskId } = lease;
   // One after another: a transaction runs on one connection.
   const messages = await listUserVisibleMessages(tx, taskId);
   const confirmation = await customerConfirmation(tx, taskId);
   const writeIntents = (await listWriteIntents(tx, taskId)).map(handoffWriteIntent);
-  const info: HandoffInfo = {
+  const situation: HandoffSituation = {
     reason,
+    ...(detail === undefined ? {} : { detail }),
+    writeIntents,
+  };
+  const info: HandoffInfo = {
+    ...situation,
+    writeIntents,
     trigger,
     customerRequest: {
       messages: messages.filter((m) => m.role === "customer").map((m) => m.content),
@@ -102,9 +114,8 @@ export async function handOff(
           ? null
           : { tool: confirmation.tool, parameters: confirmation.parameters },
     },
-    writeIntents,
     lastAgentMessage: messages.findLast((m) => m.role === "agent")?.content ?? null,
-    nextStep: nextStepOf(suggestNextStep, { reason, writeIntents }),
+    nextStep: nextStepOf(suggestNextStep, situation),
   };
   await tx.insert(handoffs).values({ taskId, info, summary: handoffSummary(info) });
   await releaseLeases(tx, [taskId], { state: "HANDED_OFF", handoffReason: reason });
@@ -181,6 +192,9 @@ function handoffSummary(info: HandoffInfo): string {
   const { customerRequest, writeIntents } = info;
   const lines = [
     `转人工原因：${withText(info.reason)}`,
+    ...(info.detail === undefined
+      ? []
+      : [`转人工说明：${info.detail.code}：${info.detail.message}`]),
     ...(info.trigger === null ? [] : [`故障触发：${withText(info.trigger)}`]),
     `顾客诉求：${customerRequest.messages.join(" / ") || "（顾客还没有说话）"}`,
   ];

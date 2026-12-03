@@ -127,8 +127,9 @@ test("a peer takes over a dropped instance's task and goes on from its step log 
     },
     { role: "tool", toolCallId: "call_2_1", content: '{"sku":"B","units":0}' },
   ]);
-  // The read whose result was never checkpointed ran again; nothing else did.
-  expect(lookups).toEqual(["A", "B", "B"]);
+  // The recheck ran the logged volatile read again (unchanged, so the context stays as it was),
+  // then the read whose result was never checkpointed ran again.
+  expect(lookups).toEqual(["A", "B", "A", "B"]);
   expect((await readStepLog(db, taskId)).map((step) => [step.kind, step.attempt])).toEqual([
     ["model", 1],
     ["tool", 1],

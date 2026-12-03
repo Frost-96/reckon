@@ -13,6 +13,7 @@ import { notExecuted, type Question } from "./interaction.ts";
 import { checkpoint, type Lease, releaseToCustomer } from "./lease.ts";
 import type { ModelClient, ModelMessage, ModelRequest, ModelToolCall } from "./model.ts";
 import { runReadTool } from "./read-tool.ts";
+import { listRecheckNotices, type RecheckContext, type RecheckNotice } from "./recheck.ts";
 import { recover } from "./recovery.ts";
 import { ServiceUnavailableError } from "./retry.ts";
 import type { ExecutionBudget } from "./runs.ts";
@@ -39,6 +40,7 @@ import { runWriteTool, type WriteContext } from "./write-tool.ts";
 export interface TurnContext extends WriteContext, HandoffContext {
   systemPrompt: string;
   tools: ToolRegistry;
+  assess: RecheckContext["assess"];
   model: ModelClient;
   // The run's, the same for every arm: a turn that would go past it is handed off instead.
   executionBudget: ExecutionBudget;
@@ -50,6 +52,8 @@ interface TaskHistory {
   steps: NewStep[];
   // Discarded steps keep their seqs, so the next seq follows the whole log.
   nextSeq: number;
+  // What rechecks told the model, each in its turn after the step it follows.
+  notices: RecheckNotice[];
 }
 
 // How a turn ended: waiting for the customer, or handed over to a human.
@@ -66,6 +70,7 @@ export async function runTurn(context: TurnContext): Promise<TurnEnd> {
       return "handed_off";
     }
     history.steps = recovery.steps;
+    history.notices = await listRecheckNotices(db, lease.taskId);
   }
   const logged = (step: NewStep) => {
     history.steps.push(step);
@@ -167,15 +172,17 @@ function draftPublisher(context: TurnContext, seq: number): (text: string) => Pr
 }
 
 async function loadHistory(db: ExecutionDb, taskId: string): Promise<TaskHistory> {
-  const [messages, steps, reruns] = await Promise.all([
+  const [messages, steps, reruns, notices] = await Promise.all([
     listUserVisibleMessages(db, taskId),
     readStepLog(db, taskId),
     readTurnReruns(db, taskId),
+    listRecheckNotices(db, taskId),
   ]);
   return {
     customerMessages: messages.filter((m) => m.role === "customer"),
     steps: keptSteps(steps, reruns),
     nextSeq: (steps.at(-1)?.seq ?? 0) + 1,
+    notices,
   };
 }
 
@@ -328,9 +335,16 @@ function buildModelRequest(context: TurnContext, history: TaskHistory): ModelReq
   const messages: ModelMessage[] = [{ role: "system", content: context.systemPrompt }];
   for (const customerMessage of history.customerMessages) {
     messages.push({ role: "user", content: customerContent(customerMessage) });
+    // A notice goes before the turn's first model step after it: past the step it follows and the
+    // results of that model step's calls.
+    const notices = history.notices.filter((notice) => notice.turn === customerMessage.turn);
     for (const step of history.steps) {
       if (step.turn !== customerMessage.turn) {
         continue;
+      }
+      while (step.kind === "model" && notices[0] !== undefined && notices[0].afterSeq < step.seq) {
+        messages.push(notices[0].message);
+        notices.shift();
       }
       messages.push(
         step.kind === "model"
@@ -342,6 +356,7 @@ function buildModelRequest(context: TurnContext, history: TaskHistory): ModelReq
             },
       );
     }
+    messages.push(...notices.map((notice) => notice.message));
   }
   return { messages, tools: context.tools.definitions };
 }

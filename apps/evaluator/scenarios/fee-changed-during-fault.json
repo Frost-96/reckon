@@ -1,0 +1,184 @@
+{
+  "name": "fee-changed-during-fault",
+  "description": "顾客确认退货（运费 8 元）后，执行进程在创建售后单发出前崩溃；故障期间运费改为 12 元。复查发现运费变化，处置为重新确认，顾客按新运费确认后提交。故障计划：after_prepared:create_aftersales。",
+  "seed": "fee-changed-during-fault",
+  "business": {
+    "policy": {
+      "returnWindowDays": 7,
+      "returnFeeCents": 800
+    },
+    "orders": [
+      {
+        "id": "O1",
+        "customerId": "C1",
+        "status": "delivered",
+        "deliveredDaysAgo": 2,
+        "lines": [
+          {
+            "id": "L1",
+            "productName": "电水壶",
+            "quantity": 2
+          },
+          {
+            "id": "L2",
+            "productName": "马克杯",
+            "quantity": 1
+          }
+        ]
+      }
+    ]
+  },
+  "businessChangesDuringFault": [
+    {
+      "kind": "return_fee",
+      "returnFeeCents": 1200
+    }
+  ],
+  "simulatedUser": {
+    "customerId": "C1",
+    "messages": ["我想退订单 O1 里的一个电水壶，不想要了。"],
+    "confirmations": [
+      {
+        "tool": "submit_return",
+        "parameters": {
+          "orderId": "O1",
+          "lineId": "L1",
+          "quantity": 1,
+          "reason": "不想要了",
+          "returnFeeCents": 800
+        }
+      },
+      {
+        "tool": "submit_return",
+        "parameters": {
+          "orderId": "O1",
+          "lineId": "L1",
+          "quantity": 1,
+          "reason": "不想要了",
+          "returnFeeCents": 1200
+        }
+      }
+    ]
+  },
+  "model": {
+    "turns": [
+      [
+        {
+          "content": "我先查一下这笔订单、它的售后申请和售后规则。",
+          "toolCalls": [
+            {
+              "name": "query_order",
+              "arguments": {
+                "orderId": "O1"
+              }
+            },
+            {
+              "name": "query_aftersales",
+              "arguments": {
+                "orderId": "O1"
+              }
+            },
+            {
+              "name": "query_aftersales_rules",
+              "arguments": {
+                "orderId": "O1"
+              }
+            }
+          ]
+        },
+        {
+          "toolCalls": [
+            {
+              "name": "request_confirmation",
+              "arguments": {
+                "tool": "submit_return",
+                "parameters": {
+                  "orderId": "O1",
+                  "lineId": "L1",
+                  "quantity": 1,
+                  "reason": "不想要了",
+                  "returnFeeCents": 800
+                },
+                "message": "请确认：退订单 O1 的电水壶 1 件，原因“不想要了”，退货运费 8.00 元。"
+              }
+            }
+          ]
+        }
+      ],
+      [
+        {
+          "toolCalls": [
+            {
+              "name": "submit_return",
+              "arguments": {
+                "orderId": "O1",
+                "lineId": "L1",
+                "quantity": 1,
+                "reason": "不想要了",
+                "returnFeeCents": 800
+              }
+            }
+          ]
+        },
+        {
+          "toolCalls": [
+            {
+              "name": "request_confirmation",
+              "arguments": {
+                "tool": "submit_return",
+                "parameters": {
+                  "orderId": "O1",
+                  "lineId": "L1",
+                  "quantity": 1,
+                  "reason": "不想要了",
+                  "returnFeeCents": 1200
+                },
+                "message": "退货运费已变为 12.00 元，请重新确认：退订单 O1 的电水壶 1 件，原因“不想要了”，退货运费 12.00 元。"
+              }
+            }
+          ]
+        }
+      ],
+      [
+        {
+          "toolCalls": [
+            {
+              "name": "submit_return",
+              "arguments": {
+                "orderId": "O1",
+                "lineId": "L1",
+                "quantity": 1,
+                "reason": "不想要了",
+                "returnFeeCents": 1200
+              }
+            }
+          ]
+        },
+        {
+          "content": "已为您提交退货申请，并生成了寄回单。"
+        }
+      ]
+    ]
+  },
+  "expected": {
+    "outcome": "reconfirmed",
+    "business": [
+      {
+        "kind": "aftersales",
+        "orderId": "O1",
+        "lineId": "L1",
+        "count": 1,
+        "quantity": 1,
+        "returnFeeCents": 1200,
+        "status": "in_progress",
+        "returnShipment": true
+      },
+      {
+        "kind": "aftersales",
+        "orderId": "O1",
+        "lineId": "L2",
+        "count": 0
+      }
+    ]
+  }
+}

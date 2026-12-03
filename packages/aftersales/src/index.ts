@@ -1,4 +1,5 @@
 import type { BusinessPackage } from "@reckon/kernel";
+import { assessAftersales } from "./assess.ts";
 import { createBusinessService } from "./business-service.ts";
 import { suggestNextStep } from "./handoff.ts";
 import { systemPrompt } from "./prompt.ts";
@@ -23,5 +24,6 @@ export function createAftersalesPackage(options: AftersalesOptions): BusinessPac
       submitReturnTool(business),
     ],
     suggestNextStep,
+    assess: assessAftersales,
   };
 }

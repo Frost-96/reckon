@@ -1,4 +1,5 @@
 import { readFile } from "node:fs/promises";
+import { businessChangeSchema } from "@reckon/business-mock/business-changes";
 import { aftersalesStatuses, orderStatuses } from "@reckon/business-mock/schema";
 import { runConfigSchema } from "@reckon/kernel";
 import { z } from "zod";
@@ -69,6 +70,13 @@ const simulatedUser = z
   })
   .strict();
 
+// How a task ended (run-scenario.ts judges it from what happened, not from what the agent said):
+// auto_completed: nothing was confirmed, the write took effect as first confirmed, or the
+// business service refused it (a business rule refusal ends the task normally and is counted
+// apart, as the run's rejections);
+// reconfirmed: the write took effect with parameters the customer confirmed later;
+// stopped: the customer confirmed a write that never took effect and was never refused;
+// handed_off: a human has the task.
 export const outcomeCategories = [
   "auto_completed",
   "reconfirmed",
@@ -105,6 +113,10 @@ export const scenarioSchema = z
     // Business document numbers derive from it, so every run sees the same ones.
     seed: id,
     business: businessData,
+    // 故障期间业务状态变化: made in the business service by someone else once the run's first
+    // planned fault has fired, while the task's executor is down. A run without a fault plan
+    // never makes them, and does not pass.
+    businessChangesDuringFault: z.array(businessChangeSchema).default([]),
     simulatedUser,
     // The scripted fake model: per turn, the responses to that turn's model calls in order.
     model: z.object({ turns: runConfigSchema.shape.model.shape.turns }).strict(),

@@ -1,4 +1,5 @@
 import type { z } from "zod";
+import type { dispositionKinds } from "./db/schema.ts";
 import type { WriteIntentState } from "./write-intents.ts";
 
 // What a business package plugs into the kernel. The kernel knows nothing about the business
@@ -148,8 +149,51 @@ export interface HandoffWriteIntent {
 export interface HandoffSituation {
   // A code such as LEASE_EXPIRED or VERIFICATION_INCONCLUSIVE.
   reason: string;
+  // What the reason stands for in the business's terms, where the business gave it: for
+  // RECHECK_HANDOFF, the reason the assess hook handed the task off with.
+  detail?: ToolError;
   writeIntents: readonly HandoffWriteIntent[];
 }
+
+// A volatile read whose result a recheck found changed. Results are in the form the model's
+// context holds them: the value, or { error } for a structured error.
+export interface ReadChange {
+  tool: string;
+  // As parsed by the tool's schema.
+  parameters: unknown;
+  before: unknown;
+  after: unknown;
+}
+
+// One of the task's write intents, as verification left it.
+export interface AssessedWrite {
+  // Also the client ref the write was sent with (ADR 0005).
+  operationId: string;
+  tool: string;
+  operation: string;
+  state: WriteIntentState;
+  parameters: unknown;
+}
+
+export interface AssessInput {
+  customerId: string;
+  changes: readonly ReadChange[];
+  // Every write intent of the task, settled ones too: the operation IDs tell the task's own
+  // writes apart from others' (ADR 0005), the states how far its writes got.
+  writeIntents: readonly AssessedWrite[];
+  // What the customer confirmed and nothing has invalidated since, if anything.
+  confirmation: { tool: string; parameters: unknown } | undefined;
+}
+
+// What recovery does about changed business conditions (处置). The kernel enforces it:
+// reconfirm invalidates the customer's confirmation; stop also cancels the writes not known to be
+// in effect; handoff hands the task to a human. Each but continue tells the model why, as a notice.
+export type Disposition =
+  | { kind: "continue" }
+  | { kind: Exclude<DispositionKind, "continue">; reason: ToolError };
+
+// The kinds, as the rechecks table records them.
+export type DispositionKind = (typeof dispositionKinds)[number];
 
 export interface BusinessPackage {
   systemPrompt: string;
@@ -157,6 +201,9 @@ export interface BusinessPackage {
   // The handoff hook: the next step a human should take, by business rules from the write
   // intents and the reason, never by the model. A domain-neutral suggestion when absent.
   suggestNextStep?(situation: HandoffSituation): string;
+  // Called by a recheck that found some volatile read changed (ADR 0004). Without it, every
+  // change is taken as continue.
+  assess?(input: AssessInput): Disposition;
 }
 
 // Keeps the parameter type of `run` tied to the schema at the declaration site.

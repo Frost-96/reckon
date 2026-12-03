@@ -39,7 +39,11 @@ export type WriteIntentTransition =
   | { from: "VERIFIED_ABSENT"; to: "PREPARED"; parameters: unknown }
   // Sent again with a fresh deadline without knowing whether the last send took effect: only the
   // no_verify ablation does this.
-  | { from: "SENT" | "UNKNOWN"; to: "SENT"; deadline: Date; parameters: unknown };
+  | { from: "SENT" | "UNKNOWN"; to: "SENT"; deadline: Date; parameters: unknown }
+  // Disposition stop: a write not known to be in effect is never sent (again). SENT and UNKNOWN
+  // reach a recheck only under no_verify, which leaves them unverified; one the business package
+  // saw in effect (by its client ref) makes the disposition a handoff instead.
+  | { from: "PREPARED" | "VERIFIED_ABSENT" | "SENT" | "UNKNOWN"; to: "CANCELLED" };
 
 export async function prepareWriteIntent(
   db: ExecutionQueries,

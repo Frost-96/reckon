@@ -18,7 +18,16 @@ const lookItUp = (intent: HandoffWriteIntent) =>
 // The handoff hook: the next step for the human taking over, by rule from where each return's
 // two writes stand (ADR 0003). One suggestion per return the task started. It never throws:
 // where a write intent does not read as expected, the suggestion is to look the write up.
-export function suggestNextStep({ writeIntents }: HandoffSituation): string {
+export function suggestNextStep({ detail, writeIntents }: HandoffSituation): string {
+  // A recheck handed off (RECHECK_HANDOFF): the return's writes went ahead under conditions that
+  // have changed since, so finishing them is not the obvious next step.
+  if (detail !== undefined) {
+    const inEffect = writeIntents
+      .filter((intent) => intent.tookEffect === true)
+      .map((intent) => written.safeParse(intent.result).data?.id ?? intent.operationId);
+    const which = inEffect.length === 0 ? "本任务的写入" : `已生效的 ${inEffect.join("、")}`;
+    return `业务条件已变化（${detail.message}）：先按变化后的条件核对${which}，再与顾客商定撤销还是继续办理，不要直接补办`;
+  }
   const of = (operation: string) =>
     writeIntents.filter(
       (intent) => intent.tool === "submit_return" && intent.operation === operation,
