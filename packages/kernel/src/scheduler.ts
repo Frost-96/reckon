@@ -6,7 +6,7 @@ import { type RunConfig, runConfigSchema } from "./runs.ts";
 import { createSweeper, type Sweeper } from "./sweeper.ts";
 import type { TaskState } from "./tasks.ts";
 
-// The task API's scheduler: it wakes tasks waiting for an external service when their next probe
+// The task API's scheduler: it wakes tasks waiting for the business service when their next probe
 // is due, and closes tasks their customer has left idle. Both in each task's business time, the
 // logical clock of its run (ADR 0002). It only moves tasks between states: an executor claiming a
 // woken task recovers it and tries the service again, or hands it off past the longest wait.

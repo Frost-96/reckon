@@ -2,7 +2,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { type LogicalClock, logicalTime, realDuration } from "@reckon/shared";
 
 // Business time (ADR 0002) as an executor reads it for one task: the logical clock of the task's
-// run. Write deadlines, backoffs and waits for the external service count it; leases and
+// run. Write deadlines, backoffs and waits for the business service count it; leases and
 // heartbeats never do, they stay on the database's real time.
 export interface BusinessClock {
   now(): Date;

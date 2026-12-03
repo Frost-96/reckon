@@ -25,7 +25,7 @@ import {
 } from "./testing.ts";
 
 // Long unavailability (长时间不可用): once the retry policy runs out, the task waits for the
-// external service without holding an executor, and the customer is told once.
+// business service without holding an executor, and the customer is told once.
 
 let database: ExecutionTestDatabase;
 let db: ExecutionDb;
@@ -96,7 +96,7 @@ function executorFor(
   return { executor, model };
 }
 
-test("a read still turned away after the last retry puts the task to wait for the external service, holding no executor, and tells the customer", async () => {
+test("a read still turned away after the last retry puts the task to wait for the business service, holding no executor, and tells the customer", async () => {
   const { businessPackage } = stockService();
   const taskId = await taskAsking();
   const { executor } = executorFor(businessPackage, [lookUpA, { content: "3 left." }]);

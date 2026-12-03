@@ -2,7 +2,7 @@ import { canonicalHash, canonicalJson } from "@reckon/shared";
 import { z } from "zod";
 import { normalizedParameters, type ToolError, type ToolOutcome } from "./business-package.ts";
 import type { ExecutionDb } from "./db/database.ts";
-import { type ExternalWaitContext, waitForExternalService } from "./external-wait.ts";
+import { type ExternalWaitContext, waitForBusinessService } from "./external-wait.ts";
 import {
   handOff,
   modelCallBudgetExceeded,
@@ -57,7 +57,7 @@ interface TaskHistory {
   notices: RecheckNotice[];
 }
 
-// How a turn ended: waiting for the customer, waiting for an external service, or handed over
+// How a turn ended: waiting for the customer, waiting for the business service, or handed over
 // to a human.
 export type TurnEnd = "waiting_user" | "waiting_external" | "handed_off";
 
@@ -75,7 +75,7 @@ export async function runTurn(context: TurnContext): Promise<TurnEnd> {
       context.arm !== "handoff_on_failure" &&
       !context.signal.aborted
     ) {
-      return waitForExternalService(context, history.nextSeq);
+      return waitForBusinessService(context, history.nextSeq);
     }
     throw error;
   }

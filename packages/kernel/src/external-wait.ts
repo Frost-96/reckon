@@ -16,9 +16,9 @@ export interface ExternalWaitContext extends HandoffContext {
   externalWait: ExternalWait;
 }
 
-// Gives up the lease to wait for the external service, or hands the task off once the turn has
+// Gives up the lease to wait for the business service, or hands the task off once the turn has
 // waited its longest. `noticeSeq` is a seq no step of the task takes, for the notice.
-export async function waitForExternalService(
+export async function waitForBusinessService(
   context: ExternalWaitContext,
   noticeSeq: number,
 ): Promise<"waiting_external" | "handed_off"> {

@@ -10,13 +10,13 @@ export interface Lease {
   turn: number;
   owner: string;
   version: number;
-  // The previous holder's lease ran out, or the task waited for an external service: this holder
+  // The previous holder's lease ran out, or the task waited for the business service: this holder
   // recovers the task before going on.
   needsRecovery: boolean;
   // What the recovery follows: the previous lease running out (also when that holder was
   // serving a probe), or the wait; null when no recovery is needed.
   recoveringFrom: "lease_expired" | "external_wait" | null;
-  // When the turn first went to wait for an external service (business time), and how often it
+  // When the turn first went to wait for the business service (business time), and how often it
   // did; null and 0 while it has not.
   externalWaitSince: Date | null;
   externalWaits: number;
@@ -142,7 +142,7 @@ export async function checkpoint<T>(
 }
 
 // Where a task goes when its lease is given up. READY only after the holder's lease ran out, so
-// the next holder recovers it; so does the one taking it after it waited for an external service.
+// the next holder recovers it; so does the one taking it after it waited for the business service.
 // Back with the customer, the turn is over and so is any wait of it.
 export type LeaseRelease =
   | { state: "READY"; needsRecovery: true }

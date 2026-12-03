@@ -80,7 +80,7 @@ export const tasks = pgTable(
     needsRecovery: boolean().notNull().default(false),
     // Why the task was handed off, once HANDED_OFF: a code such as VERIFICATION_INCONCLUSIVE.
     handoffReason: text(),
-    // The current turn's wait for an unavailable external service (WAITING_EXTERNAL), in business
+    // The current turn's wait for an unavailable business service (WAITING_EXTERNAL), in business
     // (logical) time: when it began, null while the turn has not waited. The turn's whole wait
     // counts against the longest wait, however often the service came back in between.
     externalWaitSince: timestamptz(),
