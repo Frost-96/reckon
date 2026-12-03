@@ -1,13 +1,6 @@
-import type {
-  AssessInput,
-  Disposition,
-  ReadChange,
-  ToolError,
-  WriteIntentState,
-} from "@reckon/kernel";
+import type { AssessInput, Disposition, ReadChange, ToolError } from "@reckon/kernel";
 import { z } from "zod";
 
-const inEffect: ReadonlySet<WriteIntentState> = new Set(["CONFIRMED", "VERIFIED_DONE"]);
 const claiming: ReadonlySet<string> = new Set(["in_progress", "completed"]);
 
 const orderView = z.looseObject({
@@ -106,7 +99,7 @@ class TaskFacts {
       const written = subjectSchema.safeParse(intent.parameters).data;
       if (
         intent.operation === "create_aftersales" &&
-        inEffect.has(intent.state) &&
+        intent.tookEffect === true &&
         written !== undefined &&
         !this.ownAftersales.has(intent.operationId)
       ) {
@@ -116,7 +109,7 @@ class TaskFacts {
     this.anyWriteInEffect =
       ownShipmentSeen ||
       this.ownAftersales.size > 0 ||
-      writeIntents.some((intent) => inEffect.has(intent.state));
+      writeIntents.some((intent) => intent.tookEffect === true);
   }
 
   isOwn(clientRef: string | null | undefined): clientRef is string {

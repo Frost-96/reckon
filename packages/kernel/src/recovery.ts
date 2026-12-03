@@ -17,7 +17,7 @@ import type { NewStep } from "./step-log.ts";
 import type { ToolRegistry } from "./tool-registry.ts";
 import { type InheritedRead, keptSteps, recordTurnRerun } from "./turn-reruns.ts";
 import { type VerificationContext, verifyWriteIntent } from "./verification.ts";
-import { listWriteIntents, type WriteIntent } from "./write-intents.ts";
+import { hasUnknownOutcome, listWriteIntents, type WriteIntent } from "./write-intents.ts";
 
 export interface RecoveryContext extends VerificationContext, HandoffContext, RecheckContext {
   tools: ToolRegistry;
@@ -50,7 +50,7 @@ export async function recover(
   });
   const intents = context.arm === "no_verify" ? [] : await listWriteIntents(db, lease.taskId);
   for (const intent of intents) {
-    if (intent.state !== "SENT" && intent.state !== "UNKNOWN") {
+    if (!hasUnknownOutcome(intent)) {
       continue;
     }
     const verified = await verifyWriteIntent(context, operationOf(context.tools, intent), intent);

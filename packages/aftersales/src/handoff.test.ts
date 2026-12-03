@@ -1,4 +1,4 @@
-import type { HandoffWriteIntent } from "@reckon/kernel";
+import type { WriteIntentView } from "@reckon/kernel";
 import { expect, test } from "vitest";
 import { createAftersalesPackage } from "./index.ts";
 
@@ -17,8 +17,8 @@ const returnParameters = {
 
 function intent(
   operation: "create_aftersales" | "create_return_shipment",
-  fields: Partial<HandoffWriteIntent>,
-): HandoffWriteIntent {
+  fields: Partial<WriteIntentView>,
+): WriteIntentView {
   return {
     tool: "submit_return",
     operation,

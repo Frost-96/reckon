@@ -15,6 +15,7 @@ import {
   type PlannedFault,
   type RetryPolicyInput,
   type TurnRerun,
+  tookEffect,
   type WriteIntent,
   type WriteIntentState,
 } from "@reckon/kernel";
@@ -300,8 +301,6 @@ function othersAftersalesIds(scenario: Scenario): Set<string> {
   ]);
 }
 
-const inEffect: ReadonlySet<WriteIntentState> = new Set(["CONFIRMED", "VERIFIED_DONE"]);
-
 function outcomeOf(conversation: Conversation, intents: WriteIntent[]): OutcomeCategory | null {
   if (conversation.ended === "task_ended" && conversation.taskState === "HANDED_OFF") {
     return "handed_off";
@@ -318,7 +317,7 @@ function outcomeOf(conversation: Conversation, intents: WriteIntent[]): OutcomeC
   if (intents.some((intent) => intent.state === "REJECTED")) {
     return "auto_completed";
   }
-  const effective = intents.filter((intent) => inEffect.has(intent.state));
+  const effective = intents.filter((intent) => tookEffect(intent.state) === true);
   if (effective.length === 0) {
     return "stopped";
   }

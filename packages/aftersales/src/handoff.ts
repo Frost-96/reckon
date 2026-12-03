@@ -1,4 +1,4 @@
-import type { HandoffSituation, HandoffWriteIntent } from "@reckon/kernel";
+import type { HandoffSituation, WriteIntentView } from "@reckon/kernel";
 import { z } from "zod";
 
 const returnParameters = z.looseObject({
@@ -11,7 +11,7 @@ const returnParameters = z.looseObject({
 const shipmentParameters = z.looseObject({ aftersalesId: z.string() });
 const written = z.looseObject({ id: z.string() });
 
-const lookItUp = (intent: HandoffWriteIntent) =>
+const lookItUp = (intent: WriteIntentView) =>
   `先在业务系统按客户端参考号 ${intent.operationId} 查询，再决定是否补办，不要直接重新提交`;
 
 export function suggestNextStep({ detail, writeIntents }: HandoffSituation): string {
@@ -35,8 +35,8 @@ export function suggestNextStep({ detail, writeIntents }: HandoffSituation): str
 }
 
 function nextStepForReturn(
-  aftersales: HandoffWriteIntent,
-  shipments: readonly HandoffWriteIntent[],
+  aftersales: WriteIntentView,
+  shipments: readonly WriteIntentView[],
 ): string {
   const request = returnParameters.safeParse(aftersales.parameters).data;
   if (request === undefined) {

@@ -1,4 +1,10 @@
-import type { AssessedWrite, AssessInput, ReadChange, WriteIntentState } from "@reckon/kernel";
+import {
+  type AssessInput,
+  type ReadChange,
+  tookEffect,
+  type WriteIntentState,
+  type WriteIntentView,
+} from "@reckon/kernel";
 import { expect, test } from "vitest";
 import { createAftersalesPackage } from "./index.ts";
 
@@ -24,25 +30,38 @@ const kettleReturn = {
   returnFeeCents: 800,
 };
 
-function intents(create: WriteIntentState, ship?: WriteIntentState): AssessedWrite[] {
-  const created: AssessedWrite = {
-    operationId: "op-create",
+function written(
+  operationId: string,
+  operation: string,
+  state: WriteIntentState,
+  parameters: unknown,
+): WriteIntentView {
+  return {
+    operationId,
     tool: "submit_return",
-    operation: "create_aftersales",
-    state: create,
-    parameters: { customerId: "C1", ...kettleReturn },
+    operation,
+    state,
+    parameters,
+    result: null,
+    error: null,
+    verification: null,
+    tookEffect: tookEffect(state),
   };
+}
+
+function intents(create: WriteIntentState, ship?: WriteIntentState): WriteIntentView[] {
+  const created = written("op-create", "create_aftersales", create, {
+    customerId: "C1",
+    ...kettleReturn,
+  });
   return ship === undefined
     ? [created]
     : [
         created,
-        {
-          operationId: "op-ship",
-          tool: "submit_return",
-          operation: "create_return_shipment",
-          state: ship,
-          parameters: { customerId: "C1", aftersalesId: "AS-1" },
-        },
+        written("op-ship", "create_return_shipment", ship, {
+          customerId: "C1",
+          aftersalesId: "AS-1",
+        }),
       ];
 }
 

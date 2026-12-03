@@ -1,5 +1,4 @@
 export {
-  type AssessedWrite,
   type AssessInput,
   type BusinessPackage,
   type Disposition,
@@ -8,7 +7,6 @@ export {
   defineWriteOperation,
   defineWriteTool,
   type HandoffSituation,
-  type HandoffWriteIntent,
   type ReadChange,
   type ReadToolDeclaration,
   type ServiceUnavailable,
@@ -19,6 +17,7 @@ export {
   type VerificationOutcome,
   type VerificationRequest,
   type Volatility,
+  type WriteIntentView,
   type WriteOperationContext,
   type WriteOperationDeclaration,
   type WriteOutcome,
@@ -184,6 +183,7 @@ export {
 } from "./watchdog.ts";
 export {
   listWriteIntents,
+  tookEffect,
   type WriteIntent,
   type WriteIntentState,
 } from "./write-intents.ts";
