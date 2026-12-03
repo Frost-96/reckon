@@ -59,14 +59,10 @@ export const runConfigSchema = z
     faultPlan: z.array(plannedFaultSchema).default([]),
     // For a business service that is briefly unavailable; the same for every arm.
     retryPolicy: retryPolicySchema.prefault({}),
-    // For a business service that stays unavailable past the retry policy; the same for every arm.
     externalWait: externalWaitSchema.prefault({}),
     // The same for every arm unless a run sets its own.
     executionBudget: executionBudgetSchema.prefault({}),
-    // Business time of the run's tasks (ADR 0002), shared with the business service: absent, it
-    // is the wall clock; a faster one compresses hours of unavailability into minutes.
     clock: logicalClockSchema.optional(),
-    // A task left waiting for its customer this long in business time is closed (闲置超时).
     idleTimeoutMs: z
       .int()
       .positive()

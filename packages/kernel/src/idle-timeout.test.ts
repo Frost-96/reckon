@@ -11,9 +11,6 @@ import {
 } from "./index.ts";
 import { type ExecutionTestDatabase, startExecutionTestDatabase } from "./testing.ts";
 
-// The idle timeout of normal use (闲置超时): a task its customer leaves waiting for 24 hours of
-// business time is closed.
-
 let database: ExecutionTestDatabase;
 let db: ExecutionDb;
 
@@ -29,14 +26,12 @@ afterAll(async () => {
 const model = { kind: "scripted" as const, turns: [] };
 
 test("a task its customer leaves idle for 24 hours of its run's logical clock is closed; one still in use, or busy, is not", async () => {
-  // 24 logical hours in one real second.
   const run = await createRun(db, {
     scenario: "idle",
     config: { model, clock: startLogicalClock(24 * 60 * 60) },
   });
   const idle = await createTask(db, { customerId: "C1", runId: run.id });
   const busy = await createTask(db, { customerId: "C1", runId: run.id });
-  // Outside any run, business time is the wall clock.
   const wallClock = await createTask(db, { customerId: "C1" });
 
   const early = await closeIdleTasks(db);

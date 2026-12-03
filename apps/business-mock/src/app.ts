@@ -13,7 +13,6 @@ export interface AppOptions {
   pool: pg.Pool;
   // The admin interface exists only in the experiment environment.
   adminEnabled?: boolean;
-  // The real time; business time is the logical clock the run configures (ADR 0002) read at it.
   now?: () => Date;
 }
 

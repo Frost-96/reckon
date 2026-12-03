@@ -85,7 +85,6 @@ export async function writeMockConfig(db: BusinessQueries, config: MockConfig): 
     .onConflictDoUpdate({ target: mockConfig.id, set: row });
 }
 
-// Business time: the real time `now` gives, on the logical clock of the config.
 export function businessTime(config: Pick<MockConfig, "clock">, now: () => Date): Date {
   return logicalTime(config.clock, now());
 }

@@ -66,12 +66,7 @@ export interface RunOptions {
   checkFee?: boolean;
   // The kernel's default unless given; the same for every arm of an experiment.
   retryPolicy?: RetryPolicyInput;
-  // How a task waits for a business service unavailable past the retry policy: the kernel's
-  // default (probes backing off from 1 minute, at most 6 hours) unless given.
   externalWait?: ExternalWaitInput;
-  // k of the run's logical clock (ADR 0002), shared by its executors and the business service:
-  // business time runs k times real time from the run's start, so hours of unavailability pass
-  // in minutes. 1 (the wall clock) unless given; leases stay on real time either way.
   clockRate?: number;
   // Follow the task's event stream as the customer's client would, and judge what it showed.
   watchStream?: boolean;
@@ -182,7 +177,6 @@ export async function runScenario(
       runId: run.id,
       pollIntervalMs: environment.pollIntervalMs ?? 100,
       turnTimeoutMs: environment.turnTimeoutMs ?? 60_000,
-      // A turn waiting for the business service may wait this much longer, in real time.
       externalWaitMs: realDuration(run.config.clock, run.config.externalWait.maxWaitMs),
       ...(options.watchStream === true
         ? {

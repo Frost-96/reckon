@@ -1,8 +1,5 @@
-// A sweep run over and over, a pause apart, until stopped; a failed sweep is reported and simply
-// tried again on the next one.
 export interface Sweeper {
   start(): void;
-  // Stops sweeping and waits for a sweep in progress to finish.
   stop(): Promise<void>;
 }
 

@@ -8,7 +8,6 @@ export interface ReadContext {
   // Aborted when the lease is lost.
   signal: AbortSignal;
   retryPolicy: RetryPolicy;
-  // Business time, which backoffs count (ADR 0002).
   clock: BusinessClock;
 }
 

@@ -24,9 +24,6 @@ import {
   sweepUntilExpired,
 } from "./testing.ts";
 
-// Long unavailability (长时间不可用): once the retry policy runs out, the task waits for the
-// business service without holding an executor, and the customer is told once.
-
 let database: ExecutionTestDatabase;
 let db: ExecutionDb;
 
@@ -39,8 +36,6 @@ afterAll(async () => {
   await database.close();
 });
 
-// A domain-neutral stock service that is down until the test brings it back; while down it still
-// answers for the items in `alwaysUp`.
 function stockService(alwaysUp: string[] = []) {
   const service = { up: false, lookups: 0 };
   const businessPackage: BusinessPackage = {
@@ -114,11 +109,9 @@ test("a read still turned away after the last retry puts the task to wait for th
   );
   expect(agentMessages).toMatchObject([{ turn: 1, payload: { kind: "waiting_external" } }]);
   expect(agentMessages[0]?.content).toContain("正在等待外部服务恢复");
-  // The call stays pending: nothing of it is logged.
   expect((await readStepLog(db, taskId)).map((step) => step.kind)).toEqual(["model"]);
 });
 
-// Business time here is the wall clock (no run): probes come after 50 ms, then 100, 200, ...
 const quickProbes = {
   initialProbeDelayMs: 50,
   probeBackoffMultiplier: 2,
@@ -144,7 +137,6 @@ test("the scheduler wakes a waiting task when its probe is due, probes back off,
   await sleep(firstDelay + 5);
   const woken = await wakeDueTasks(db);
   const stateWhenWoken = (await getTask(db, taskId))?.state;
-  // Still down: the probe fails and the task waits again, twice as long.
   const secondProbe = await executor.runOnce();
   const secondDelay = await nextProbeIn(taskId);
   service.up = true;
@@ -170,13 +162,11 @@ test("the scheduler wakes a waiting task when its probe is due, probes back off,
     ["agent", "waiting_external"],
     ["agent", "3 left."],
   ]);
-  // The model never saw the wait: its context is what a run without the outage would give it.
   expect(model.requests).toHaveLength(2);
   expect(model.requests[1]?.messages.at(-1)).toMatchObject({
     role: "tool",
     content: '{"sku":"A","units":3}',
   });
-  // Waiting over with the turn: the next one starts afresh.
   expect(await getTask(db, taskId)).toMatchObject({
     state: "WAITING_USER",
     externalWaitSince: null,
@@ -200,8 +190,6 @@ test("a task still unable to reach the service when its longest wait is up goes 
   }
   const handedOffAfter = Date.now() - start;
 
-  // Probes 50, 100 and 200 ms apart would come at 50, 150 and 350: the last is held to 300,
-  // where the wait is up.
   expect(results).toEqual([
     "waiting_external",
     "waiting_external",
@@ -225,7 +213,6 @@ test("a task still unable to reach the service when its longest wait is up goes 
 });
 
 test("a task coming back from the wait rechecks its volatile reads before going on", async () => {
-  // B's lookup goes through; A's is turned away until the service is back.
   const { service, businessPackage } = stockService(["B"]);
   const taskId = await taskAsking();
   const lookUpB: ScriptedStep = {
@@ -250,7 +237,6 @@ test("a task coming back from the wait rechecks its volatile reads before going 
 });
 
 test("when the executor serving a probe dies, the next holder's recovery names the lease running out as its trigger, not the wait", async () => {
-  // B's stock changes while the task waits, and the first recheck of it crashes its executor.
   const stock: Record<string, number> = { B: 3 };
   let bLookups = 0;
   let aUp = false;

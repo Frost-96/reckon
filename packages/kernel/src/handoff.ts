@@ -20,8 +20,6 @@ export const modelCallBudgetExceeded = "MODEL_CALL_BUDGET_EXCEEDED";
 export const leaseExpired = "LEASE_EXPIRED";
 export const writeOutcomeUnknown = "WRITE_OUTCOME_UNKNOWN";
 export const retriesExhausted = "RETRIES_EXHAUSTED";
-// The turn waited for an unavailable business service as long as it may (逻辑时间 6 小时 by
-// default); its trigger is RETRIES_EXHAUSTED.
 export const externalWaitExceeded = "EXTERNAL_WAIT_EXCEEDED";
 // A recheck found the business conditions changed in a way the task cannot cleanly stop at,
 // e.g. once a write took effect (the assess hook's reason is the handoff's detail).
@@ -51,8 +49,6 @@ export function handoffReasonOf(intent: WriteIntent): string {
   return intent.error.code;
 }
 
-// The failure a recovery follows: the previous holder's lease ran out, or the turn waited for the
-// business service while it stayed unavailable through the retry policy.
 export function recoveryTrigger(lease: Lease): string {
   return lease.recoveringFrom === "external_wait" ? retriesExhausted : leaseExpired;
 }

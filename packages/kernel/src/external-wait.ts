@@ -5,9 +5,6 @@ import { checkpoint, releaseLeases } from "./lease.ts";
 import type { ExternalWait } from "./retry.ts";
 import { appendUserVisibleMessage } from "./tasks.ts";
 
-// Long unavailability (长时间不可用): see the ExternalWait policy in retry.ts.
-
-// Told to the customer once per turn, when the turn first goes to wait.
 export const waitingNotice = "业务系统暂时无法访问，正在等待外部服务恢复，恢复后会继续为您办理。";
 
 export interface ExternalWaitContext extends HandoffContext {
@@ -16,8 +13,6 @@ export interface ExternalWaitContext extends HandoffContext {
   externalWait: ExternalWait;
 }
 
-// Gives up the lease to wait for the business service, or hands the task off once the turn has
-// waited its longest. `noticeSeq` is a seq no step of the task takes, for the notice.
 export async function waitForBusinessService(
   context: ExternalWaitContext,
   noticeSeq: number,
@@ -46,7 +41,6 @@ export async function waitForBusinessService(
       externalWait.initialProbeDelayMs * externalWait.probeBackoffMultiplier ** (waits - 1),
       externalWait.maxProbeDelayMs,
     );
-    // The last probe comes when the longest wait is up, so a service still down is found then.
     const nextProbeAt = new Date(Math.min(now + delay, giveUpAt));
     await releaseLeases(tx, [lease.taskId], {
       state: "WAITING_EXTERNAL",

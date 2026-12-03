@@ -14,8 +14,6 @@ export interface VerificationContext {
   // How long past a write's deadline verification waits, so that a request still on its way
   // has been refused by then rather than committed after the answer.
   verificationMarginMs: number;
-  // Backoff: the pauses, in business time, before asking again while the business service
-  // cannot tell.
   verificationRetryDelaysMs: readonly number[];
 }
 

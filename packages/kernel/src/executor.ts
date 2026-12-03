@@ -30,8 +30,6 @@ export interface ExecutorOptions {
   model: ModelClient | ModelForTask;
   leaseSeconds?: number;
   heartbeatIntervalMs?: number;
-  // The real time a task's business time is read at: its run's logical clock (ADR 0002) at this
-  // time, or this time itself for a task without one. The wall clock by default.
   now?: () => Date;
   // Δ, the deadline a write request carries, counted from when it is sent.
   writeDeadlineMs?: number;
@@ -42,8 +40,6 @@ export interface ExecutorOptions {
   // For requests the business service turns away or does not answer in time, for tasks outside
   // any run. A run's tasks follow the run's own policy, so every arm of an experiment shares it.
   retryPolicy?: RetryPolicy;
-  // For a business service that stays unavailable past the retry policy, for tasks outside any
-  // run; a run's tasks follow the run's own.
   externalWait?: ExternalWait;
   // What one turn may spend, for tasks outside any run; a run's tasks follow the run's budget.
   executionBudget?: ExecutionBudget;

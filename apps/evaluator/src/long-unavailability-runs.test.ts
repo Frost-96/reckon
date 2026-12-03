@@ -4,12 +4,6 @@ import { afterAll, beforeAll, expect, test } from "vitest";
 import { loadScenario, runScenario, type ScenarioEnvironment } from "./index.ts";
 import { type StackUnderTest, startStackUnderTest } from "./test-support.ts";
 
-// Condition "长时间不可用": the business service turns writes away for hours of business time.
-// The task waits for it without holding an executor, the customer told once, and the scheduler
-// probes it with backoff: a 3-hour outage is waited out and the return completes, a 7-hour one
-// outlasts the longest wait (6 hours) and the task goes to a human. A logical clock 3600 times
-// real time (ADR 0002) makes the hours seconds; leases stay on real time.
-
 let stack: StackUnderTest;
 let environment: ScenarioEnvironment;
 
@@ -57,7 +51,6 @@ test.each(["call_checkpoint", "turn_rerun"] as const)(
       ],
     });
     expect(noticesIn(result.conversation.messages)).toBe(1);
-    // Three business hours took seconds, not hours.
     expect(Date.now() - started).toBeLessThan(30_000);
     const run = await getRun(environment.executionDb, result.runId);
     expect(run?.config.clock?.rate).toBe(clockRate);

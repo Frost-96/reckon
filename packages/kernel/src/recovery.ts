@@ -34,16 +34,6 @@ export type Recovery =
   // hands off after any failure.
   | { handedOff: true };
 
-// Runs after a takeover or a wait for the business service, once the turn's progress has been
-// rebuilt from the step log. The spec's order is rebuild, verify writes whose outcome is unknown,
-// recheck volatile reads; those two belong between the rebuilt and resumed events. Until resumed is checkpointed the
-// task still needs recovery, so a holder dropped halfway leaves it to the next one.
-//
-// Under turn_rerun (arm A) the rebuild keeps only what outlives a turn: the conversation so far,
-// the customer's confirmations and the write intents. The interrupted turn starts over, so its
-// model calls and reads are made again. Reads of earlier turns are not: this arm has no recheck,
-// so when they went stale only the business service's own checks at write time catch it. Its
-// writes are verified like every other arm's before the turn starts over.
 export async function recover(
   context: RecoveryContext,
   steps: readonly NewStep[],

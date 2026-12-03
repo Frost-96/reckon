@@ -130,8 +130,6 @@ test("an unavailability window over all routes refuses reads too, while health a
   });
 });
 
-// ADR 0002: business time runs on the logical clock the run configures, T0 + (now − R0) × k,
-// here starting at the test's clock.
 function logicalClock(rate: number) {
   return startLogicalClock(rate, clock);
 }
@@ -156,7 +154,6 @@ test("under a logical clock an unavailability window of hours closes after as ma
 test("the aftersales window is judged by the logical clock too, and a reset puts the wall clock back", async () => {
   const businessClock = logicalClock(3600);
   await mock.configure({ clock: businessClock });
-  // Five real minutes are five logical days: O1, delivered two days ago, is past its 7-day window.
   advance(5 * 60_000);
 
   const rules = await mock.app.inject({ url: "/customers/C1/orders/O1/aftersales-rules" });

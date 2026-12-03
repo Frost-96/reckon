@@ -27,9 +27,7 @@ export interface Conversation {
 export interface ConversationOptions {
   runId: string;
   pollIntervalMs: number;
-  // How long the agent may take over a turn.
   turnTimeoutMs: number;
-  // How much longer once the turn waits for the business service: the longest wait the run allows.
   externalWaitMs: number;
   // Runs once the task exists, before the user says anything.
   onTaskCreated?: (taskId: string) => Promise<void>;
@@ -101,10 +99,6 @@ function respond(user: SimulatedUser, message: MessageView, followUps: string[])
   return next === undefined ? { end: "script_completed" } : { content: next };
 }
 
-// The task's state once the agent stops working on the turn; undefined on timeout. A turn
-// waiting for the business service is still being worked on, for as long as the run lets it wait.
-// The wait is known by the notice the turn's customer was sent, which a poll cannot miss the way
-// it can miss a short spell of WAITING_EXTERNAL.
 async function waitForTurnEnd(
   api: TaskApi,
   taskId: string,

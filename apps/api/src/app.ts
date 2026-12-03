@@ -7,7 +7,6 @@ import { ApiError, registerTaskRoutes } from "./tasks.ts";
 export interface AppOptions {
   // How often the lease watchdog sweeps while the app is up.
   watchdogScanIntervalMs?: number;
-  // How often the scheduler sweeps: probes of tasks waiting for the business service, idle tasks.
   schedulerScanIntervalMs?: number;
 }
 
@@ -46,7 +45,6 @@ export function buildApp(pool: pg.Pool, options: AppOptions = {}): FastifyInstan
     db,
     ...(watchdogScanIntervalMs === undefined ? {} : { scanIntervalMs: watchdogScanIntervalMs }),
   });
-  // So does the scheduler, which wakes tasks waiting for the business service and closes idle ones.
   const { schedulerScanIntervalMs } = options;
   const scheduler = createScheduler({
     db,

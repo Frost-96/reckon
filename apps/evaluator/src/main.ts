@@ -8,27 +8,6 @@ import { runScenario } from "./run-scenario.ts";
 import { InvalidScenarioError, loadScenario } from "./scenario.ts";
 import { connectToStack } from "./stack-environment.ts";
 
-// Runs one scenario against a running experiment stack and prints the result as JSON. Exit code
-// 0 when it passed, 1 when it did not, 2 when it could not be run as asked (also: a frozen test
-// scenario whose frozen content changed).
-// Defaults reach a stack started by `docker compose --profile experiment` with the same port
-// variables. Each --fault adds a fault point to the run's fault plan, e.g.
-// --fault after_write_confirmed:create_aftersales (point, then optionally the tool or operation).
-// --unavailable and --response-delay set the business mock's fault modes for the run, e.g.
-// --unavailable writes:2000 (503 for 2 s from the first write) or --response-delay reads:5000:2000
-// (reads arriving within 2 s of the first one are answered 5 s late). Each
-// --drop-connection-after-commit <endpoint> makes the next committed write to that endpoint lose
-// its response, e.g. create_aftersales.
-// --watch-stream follows the task's event stream as the customer's client would and reports the
-// drafts it showed; the run then passes only if the view ended as the written conversation.
-// --arm picks how the run recovers (default call_checkpoint).
-// --clock-rate k runs business time k times real time from the run's start (ADR 0002), for the
-// executors and the business mock alike, e.g. --unavailable writes:10800000 --clock-rate 360 for
-// 3 hours of unavailability in 30 s. Leases stay on real time.
-// --fee-check off turns the business mock's fee check off (ADR 0006): with it off, a recheck is
-// the only defence against a return fee changed during a fault (the scenario's
-// businessChangesDuringFault, made once the first planned fault has fired).
-
 const usage = `Usage: pnpm scenario <scenario.json> [--arm <arm>] [--fault <point>[:<target>]]...
   [--unavailable <scope>:<durationMs>] [--response-delay <scope>:<delayMs>:<durationMs>]
   [--drop-connection-after-commit <endpoint>]... [--fee-check on|off] [--clock-rate <k>]

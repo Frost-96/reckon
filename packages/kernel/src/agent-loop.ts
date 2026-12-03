@@ -50,21 +50,13 @@ interface TaskHistory {
   customerMessages: UserVisibleMessage[];
   // The steps the context is built from: the log without the steps turn reruns discarded.
   steps: NewStep[];
-  // Discarded steps keep their seqs, so the next seq follows the whole log, and every message:
-  // the kernel's notice of a wait takes a seq no step takes.
   nextSeq: number;
   // What rechecks told the model, each in its turn after the step it follows.
   notices: RecheckNotice[];
 }
 
-// How a turn ended: waiting for the customer, waiting for the business service, or handed over
-// to a human.
 export type TurnEnd = "waiting_user" | "waiting_external" | "handed_off";
 
-// Runs the lease holder's current turn until the agent replies to the customer or asks them
-// something. Progress comes from the step log, so a turn resumes after the last logged step.
-// When the business service stays unavailable through the retry policy, the turn waits for it
-// instead, apart from handoff_on_failure (arm C), which hands the task off.
 export async function runTurn(context: TurnContext): Promise<TurnEnd> {
   const history = await loadHistory(context.db, context.lease.taskId);
   try {
@@ -279,10 +271,6 @@ async function runToolCall(
   return { step: toolStep(lease, call, seq, parameters, outcome) };
 }
 
-// The other arms wait for the business service when it stays unavailable through the retry
-// policy (see runTurn); handoff_on_failure hands the task off instead. It has nothing to
-// verify first: a write turned away was certainly not committed, and under this arm no write is
-// left without an answer while a turn goes on (an unknown outcome is handed off at once).
 async function handOffWhenRetriesRunOut(
   context: TurnContext,
   run: () => Promise<OutcomeOrHandOff>,

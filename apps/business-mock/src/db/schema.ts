@@ -46,7 +46,6 @@ export const mockConfig = pgTable(
     // Responses to requests in scope go out late.
     responseDelay: jsonb().$type<ResponseDelaySetting>(),
     responseDelayOpenedAt: timestamptz(),
-    // The run's logical clock (ADR 0002), which business time follows; null: the wall clock.
     clock: jsonb().$type<LogicalClock>(),
   },
   (t) => [
