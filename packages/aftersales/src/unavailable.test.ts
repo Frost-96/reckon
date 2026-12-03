@@ -1,4 +1,4 @@
-import { createTask, listWriteIntents, postCustomerMessage } from "@reckon/kernel";
+import { listWriteIntents, postCustomerMessage } from "@reckon/kernel";
 import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
 import {
   type AftersalesUnderTest,
@@ -10,7 +10,7 @@ let env: AftersalesUnderTest;
 
 beforeAll(async () => {
   env = await startAftersalesUnderTest({
-    executor: {
+    run: {
       retryPolicy: {
         maxAttempts: 4,
         initialBackoffMs: 100,
@@ -48,8 +48,8 @@ const kettleReturn = {
 };
 
 async function lookUpOrder() {
-  const task = await createTask(env.db, { customerId: "C1" });
-  await postCustomerMessage(env.db, task.id, "订单 O1 还能退吗？");
+  const taskId = await env.newTask("C1");
+  await postCustomerMessage(env.db, taskId, "订单 O1 还能退吗？");
   const model = await env.runTurn([
     { toolCalls: [{ name: "query_order", arguments: { orderId: "O1" } }] },
     { content: "还可以退。" },

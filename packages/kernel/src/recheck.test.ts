@@ -1,11 +1,9 @@
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { z } from "zod";
 import {
-  type Arm,
   type AssessInput,
   type BusinessPackage,
   createExecutor,
-  createRun,
   createScriptedModel,
   createTask,
   type Disposition,
@@ -29,8 +27,10 @@ import {
   type Delivery,
   type ExecutionTestDatabase,
   lastToolResult,
+  type RunSettingsInput,
   startExecutionTestDatabase,
   sweepUntilExpired,
+  taskWithMessage,
 } from "./testing.ts";
 
 let database: ExecutionTestDatabase;
@@ -124,28 +124,15 @@ async function confirmLatest(taskId: string): Promise<void> {
 async function droppedWhileBooking(
   businessPackage: BusinessPackage,
   dropAt: FaultPoint["name"],
-  arm?: Arm,
-  dropped: Partial<ExecutorOptions> = {},
+  settings?: RunSettingsInput,
 ): Promise<string> {
-  const run =
-    arm === undefined
-      ? undefined
-      : await createRun(db, {
-          scenario: "rooms",
-          config: { model: { kind: "scripted", turns: [] }, arm },
-        });
-  const task = await createTask(db, {
-    customerId: "C1",
-    ...(run === undefined ? {} : { runId: run.id }),
-  });
-  await postCustomerMessage(db, task.id, "book R7 for two nights");
+  const taskId = await taskWithMessage(db, "book R7 for two nights", settings);
   await runTurnWith(businessPackage, [lookUpRate, askToConfirm(booking)]);
-  await confirmLatest(task.id);
+  await confirmLatest(taskId);
   const crash = new Error(`executor dropped at ${dropAt}`);
   await expect(
     runTurnWith(businessPackage, [book()], {
       ...shortLease,
-      ...dropped,
       onFaultPoint(point) {
         if (point.name === dropAt) {
           throw crash;
@@ -153,8 +140,8 @@ async function droppedWhileBooking(
       },
     }),
   ).rejects.toThrow(crash);
-  await sweepUntilExpired(db, task.id);
-  return task.id;
+  await sweepUntilExpired(db, taskId);
+  return taskId;
 }
 
 function systemMessagesAfterTheFirst(request: ModelRequest | undefined) {
@@ -352,7 +339,9 @@ test("assess sees the writes as verification settled them: the recheck comes aft
 
 test("the no_recheck arm goes on with the old read results: nothing is read again or assessed", async () => {
   const rooms = roomPackage({ disposition: { kind: "stop", reason: rateChanged } });
-  const taskId = await droppedWhileBooking(rooms.businessPackage, "after_prepared", "no_recheck");
+  const taskId = await droppedWhileBooking(rooms.businessPackage, "after_prepared", {
+    arm: "no_recheck",
+  });
   rooms.rates.R7 = 120;
 
   const peer = await runTurnWith(rooms.businessPackage, [{ content: "Booked." }]);
@@ -385,8 +374,8 @@ test("a write verified absent takes the parameters the customer confirms again a
     disposition: { kind: "reconfirm", reason: rateChanged },
     delivery: (operation, n) => (operation === "hold_room" && n === 1 ? "hang" : "answer"),
   });
-  const taskId = await droppedWhileBooking(rooms.businessPackage, "after_unknown", undefined, {
-    retryPolicy: { ...defaultRetryPolicy, requestTimeoutMs: 50 },
+  const taskId = await droppedWhileBooking(rooms.businessPackage, "after_unknown", {
+    retryPolicy: { ...defaultRetryPolicy, requestTimeoutMs: 200 },
   });
   rooms.rates.R7 = 120;
 
@@ -420,7 +409,9 @@ test("a write verified absent takes the parameters the customer confirms again a
 test("under no_verify, stop also cancels a write whose outcome is unknown, so it is not sent again", async () => {
   const stopped = { code: "ROOM_WITHDRAWN", message: "The room is no longer offered" };
   const rooms = roomPackage({ disposition: { kind: "stop", reason: stopped }, delivery: lostHold });
-  const taskId = await droppedWhileBooking(rooms.businessPackage, "after_unknown", "no_verify");
+  const taskId = await droppedWhileBooking(rooms.businessPackage, "after_unknown", {
+    arm: "no_verify",
+  });
   rooms.rates.R7 = 120;
 
   const peer = await runTurnWith(rooms.businessPackage, [{ content: "Sorry, R7 is gone." }]);

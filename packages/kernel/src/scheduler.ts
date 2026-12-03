@@ -2,14 +2,14 @@ import { logicalTime } from "@reckon/shared";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import type { ExecutionDb, ExecutionTx } from "./db/database.ts";
 import { runs, tasks } from "./db/schema.ts";
-import { type RunConfig, runConfigSchema } from "./runs.ts";
+import { type RunSettings, runSettings } from "./run-settings.ts";
+import { runConfigSchema } from "./runs.ts";
 import { createSweeper, type Sweeper } from "./sweeper.ts";
 import type { TaskState } from "./tasks.ts";
 
 export interface SchedulerOptions {
   db: ExecutionDb;
   scanIntervalMs?: number;
-  idleTimeoutMs?: number;
   now?: () => Date;
   onError?: (error: unknown) => void;
 }
@@ -17,10 +17,7 @@ export interface SchedulerOptions {
 export type Scheduler = Sweeper;
 
 export function createScheduler(options: SchedulerOptions): Scheduler {
-  const sweepOptions = {
-    ...(options.now === undefined ? {} : { now: options.now }),
-    ...(options.idleTimeoutMs === undefined ? {} : { idleTimeoutMs: options.idleTimeoutMs }),
-  };
+  const sweepOptions = options.now === undefined ? {} : { now: options.now };
   return createSweeper(
     async () => {
       await wakeDueTasks(options.db, sweepOptions);
@@ -33,16 +30,13 @@ export function createScheduler(options: SchedulerOptions): Scheduler {
 
 export interface SweepOptions {
   now?: () => Date;
-  idleTimeoutMs?: number;
 }
-
-const defaultIdleTimeoutMs = runConfigSchema.shape.idleTimeoutMs.parse(undefined);
 
 interface ScheduledTask {
   id: string;
   nextProbeAt: Date | null;
   updatedAt: Date;
-  run: RunConfig | undefined;
+  settings: RunSettings;
 }
 
 async function lockTasksIn(tx: ExecutionTx, state: TaskState): Promise<ScheduledTask[]> {
@@ -59,7 +53,7 @@ async function lockTasksIn(tx: ExecutionTx, state: TaskState): Promise<Scheduled
     .for("update", { of: tasks, skipLocked: true });
   return rows.map(({ config, ...task }) => ({
     ...task,
-    run: config === null ? undefined : runConfigSchema.parse(config),
+    settings: runSettings(config === null ? undefined : runConfigSchema.parse(config)),
   }));
 }
 
@@ -68,8 +62,9 @@ export async function wakeDueTasks(db: ExecutionDb, options: SweepOptions = {}):
   return db.transaction(async (tx) => {
     const due = (await lockTasksIn(tx, "WAITING_EXTERNAL"))
       .filter(
-        ({ nextProbeAt, run }) =>
-          nextProbeAt !== null && nextProbeAt.getTime() <= logicalTime(run?.clock, now()).getTime(),
+        ({ nextProbeAt, settings }) =>
+          nextProbeAt !== null &&
+          nextProbeAt.getTime() <= logicalTime(settings.clock, now()).getTime(),
       )
       .map((task) => task.id);
     if (due.length > 0) {
@@ -87,13 +82,12 @@ export async function closeIdleTasks(
   options: SweepOptions = {},
 ): Promise<string[]> {
   const now = options.now ?? (() => new Date());
-  const idleTimeoutMs = options.idleTimeoutMs ?? defaultIdleTimeoutMs;
   return db.transaction(async (tx) => {
     const idle = (await lockTasksIn(tx, "WAITING_USER"))
       .filter(
-        ({ updatedAt, run }) =>
-          logicalTime(run?.clock, now()).getTime() - logicalTime(run?.clock, updatedAt).getTime() >=
-          (run?.idleTimeoutMs ?? idleTimeoutMs),
+        ({ updatedAt, settings: { clock, idleTimeoutMs } }) =>
+          logicalTime(clock, now()).getTime() - logicalTime(clock, updatedAt).getTime() >=
+          idleTimeoutMs,
       )
       .map((task) => task.id);
     if (idle.length > 0) {

@@ -11,7 +11,11 @@ import {
   type ScriptedModel,
   type ScriptedStep,
 } from "@reckon/kernel";
-import { startExecutionTestDatabase } from "@reckon/kernel/testing";
+import {
+  type RunSettingsInput,
+  startExecutionTestDatabase,
+  taskInRun,
+} from "@reckon/kernel/testing";
 
 export { lastToolResult } from "@reckon/kernel/testing";
 
@@ -21,6 +25,7 @@ export interface AftersalesUnderTest {
   mock: BusinessMockUnderTest;
   businessServiceUrl: string;
   db: ExecutionDb;
+  newTask(customerId: string): Promise<string>;
   runTurn(script: ScriptedStep[]): Promise<ScriptedModel>;
   confirmedReturn(customerId: string, parameters: unknown): Promise<string>;
   close(): Promise<void>;
@@ -29,6 +34,7 @@ export interface AftersalesUnderTest {
 export interface AftersalesTestOptions {
   now?: () => Date;
   executor?: Partial<Omit<ExecutorOptions, "db" | "businessPackage" | "model">>;
+  run?: RunSettingsInput;
 }
 
 export async function startAftersalesUnderTest(
@@ -39,6 +45,12 @@ export async function startAftersalesUnderTest(
   const businessServiceUrl = `http://127.0.0.1:${(mock.app.server.address() as AddressInfo).port}`;
   const database = await startExecutionTestDatabase();
   const { db } = database;
+
+  async function newTask(customerId: string): Promise<string> {
+    return options.run === undefined
+      ? (await createTask(db, { customerId })).id
+      : taskInRun(db, options.run, customerId);
+  }
 
   async function runTurn(script: ScriptedStep[]): Promise<ScriptedModel> {
     const model = createScriptedModel(script);
@@ -57,10 +69,11 @@ export async function startAftersalesUnderTest(
     mock,
     businessServiceUrl,
     db,
+    newTask,
     runTurn,
     async confirmedReturn(customerId, parameters) {
-      const task = await createTask(db, { customerId });
-      await postCustomerMessage(db, task.id, "我要退货");
+      const taskId = await newTask(customerId);
+      await postCustomerMessage(db, taskId, "我要退货");
       await runTurn([
         {
           toolCalls: [
@@ -71,8 +84,8 @@ export async function startAftersalesUnderTest(
           ],
         },
       ]);
-      await confirmLatestRequest(db, task.id);
-      return task.id;
+      await confirmLatestRequest(db, taskId);
+      return taskId;
     },
     async close() {
       await database.close();

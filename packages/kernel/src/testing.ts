@@ -14,6 +14,7 @@ import {
 } from "./business-package.ts";
 import { connectExecutionDb, type ExecutionDb, migrateExecutionDatabase } from "./db/database.ts";
 import type { ModelRequest } from "./model.ts";
+import { createRun, type RunConfigInput } from "./runs.ts";
 import { createTask, postCustomerMessage } from "./tasks.ts";
 import { expireLeases } from "./watchdog.ts";
 
@@ -51,8 +52,30 @@ export async function sweepUntilExpired(
   }
 }
 
-export async function taskWithMessage(db: ExecutionDb, content: string): Promise<string> {
-  const task = await createTask(db, { customerId: "C1" });
+export type RunSettingsInput = Omit<RunConfigInput, "model" | "faultPlan" | "businessService">;
+
+export async function taskInRun(
+  db: ExecutionDb,
+  settings: RunSettingsInput,
+  customerId = "C1",
+): Promise<string> {
+  const run = await createRun(db, {
+    scenario: "test",
+    config: { model: { kind: "scripted", turns: [] }, ...settings },
+  });
+  const task = await createTask(db, { customerId, runId: run.id });
+  return task.id;
+}
+
+export async function taskWithMessage(
+  db: ExecutionDb,
+  content: string,
+  settings?: RunSettingsInput,
+): Promise<string> {
+  const task =
+    settings === undefined
+      ? await createTask(db, { customerId: "C1" })
+      : { id: await taskInRun(db, settings) };
   await postCustomerMessage(db, task.id, content);
   return task.id;
 }

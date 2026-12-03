@@ -1,5 +1,4 @@
 import { runTurn, type TurnEnd } from "./agent-loop.ts";
-import { behaviourOf } from "./arm.ts";
 import { businessClock } from "./business-clock.ts";
 import type { BusinessPackage } from "./business-package.ts";
 import type { ExecutionDb } from "./db/database.ts";
@@ -7,13 +6,8 @@ import type { FaultPointHook } from "./fault-points.ts";
 import { checkWritesFirst } from "./handoff.ts";
 import { claimTask, type Lease, LeaseLostError, renewLease } from "./lease.ts";
 import type { ModelClient } from "./model.ts";
-import {
-  defaultExternalWait,
-  defaultRetryPolicy,
-  type ExternalWait,
-  type RetryPolicy,
-} from "./retry.ts";
-import { defaultExecutionBudget, type ExecutionBudget, getRun } from "./runs.ts";
+import { runSettings } from "./run-settings.ts";
+import { getRun } from "./runs.ts";
 import { createToolRegistry } from "./tool-registry.ts";
 
 export type ModelForTask = (task: {
@@ -32,9 +26,6 @@ export interface ExecutorOptions {
   writeDeadlineMs?: number;
   verificationMarginMs?: number;
   verificationRetryDelaysMs?: readonly number[];
-  retryPolicy?: RetryPolicy;
-  externalWait?: ExternalWait;
-  executionBudget?: ExecutionBudget;
   onFaultPoint?: FaultPointHook;
   pollIntervalMs?: number;
   onError?: (error: unknown) => void;
@@ -74,24 +65,24 @@ export function createExecutor(options: ExecutorOptions): Executor {
           ? await options.model({ taskId: lease.taskId, runId: lease.runId })
           : options.model;
       const run = lease.runId === null ? undefined : await getRun(options.db, lease.runId);
+      const settings = runSettings(run?.config);
       const result = await runTurn({
         db: options.db,
         lease,
-        arm: behaviourOf(run?.config.arm ?? "call_checkpoint"),
+        arm: settings.arm,
         systemPrompt: options.businessPackage.systemPrompt,
         suggestNextStep,
         tools,
         assess: options.businessPackage.assess?.bind(options.businessPackage),
         model,
         signal: controller.signal,
-        clock: businessClock(run?.config.clock, options.now),
+        clock: businessClock(settings.clock, options.now),
         writeDeadlineMs: options.writeDeadlineMs ?? 5000,
         verificationMarginMs: options.verificationMarginMs ?? 2000,
         verificationRetryDelaysMs: options.verificationRetryDelaysMs ?? [2000, 4000],
-        retryPolicy: run?.config.retryPolicy ?? options.retryPolicy ?? defaultRetryPolicy,
-        externalWait: run?.config.externalWait ?? options.externalWait ?? defaultExternalWait,
-        executionBudget:
-          run?.config.executionBudget ?? options.executionBudget ?? defaultExecutionBudget,
+        retryPolicy: settings.retryPolicy,
+        externalWait: settings.externalWait,
+        executionBudget: settings.executionBudget,
         onFaultPoint: options.onFaultPoint ?? (() => {}),
       });
       return { taskId: lease.taskId, result };

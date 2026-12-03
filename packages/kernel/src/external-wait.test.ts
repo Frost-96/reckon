@@ -5,7 +5,6 @@ import {
   type BusinessPackage,
   createExecutor,
   createScriptedModel,
-  createTask,
   defineReadTool,
   type ExecutionDb,
   type ExecutorOptions,
@@ -13,15 +12,16 @@ import {
   getTask,
   listRechecks,
   listUserVisibleMessages,
-  postCustomerMessage,
   readStepLog,
   type ScriptedStep,
   wakeDueTasks,
 } from "./index.ts";
 import {
   type ExecutionTestDatabase,
+  type RunSettingsInput,
   startExecutionTestDatabase,
   sweepUntilExpired,
+  taskWithMessage,
 } from "./testing.ts";
 
 let database: ExecutionTestDatabase;
@@ -68,10 +68,8 @@ const quickRetries = {
 
 const lookUpA: ScriptedStep = { toolCalls: [{ name: "look_up_stock", arguments: { sku: "A" } }] };
 
-async function taskAsking(): Promise<string> {
-  const task = await createTask(db, { customerId: "C1" });
-  await postCustomerMessage(db, task.id, "how many A are left?");
-  return task.id;
+async function taskAsking(settings: RunSettingsInput = {}): Promise<string> {
+  return taskWithMessage(db, "how many A are left?", { retryPolicy: quickRetries, ...settings });
 }
 
 function executorFor(
@@ -85,7 +83,6 @@ function executorFor(
     owner: "executor-1",
     businessPackage,
     model,
-    retryPolicy: quickRetries,
     ...options,
   });
   return { executor, model };
@@ -126,10 +123,8 @@ async function nextProbeIn(taskId: string): Promise<number> {
 
 test("the scheduler wakes a waiting task when its probe is due, probes back off, and once the service is back the turn goes on, the customer told of the wait only once", async () => {
   const { service, businessPackage } = stockService();
-  const taskId = await taskAsking();
-  const { executor, model } = executorFor(businessPackage, [lookUpA, { content: "3 left." }], {
-    externalWait: quickProbes,
-  });
+  const taskId = await taskAsking({ externalWait: quickProbes });
+  const { executor, model } = executorFor(businessPackage, [lookUpA, { content: "3 left." }]);
 
   await executor.runOnce();
   const notYet = await wakeDueTasks(db);
@@ -176,10 +171,8 @@ test("the scheduler wakes a waiting task when its probe is due, probes back off,
 
 test("a task still unable to reach the service when its longest wait is up goes to a human, told why", async () => {
   const { businessPackage } = stockService();
-  const taskId = await taskAsking();
-  const { executor } = executorFor(businessPackage, [lookUpA, { content: "3 left." }], {
-    externalWait: { ...quickProbes, maxWaitMs: 300 },
-  });
+  const taskId = await taskAsking({ externalWait: { ...quickProbes, maxWaitMs: 300 } });
+  const { executor } = executorFor(businessPackage, [lookUpA, { content: "3 left." }]);
   const start = Date.now();
 
   const results: unknown[] = [(await executor.runOnce())?.result];
@@ -214,13 +207,11 @@ test("a task still unable to reach the service when its longest wait is up goes 
 
 test("a task coming back from the wait rechecks its volatile reads before going on", async () => {
   const { service, businessPackage } = stockService(["B"]);
-  const taskId = await taskAsking();
+  const taskId = await taskAsking({ externalWait: quickProbes });
   const lookUpB: ScriptedStep = {
     toolCalls: [{ name: "look_up_stock", arguments: { sku: "B" } }],
   };
-  const { executor } = executorFor(businessPackage, [lookUpB, lookUpA, { content: "3 of each." }], {
-    externalWait: quickProbes,
-  });
+  const { executor } = executorFor(businessPackage, [lookUpB, lookUpA, { content: "3 of each." }]);
 
   await executor.runOnce();
   const rechecksWhileWaiting = await listRechecks(db, taskId);
@@ -262,14 +253,13 @@ test("when the executor serving a probe dies, the next holder's recovery names t
     ],
     assess: () => ({ kind: "handoff", reason: { code: "STOCK_CHANGED", message: "B changed" } }),
   };
-  const taskId = await taskAsking();
+  const taskId = await taskAsking({ externalWait: quickProbes });
   const script: ScriptedStep[] = [
     { toolCalls: [{ name: "look_up_stock", arguments: { sku: "B" } }] },
     lookUpA,
     { content: "Done." },
   ];
   const options = {
-    externalWait: quickProbes,
     leaseSeconds: 0.3,
     heartbeatIntervalMs: 100,
     onError: () => {},
