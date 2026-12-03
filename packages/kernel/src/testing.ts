@@ -115,7 +115,7 @@ export interface AskedVerification {
   at: Date;
 }
 
-export type Delivery = "answer" | "lose" | "hang" | "mismatch" | "fail";
+export type Delivery = "answer" | "lose" | "hang" | "mismatch" | "late" | "fail";
 
 export interface BookingServiceOptions {
   delivery?: (operation: string, n: number) => Delivery;
@@ -136,6 +136,11 @@ const bookingParameters = z.object({
 const mismatch: ToolError = {
   code: "IDEMPOTENCY_KEY_PARAMETER_MISMATCH",
   message: "This idempotency key was used with different parameters",
+};
+
+const deadlineExceeded: ToolError = {
+  code: "DEADLINE_EXCEEDED",
+  message: "The request's deadline passed before it could be committed",
 };
 
 const serviceUnavailable: ToolError = {
@@ -179,6 +184,9 @@ export function bookingService({
     const how = delivery(operation, n);
     if (how === "mismatch") {
       return { status: "parameter_mismatch", error: mismatch };
+    }
+    if (how === "late") {
+      return { status: "deadline_exceeded", error: deadlineExceeded };
     }
     if (how === "hang") {
       return new Promise((_resolve, reject) => {

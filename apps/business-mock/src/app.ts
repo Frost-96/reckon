@@ -5,7 +5,7 @@ import { findAftersales } from "./aftersales.ts";
 import { businessTime, readMockConfig } from "./config.ts";
 import { connectBusinessDb } from "./db/database.ts";
 import { Rejection } from "./errors.ts";
-import { registerFaults } from "./faults.ts";
+import { lateCommits, registerFaults } from "./faults.ts";
 import { findAftersalesRules, findOrders } from "./orders.ts";
 import { registerWriteRoutes } from "./writes.ts";
 
@@ -37,6 +37,8 @@ export function buildApp({
   });
 
   registerFaults(app, db, now);
+  const late = lateCommits(db);
+  app.addHook("onClose", async () => late.close());
 
   app.get("/health", async (_request, reply) => {
     try {
@@ -68,21 +70,26 @@ export function buildApp({
     },
   );
 
-  app.get<{ Params: { customerId: string }; Querystring: { orderId?: string } }>(
-    "/customers/:customerId/aftersales",
-    async (request) => {
-      const { orderId } = request.query;
-      return findAftersales(db, {
-        customerId: request.params.customerId,
-        ...(orderId === undefined ? {} : { orderId }),
-      });
-    },
-  );
+  app.get<{
+    Params: { customerId: string };
+    Querystring: { orderId?: string; clientRef?: string };
+  }>("/customers/:customerId/aftersales", async (request) => {
+    const { orderId, clientRef } = request.query;
+    const found = await findAftersales(db, {
+      customerId: request.params.customerId,
+      ...(orderId === undefined ? {} : { orderId }),
+      ...(clientRef === undefined ? {} : { clientRef }),
+    });
+    if (clientRef !== undefined) {
+      late.lookedUp(clientRef);
+    }
+    return found;
+  });
 
-  registerWriteRoutes(app, db, now);
+  registerWriteRoutes(app, db, now, late);
 
   if (adminEnabled) {
-    registerAdminRoutes(app, db);
+    registerAdminRoutes(app, db, late);
   }
 
   return app;

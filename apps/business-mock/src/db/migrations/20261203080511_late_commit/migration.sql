@@ -1,0 +1,1 @@
+ALTER TABLE "mock_config" ADD COLUMN "late_commit" text[] DEFAULT '{}'::text[] NOT NULL;

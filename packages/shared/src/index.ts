@@ -1,5 +1,6 @@
 export { canonicalHash, canonicalJson } from "./canonical.ts";
 export {
+  businessDuration,
   type LogicalClock,
   logicalClockSchema,
   logicalTime,

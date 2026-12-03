@@ -358,6 +358,76 @@ test("a write still turned away at its last attempt leaves the task waiting for 
   ]);
 });
 
+test("a write refused for arriving past its deadline is resent under the same operation ID with a fresh deadline", async () => {
+  const { sent, verifications, businessPackage } = bookingService({
+    delivery: (operation, n) => (operation === "hold_room" && n === 1 ? "late" : "answer"),
+  });
+  const taskId = await confirmedTask(businessPackage, booking);
+
+  await runTurnWith(
+    businessPackage,
+    [{ toolCalls: [{ name: "book_room", arguments: booking }] }, { content: "Booked." }],
+    { retryPolicy: quickRetries },
+  );
+
+  expect(sent.map((write) => write.operation)).toEqual(["hold_room", "hold_room", "issue_voucher"]);
+  const [late, resent] = sent;
+  expect(resent?.operationId).toBe(late?.operationId);
+  expect(resent?.deadline.getTime()).toBeGreaterThan(late?.deadline.getTime() ?? Number.NaN);
+  expect(verifications).toEqual([]);
+  expect(await listWriteIntents(db, taskId)).toMatchObject([
+    { operation: "hold_room", state: "CONFIRMED", deadline: resent?.deadline },
+    { operation: "issue_voucher", state: "CONFIRMED" },
+  ]);
+});
+
+test("a write refused past its deadline at every attempt waits for the service still SENT, and the next holder verifies before sending it again", async () => {
+  const { sent, verifications, businessPackage } = bookingService({
+    delivery: (operation, n) => (operation === "hold_room" && n <= 3 ? "late" : "answer"),
+  });
+  const taskId = await confirmedTask(businessPackage, booking);
+  const givingUp = createExecutor({
+    db,
+    owner: "executor-1",
+    businessPackage,
+    model: createScriptedModel([{ toolCalls: [{ name: "book_room", arguments: booking }] }]),
+    retryPolicy: quickRetries,
+    externalWait: { ...defaultExternalWait, initialProbeDelayMs: 1 },
+    writeDeadlineMs: 50,
+    verificationMarginMs: 10,
+    ...shortLease,
+  });
+
+  expect(await givingUp.runOnce()).toEqual({ taskId, result: "waiting_external" });
+
+  expect(sent.map((write) => write.operation)).toEqual(["hold_room", "hold_room", "hold_room"]);
+  expect(await listWriteIntents(db, taskId)).toMatchObject([
+    { operation: "hold_room", state: "SENT", deadline: sent[2]?.deadline },
+  ]);
+
+  await sleep(5);
+  expect(await wakeDueTasks(db)).toContain(taskId);
+  await runTurnWith(businessPackage, [{ content: "Booked." }], {
+    owner: "executor-2",
+    retryPolicy: quickRetries,
+    writeDeadlineMs: 50,
+    verificationMarginMs: 10,
+  });
+
+  expect(verifications.map((asked) => asked.operation)).toEqual(["hold_room"]);
+  expect(sent.map((write) => write.operation)).toEqual([
+    "hold_room",
+    "hold_room",
+    "hold_room",
+    "hold_room",
+    "issue_voucher",
+  ]);
+  expect((await listWriteIntents(db, taskId)).map((intent) => intent.state)).toEqual([
+    "CONFIRMED",
+    "CONFIRMED",
+  ]);
+});
+
 test("an intent still PREPARED is sent with newly confirmed parameters under its original operation ID", async () => {
   const { sent, businessPackage } = bookingService();
   const taskId = await confirmedTask(businessPackage, booking);

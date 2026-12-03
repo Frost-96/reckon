@@ -13,6 +13,7 @@ export const faultSettingsSchema = z
     unavailability: z.object(faultWindow).strict(),
     responseDelay: z.object({ ...faultWindow, delayMs: z.int().positive() }).strict(),
     dropConnectionAfterCommit: z.array(z.enum(writeEndpoints)),
+    lateCommit: z.array(z.enum(writeEndpoints)),
   })
   .strict();
 
@@ -22,6 +23,7 @@ export const faultModes = [
   "unavailability",
   "responseDelay",
   "dropConnectionAfterCommit",
+  "lateCommit",
 ] as const satisfies readonly FaultMode[];
 export const windowFaultModes = [
   "unavailability",
@@ -31,6 +33,8 @@ export type WindowFaultMode = (typeof windowFaultModes)[number];
 export type UnavailabilitySetting = FaultSettings["unavailability"];
 export type ResponseDelaySetting = FaultSettings["responseDelay"];
 
+export type IdempotencyMode = (typeof idempotencyModes)[number];
+
 const switches = {
   idempotencyMode: z.enum(idempotencyModes),
   checkFee: z.boolean(),
@@ -38,7 +42,8 @@ const switches = {
   clock: logicalClockSchema.nullable(),
 };
 
-const { unavailability, responseDelay, dropConnectionAfterCommit } = faultSettingsSchema.shape;
+const { unavailability, responseDelay, dropConnectionAfterCommit, lateCommit } =
+  faultSettingsSchema.shape;
 
 export const configPatchSchema = z
   .object({
@@ -46,6 +51,7 @@ export const configPatchSchema = z
     unavailability: unavailability.nullable(),
     responseDelay: responseDelay.nullable(),
     dropConnectionAfterCommit,
+    lateCommit,
   })
   .partial()
   .strict();
@@ -62,6 +68,7 @@ export const mockConfigViewSchema = z
     unavailability: unavailability.extend(openedAt).nullable(),
     responseDelay: responseDelay.extend(openedAt).nullable(),
     dropConnectionAfterCommit,
+    lateCommit,
   })
   .strict();
 export type MockConfigView = z.output<typeof mockConfigViewSchema>;

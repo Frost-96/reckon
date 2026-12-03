@@ -25,3 +25,7 @@ export function logicalTime(clock: LogicalClock | null | undefined, real: Date):
 export function realDuration(clock: LogicalClock | null | undefined, ms: number): number {
   return clock == null ? ms : ms / clock.rate;
 }
+
+export function businessDuration(clock: LogicalClock | null | undefined, realMs: number): number {
+  return clock == null ? realMs : realMs * clock.rate;
+}

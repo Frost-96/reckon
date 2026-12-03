@@ -1,3 +1,4 @@
+import { type LogicalClock, logicalTime, startLogicalClock } from "@reckon/shared";
 import { afterAll, beforeAll, expect, onTestFinished, test } from "vitest";
 import {
   type Arm,
@@ -60,7 +61,7 @@ async function runTurnWith(
 
 async function confirmedTask(
   businessPackage: BusinessPackage,
-  runConfig?: { arm?: Arm },
+  runConfig?: { arm?: Arm; clock?: LogicalClock },
 ): Promise<string> {
   const run =
     runConfig === undefined
@@ -124,6 +125,33 @@ test("a write whose response was lost is verified only after its deadline and th
     issue_voucher: { voucherId: `V-${voucher?.operationId.slice(0, 8)}` },
   });
 });
+
+test("under a sped-up business clock a write still gets its deadline and margin in real time before it is verified", async () => {
+  const clock = startLogicalClock(60);
+  const service = bookingService({
+    delivery: (operation, n) => (operation === "hold_room" && n === 1 ? "lose" : "answer"),
+  });
+  const taskId = await confirmedTask(service.businessPackage, { clock });
+  const sentFrom = new Date();
+
+  await runTurnWith(service.businessPackage, [book, { content: "Booked." }], {
+    writeDeadlineMs: 200,
+    verificationMarginMs: 100,
+  });
+
+  const [hold] = service.sent;
+  const verifiedAt = service.verifications[0]?.at ?? new Date(0);
+  expect(hold?.deadline.getTime()).toBeGreaterThanOrEqual(
+    logicalTime(clock, sentFrom).getTime() + 200 * 60,
+  );
+  expect(verifiedAt.getTime() - sentFrom.getTime()).toBeGreaterThanOrEqual(300 - timerSlackMs);
+  expect((await listWriteIntents(db, taskId)).map((intent) => intent.state)).toEqual([
+    "VERIFIED_DONE",
+    "CONFIRMED",
+  ]);
+});
+
+const timerSlackMs = 2;
 
 test("a write that timed out and is verified absent goes out again under its original operation ID and parameters", async () => {
   const service = bookingService({

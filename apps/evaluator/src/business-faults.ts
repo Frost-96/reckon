@@ -1,3 +1,4 @@
+import { writeEndpoints } from "@reckon/business-mock/schema";
 import {
   type FaultMode,
   faultModes,
@@ -8,8 +9,12 @@ import {
   serviceSettingsOf,
   windowFaultModes,
 } from "@reckon/business-mock/settings";
-import type { z } from "zod";
-import { configureBusinessMock, readBusinessMockConfig } from "./http.ts";
+import { z } from "zod";
+import { configureBusinessMock, readBusinessMockConfig, readHeldWrites } from "./http.ts";
+
+const heldWritesSchema = z.array(
+  z.object({ endpoint: z.enum(writeEndpoints), clientRef: z.string() }).strict(),
+);
 
 export const businessFaultsSchema = faultSettingsSchema.partial();
 
@@ -64,6 +69,19 @@ export async function reportBusinessFaults(
       mode: "dropConnectionAfterCommit",
       setting: drops,
       hit: drops.every((endpoint) => !pending.has(endpoint)),
+      openedAt: null,
+    });
+  }
+  const late = faults.lateCommit;
+  if (late !== undefined) {
+    const pending = new Set(config.lateCommit);
+    const stillHeld = new Set(
+      heldWritesSchema.parse(await readHeldWrites(businessMockUrl)).map((write) => write.endpoint),
+    );
+    reports.push({
+      mode: "lateCommit",
+      setting: late,
+      hit: late.every((endpoint) => !pending.has(endpoint) && !stillHeld.has(endpoint)),
       openedAt: null,
     });
   }

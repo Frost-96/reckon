@@ -1,4 +1,5 @@
 import { setTimeout as sleep } from "node:timers/promises";
+import type { IdempotencyMode } from "@reckon/business-mock/settings";
 import {
   type Arm,
   createRun,
@@ -54,6 +55,7 @@ export interface RunOptions {
   faultPlan?: PlannedFault[];
   businessFaults?: BusinessFaults;
   checkFee?: boolean;
+  idempotencyMode?: IdempotencyMode;
   retryPolicy?: RetryPolicyInput;
   externalWait?: ExternalWaitInput;
   clockRate?: number;
@@ -110,11 +112,13 @@ export async function runScenario(
     fixture: businessFixture(scenario.business, now()),
   });
   const clock = options.clockRate === undefined ? undefined : startLogicalClock(options.clockRate);
-  if (options.checkFee !== undefined || clock !== undefined) {
-    await configureBusinessMock(environment.businessMockUrl, {
-      ...(options.checkFee === undefined ? {} : { checkFee: options.checkFee }),
-      ...(clock === undefined ? {} : { clock }),
-    });
+  const switches = {
+    ...(options.checkFee === undefined ? {} : { checkFee: options.checkFee }),
+    ...(options.idempotencyMode === undefined ? {} : { idempotencyMode: options.idempotencyMode }),
+    ...(clock === undefined ? {} : { clock }),
+  };
+  if (Object.keys(switches).length > 0) {
+    await configureBusinessMock(environment.businessMockUrl, switches);
   }
   const businessFaults = options.businessFaults ?? {};
   const businessService = await applyBusinessFaults(environment.businessMockUrl, businessFaults);

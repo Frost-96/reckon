@@ -22,6 +22,7 @@ import {
   returnShipments,
 } from "./db/schema.ts";
 import { parseRequest, Rejection, timestamp } from "./errors.ts";
+import type { LateCommits } from "./faults.ts";
 import { readPolicy } from "./orders.ts";
 import { configPatchSchema, type UnavailabilitySetting } from "./settings.ts";
 
@@ -72,7 +73,9 @@ function patchedWindow<Setting extends UnavailabilitySetting>(
   return patch === undefined ? current : patch && { ...patch, openedAt: null };
 }
 
-export function registerAdminRoutes(app: FastifyInstance, db: BusinessDb): void {
+export function registerAdminRoutes(app: FastifyInstance, db: BusinessDb, late: LateCommits): void {
+  app.get("/admin/held-writes", async () => late.held());
+
   app.post("/admin/reset", async (request, reply) => {
     const { seed, fixture } = parseRequest(resetSchema, request.body);
     await db.transaction(async (tx) => {
@@ -130,6 +133,7 @@ export function registerAdminRoutes(app: FastifyInstance, db: BusinessDb): void 
         dropConnectionAfterCommit: [
           ...new Set(patch.dropConnectionAfterCommit ?? current.dropConnectionAfterCommit),
         ],
+        lateCommit: [...new Set(patch.lateCommit ?? current.lateCommit)],
         unavailability: patchedWindow(patch.unavailability, current.unavailability),
         responseDelay: patchedWindow(patch.responseDelay, current.responseDelay),
       };

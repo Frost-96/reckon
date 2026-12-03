@@ -20,7 +20,7 @@ const timestamptz = () => timestamp({ withTimezone: true, mode: "date" });
 
 export const orderStatuses = ["delivered", "refunded"] as const;
 export const aftersalesStatuses = ["in_progress", "completed", "closed"] as const;
-export const idempotencyModes = ["key"] as const;
+export const idempotencyModes = ["key", "none"] as const;
 export const writeEndpoints = ["create_aftersales", "create_return_shipment"] as const;
 export const faultScopes = ["reads", "writes", "all"] as const;
 
@@ -33,6 +33,7 @@ export const mockConfig = pgTable(
     checkFee: boolean().notNull(),
     processingDelayMs: integer().notNull(),
     dropConnectionAfterCommit: text({ enum: writeEndpoints }).array().notNull().default([]),
+    lateCommit: text({ enum: writeEndpoints }).array().notNull().default([]),
     unavailability: jsonb().$type<UnavailabilitySetting>(),
     unavailabilityOpenedAt: timestamptz(),
     responseDelay: jsonb().$type<ResponseDelaySetting>(),

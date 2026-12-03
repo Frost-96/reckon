@@ -9,8 +9,9 @@ import {
   readMockConfig,
   type WriteEndpoint,
 } from "./config.ts";
-import type { BusinessDb, BusinessTx } from "./db/database.ts";
+import type { BusinessDb, BusinessQueries } from "./db/database.ts";
 import { type faultScopes, mockConfig } from "./db/schema.ts";
+import { Rejection } from "./errors.ts";
 import type { WindowFaultMode } from "./settings.ts";
 
 type FaultScope = (typeof faultScopes)[number];
@@ -74,18 +75,71 @@ export function registerFaults(app: FastifyInstance, db: BusinessDb, now: () => 
   });
 }
 
-export async function takeConnectionDrop(
-  tx: BusinessTx,
+type OneShotFault = "dropConnectionAfterCommit" | "lateCommit";
+
+export async function takeOneShotFault(
+  db: BusinessQueries,
+  fault: OneShotFault,
   endpoint: WriteEndpoint,
 ): Promise<boolean> {
-  const taken = await tx
+  const pending = mockConfig[fault];
+  const taken = await db
     .update(mockConfig)
-    .set({
-      dropConnectionAfterCommit: sql`array_remove(${mockConfig.dropConnectionAfterCommit}, ${endpoint})`,
-    })
-    .where(
-      and(eq(mockConfig.id, 1), sql`${endpoint} = any(${mockConfig.dropConnectionAfterCommit})`),
-    )
+    .set({ [fault]: sql`array_remove(${pending}, ${endpoint})` })
+    .where(and(eq(mockConfig.id, 1), sql`${endpoint} = any(${pending})`))
     .returning({ id: mockConfig.id });
   return taken.length > 0;
+}
+
+type Release = "looked_up" | "closing";
+
+export interface HeldWrite {
+  endpoint: WriteEndpoint;
+  clientRef: string;
+}
+
+export interface LateCommits {
+  holdIfDue(endpoint: WriteEndpoint, clientRef: string): Promise<void>;
+  lookedUp(clientRef: string): void;
+  held(): HeldWrite[];
+  close(): void;
+}
+
+export function lateCommits(db: BusinessDb): LateCommits {
+  const held = new Map<
+    string,
+    Array<{ endpoint: WriteEndpoint; release(release: Release): void }>
+  >();
+  return {
+    async holdIfDue(endpoint, clientRef) {
+      if (!(await takeOneShotFault(db, "lateCommit", endpoint))) {
+        return;
+      }
+      const release = await new Promise<Release>((resolve) => {
+        held.set(clientRef, [...(held.get(clientRef) ?? []), { endpoint, release: resolve }]);
+      });
+      if (release === "closing") {
+        throw new Rejection(503, "SERVICE_UNAVAILABLE", "The service shut down holding this write");
+      }
+    },
+    lookedUp(clientRef) {
+      for (const write of held.get(clientRef) ?? []) {
+        write.release("looked_up");
+      }
+      held.delete(clientRef);
+    },
+    held() {
+      return [...held].flatMap(([clientRef, writes]) =>
+        writes.map(({ endpoint }) => ({ endpoint, clientRef })),
+      );
+    },
+    close() {
+      for (const writes of held.values()) {
+        for (const write of writes) {
+          write.release("closing");
+        }
+      }
+      held.clear();
+    },
+  };
 }

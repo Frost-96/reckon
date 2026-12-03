@@ -134,6 +134,27 @@ test("an operation ID the business service already holds for other parameters is
   });
 });
 
+test.each(["key", "none"] as const)(
+  "in %s idempotency mode a write reaching the business service past its deadline is reported as late, not as a rejection",
+  async (idempotencyMode) => {
+    await env.mock.configure({ idempotencyMode });
+    const [createAftersales] = submitReturnOperations(env.businessServiceUrl);
+
+    const late = await createAftersales?.send({
+      parameters: { customerId: "C1", ...kettleReturn },
+      operationId: "op-1",
+      deadline: new Date(Date.now() - 1_000),
+      signal: new AbortController().signal,
+    });
+
+    expect(late).toMatchObject({
+      status: "deadline_exceeded",
+      error: { code: "DEADLINE_EXCEEDED" },
+    });
+    expect(await aftersalesOf("C1")).toEqual([]);
+  },
+);
+
 test("verification cannot tell when the business service does not answer", async () => {
   const [createAftersales] = submitReturnOperations("http://127.0.0.1:1");
 

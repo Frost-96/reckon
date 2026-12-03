@@ -82,8 +82,11 @@ test("reset wipes earlier writes and frees their idempotency keys", async () => 
 test("reset restores the default idempotency mode and switches, with every fault mode off", async () => {
   await mock.reset("seed-1");
   await mock.configure({
+    idempotencyMode: "none",
     checkFee: false,
     processingDelayMs: 250,
+    dropConnectionAfterCommit: ["create_aftersales"],
+    lateCommit: ["create_return_shipment"],
     unavailability: { scope: "writes", durationMs: 1_000 },
     responseDelay: { scope: "reads", delayMs: 100, durationMs: 1_000 },
   });
@@ -98,6 +101,7 @@ test("reset restores the default idempotency mode and switches, with every fault
     processingDelayMs: 0,
     clock: null,
     dropConnectionAfterCommit: [],
+    lateCommit: [],
     unavailability: null,
     responseDelay: null,
   });

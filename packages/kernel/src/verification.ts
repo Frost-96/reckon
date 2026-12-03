@@ -24,7 +24,10 @@ export async function verifyWriteIntent(
   if (intent.deadline === null) {
     throw new Error(`Write intent ${intent.operationId} was sent without a deadline`);
   }
-  await context.clock.waitUntil(intent.deadline.getTime() + context.verificationMarginMs, signal);
+  await context.clock.waitUntil(
+    context.clock.afterReal(context.verificationMarginMs, intent.deadline).getTime(),
+    signal,
+  );
   const { operationId } = intent;
   for (const pauseMs of [...context.verificationRetryDelaysMs, undefined]) {
     const outcome = await operation.verify({ parameters: intent.parameters, operationId, signal });
