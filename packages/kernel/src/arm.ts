@@ -1,5 +1,5 @@
 import { eq } from "drizzle-orm";
-import type { WriteOperationDeclaration } from "./business-package.ts";
+import type { ToolError, WriteOperationDeclaration } from "./business-package.ts";
 import { customerConfirmation } from "./confirmations.ts";
 import { tasks } from "./db/schema.ts";
 import {
@@ -8,10 +8,13 @@ import {
   handoffReasonOf,
   leaseExpired,
   recoveryTrigger,
+  retriesExhausted,
+  writeOutcomeUnknown,
 } from "./handoff.ts";
 import { checkpoint } from "./lease.ts";
 import { recordLeaseEvent } from "./lease-events.ts";
-import { type RecheckContext, recheck, rechecksOnRecovery } from "./recheck.ts";
+import { type RecheckContext, recheck } from "./recheck.ts";
+import type { ServiceUnavailableError } from "./retry.ts";
 import type { Arm } from "./runs.ts";
 import type { NewStep } from "./step-log.ts";
 import type { ToolRegistry } from "./tool-registry.ts";
@@ -19,21 +22,116 @@ import { type InheritedRead, keptSteps, recordTurnRerun } from "./turn-reruns.ts
 import { type VerificationContext, verifyWriteIntent } from "./verification.ts";
 import { hasUnknownOutcome, listWriteIntents, type WriteIntent } from "./write-intents.ts";
 
+export interface ArmBehaviour {
+  recover(context: RecoveryContext, steps: readonly NewStep[]): Promise<Recovery>;
+  settleUnknownOutcome(
+    context: VerificationContext,
+    operation: WriteOperationDeclaration,
+    intent: WriteIntent,
+    resend: () => Promise<WriteIntent>,
+  ): Promise<SettledWrite>;
+  retriesRanOut(error: ServiceUnavailableError): RetriesRanOut;
+}
+
 export interface RecoveryContext extends VerificationContext, HandoffContext, RecheckContext {
   tools: ToolRegistry;
-  arm: Arm;
 }
 
 export type Recovery = { handedOff: false; steps: NewStep[] } | { handedOff: true };
 
-export async function recover(
+export type SettledWrite = { intent: WriteIntent } | { handOff: ToolError };
+
+export type RetriesRanOut = { kind: "wait_external" } | { kind: "hand_off"; error: ToolError };
+
+interface Traits {
+  interruptedTurn: "kept" | "rerun";
+  unknownOutcome: "verify" | "resend";
+  afterFault: "continue" | "hand_off";
+  rechecks: boolean;
+}
+
+const traitsOf: Record<Arm, Traits> = {
+  turn_rerun: {
+    interruptedTurn: "rerun",
+    unknownOutcome: "verify",
+    afterFault: "continue",
+    rechecks: false,
+  },
+  call_checkpoint: {
+    interruptedTurn: "kept",
+    unknownOutcome: "verify",
+    afterFault: "continue",
+    rechecks: true,
+  },
+  handoff_on_failure: {
+    interruptedTurn: "kept",
+    unknownOutcome: "verify",
+    afterFault: "hand_off",
+    rechecks: false,
+  },
+  no_verify: {
+    interruptedTurn: "kept",
+    unknownOutcome: "resend",
+    afterFault: "continue",
+    rechecks: true,
+  },
+  no_recheck: {
+    interruptedTurn: "kept",
+    unknownOutcome: "verify",
+    afterFault: "continue",
+    rechecks: false,
+  },
+};
+
+export function behaviourOf(arm: Arm): ArmBehaviour {
+  const traits = traitsOf[arm];
+  return {
+    recover: (context, steps) => recover(traits, context, steps),
+    settleUnknownOutcome: (context, operation, intent, resend) =>
+      settleUnknownOutcome(traits, context, operation, intent, resend),
+    retriesRanOut: (error) => retriesRanOut(traits, error),
+  };
+}
+
+const outcomeWasUnknown: ToolError = {
+  code: writeOutcomeUnknown,
+  message: "这个写操作没有收到应答，已核验并转人工",
+};
+
+async function settleUnknownOutcome(
+  traits: Traits,
+  context: VerificationContext,
+  operation: WriteOperationDeclaration,
+  intent: WriteIntent,
+  resend: () => Promise<WriteIntent>,
+): Promise<SettledWrite> {
+  if (traits.unknownOutcome === "resend") {
+    return { intent: await resend() };
+  }
+  const verified = await verifyWriteIntent(context, operation, intent);
+  if (traits.afterFault === "hand_off" && verified.state !== "HANDOFF") {
+    return { handOff: outcomeWasUnknown };
+  }
+  return { intent: verified };
+}
+
+function retriesRanOut(traits: Traits, error: ServiceUnavailableError): RetriesRanOut {
+  if (traits.afterFault === "continue") {
+    return { kind: "wait_external" };
+  }
+  const message = `业务服务持续不可用：${error.target} 尝试 ${error.attempts} 次均未成功，已转人工`;
+  return { kind: "hand_off", error: { code: retriesExhausted, message } };
+}
+
+async function recover(
+  traits: Traits,
   context: RecoveryContext,
   steps: readonly NewStep[],
 ): Promise<Recovery> {
   const { db, lease } = context;
   const event = { taskId: lease.taskId, version: lease.version, owner: lease.owner };
   const rerun =
-    context.arm === "turn_rerun"
+    traits.interruptedTurn === "rerun"
       ? {
           taskId: lease.taskId,
           version: lease.version,
@@ -48,7 +146,8 @@ export async function recover(
       await recordTurnRerun(tx, { ...rerun, confirmationSeq: confirmation?.seq ?? null });
     }
   });
-  const intents = context.arm === "no_verify" ? [] : await listWriteIntents(db, lease.taskId);
+  const intents =
+    traits.unknownOutcome === "resend" ? [] : await listWriteIntents(db, lease.taskId);
   for (const intent of intents) {
     if (!hasUnknownOutcome(intent)) {
       continue;
@@ -60,11 +159,11 @@ export async function recover(
       return { handedOff: true };
     }
   }
-  if (context.arm === "handoff_on_failure") {
+  if (traits.afterFault === "hand_off") {
     await checkpoint(db, lease, (tx) => handOff(tx, context, leaseExpired, leaseExpired));
     return { handedOff: true };
   }
-  if (rechecksOnRecovery(context.arm) && (await recheck(context, steps)).handedOff) {
+  if (traits.rechecks && (await recheck(context, steps)).handedOff) {
     return { handedOff: true };
   }
   await checkpoint(db, lease, async (tx) => {

@@ -14,7 +14,6 @@ import { type HandoffContext, handOff, recheckHandoff, recoveryTrigger } from ".
 import { checkpoint, type Lease } from "./lease.ts";
 import type { ModelMessage } from "./model.ts";
 import { type ReadContext, runReadTool } from "./read-tool.ts";
-import type { Arm } from "./runs.ts";
 import type { NewStep, ToolStep } from "./step-log.ts";
 import { asStoredJson } from "./stored-json.ts";
 import { recordTimelineEvent } from "./timeline.ts";
@@ -42,10 +41,6 @@ export interface RecheckedRead {
 }
 
 export type Recheck = typeof rechecks.$inferSelect;
-
-export function rechecksOnRecovery(arm: Arm): boolean {
-  return arm === "call_checkpoint" || arm === "no_verify";
-}
 
 export async function recheck(
   context: RecheckContext,
