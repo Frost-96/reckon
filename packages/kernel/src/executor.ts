@@ -1,4 +1,5 @@
 import { runTurn, type TurnEnd } from "./agent-loop.ts";
+import { behaviourOf } from "./arm.ts";
 import { businessClock } from "./business-clock.ts";
 import type { BusinessPackage } from "./business-package.ts";
 import type { ExecutionDb } from "./db/database.ts";
@@ -76,7 +77,7 @@ export function createExecutor(options: ExecutorOptions): Executor {
       const result = await runTurn({
         db: options.db,
         lease,
-        arm: run?.config.arm ?? "call_checkpoint",
+        arm: behaviourOf(run?.config.arm ?? "call_checkpoint"),
         systemPrompt: options.businessPackage.systemPrompt,
         suggestNextStep,
         tools,

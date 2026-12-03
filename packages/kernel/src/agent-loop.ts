@@ -14,7 +14,6 @@ import { checkpoint, type Lease, releaseToCustomer } from "./lease.ts";
 import type { ModelClient, ModelMessage, ModelRequest, ModelToolCall } from "./model.ts";
 import { runReadTool } from "./read-tool.ts";
 import { listRecheckNotices, type RecheckContext, type RecheckNotice } from "./recheck.ts";
-import { recover } from "./recovery.ts";
 import { ServiceUnavailableError } from "./retry.ts";
 import type { ExecutionBudget } from "./runs.ts";
 import {
@@ -61,7 +60,7 @@ export async function runTurn(context: TurnContext): Promise<TurnEnd> {
   } catch (error) {
     if (
       error instanceof ServiceUnavailableError &&
-      context.arm !== "handoff_on_failure" &&
+      context.arm.retriesRanOut(error).kind === "wait_external" &&
       !context.signal.aborted
     ) {
       return waitForBusinessService(context, history.nextSeq);
@@ -73,7 +72,7 @@ export async function runTurn(context: TurnContext): Promise<TurnEnd> {
 async function continueTurn(context: TurnContext, history: TaskHistory): Promise<TurnEnd> {
   const { db, lease, model, signal } = context;
   if (lease.needsRecovery) {
-    const recovery = await recover(context, history.steps);
+    const recovery = await context.arm.recover(context, history.steps);
     if (recovery.handedOff) {
       return "handed_off";
     }
@@ -264,11 +263,14 @@ async function handOffWhenRetriesRunOut(
   try {
     return await run();
   } catch (error) {
-    if (context.arm !== "handoff_on_failure" || !(error instanceof ServiceUnavailableError)) {
+    if (!(error instanceof ServiceUnavailableError)) {
       throw error;
     }
-    const message = `业务服务持续不可用：${error.target} 尝试 ${error.attempts} 次均未成功，已转人工`;
-    return { ok: false, error: { code: retriesExhausted, message }, handOff: true };
+    const ranOut = context.arm.retriesRanOut(error);
+    if (ranOut.kind === "wait_external") {
+      throw error;
+    }
+    return { ok: false, error: ranOut.error, handOff: true };
   }
 }
 

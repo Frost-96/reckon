@@ -1,4 +1,5 @@
 import { canonicalHash } from "@reckon/shared";
+import type { ArmBehaviour } from "./arm.ts";
 import {
   requiresConfirmation,
   type ToolError,
@@ -10,12 +11,10 @@ import {
 } from "./business-package.ts";
 import { hasValidConfirmation } from "./confirmations.ts";
 import type { FaultPointHook } from "./fault-points.ts";
-import { writeOutcomeUnknown } from "./handoff.ts";
 import { checkpoint } from "./lease.ts";
 import { backOff, type RetryPolicy, ServiceUnavailableError } from "./retry.ts";
-import type { Arm } from "./runs.ts";
 import { asStoredJson } from "./stored-json.ts";
-import { type VerificationContext, verifyWriteIntent } from "./verification.ts";
+import type { VerificationContext } from "./verification.ts";
 import {
   listWriteIntents,
   prepareWriteIntent,
@@ -25,7 +24,7 @@ import {
 } from "./write-intents.ts";
 
 export interface WriteContext extends VerificationContext {
-  arm: Arm;
+  arm: ArmBehaviour;
   writeDeadlineMs: number;
   retryPolicy: RetryPolicy;
   onFaultPoint: FaultPointHook;
@@ -89,11 +88,6 @@ const alreadyDone: ToolError = {
   message: "这个写操作已按此前确认的参数生效，不能再用另一组参数提交",
 };
 
-const outcomeWasUnknown: ToolError = {
-  code: writeOutcomeUnknown,
-  message: "这个写操作没有收到应答，已核验并转人工",
-};
-
 const writeCancelled: ToolError = {
   code: "WRITE_CANCELLED",
   message: "恢复时复查发现业务条件已变化，处置为停止：这个写操作已作废，不会再提交",
@@ -151,16 +145,17 @@ async function write(context: WriteContext, pending: PendingWrite): Promise<Oper
         intent = await sendFrom("PREPARED");
         break;
       case "SENT":
-      case "UNKNOWN":
-        if (context.arm === "no_verify") {
-          intent = await sendFrom(intent.state);
-          break;
+      case "UNKNOWN": {
+        const from = intent.state;
+        const settled = await context.arm.settleUnknownOutcome(context, operation, intent, () =>
+          sendFrom(from),
+        );
+        if ("handOff" in settled) {
+          return { ok: false, error: settled.handOff, handOff: true };
         }
-        intent = await verifyWriteIntent(context, operation, intent);
-        if (context.arm === "handoff_on_failure" && intent.state !== "HANDOFF") {
-          return { ok: false, error: outcomeWasUnknown, handOff: true };
-        }
+        intent = settled.intent;
         break;
+      }
       case "VERIFIED_ABSENT":
         intent = await checkpoint(db, lease, (tx) =>
           transitionWriteIntent(tx, operationId, {
