@@ -108,6 +108,7 @@ button:disabled{cursor:not-allowed;opacity:.5}
 .vG .split{grid-row:3;display:grid;grid-template-columns:minmax(340px,38%) 1fr;gap:12px;padding:12px 16px 70px;min-height:0}
 .vG .chat{display:flex;flex-direction:column;background:#eef1f6;border:1px solid var(--line);border-radius:14px;min-height:0;overflow:hidden}
 .vG .chat-h{padding:10px 14px;background:#fff;border-bottom:1px solid var(--line);font-weight:600;display:flex;justify-content:space-between;align-items:center;gap:8px}
+.vG .chat-h select{font:inherit;font-weight:600;border:1px solid var(--line);border-radius:6px;padding:1px 4px;background:#fff}
 .vG .chat-sub{display:flex;justify-content:space-between;gap:8px;padding:4px 14px;font-size:12px;color:var(--mute);background:#fafbfc;border-bottom:1px solid var(--line)}
 .vG .chat .msgs{flex:1}
 .vG .msg[data-act^="jump:"]{cursor:pointer}
@@ -124,33 +125,6 @@ button:disabled{cursor:not-allowed;opacity:.5}
 .vG .lower>div{background:#fff;border:1px solid var(--line);border-radius:14px;padding:10px 14px;max-height:250px;overflow:auto}
 .vG .lower h3{margin-bottom:6px}
 .vG .intents{display:grid;gap:8px}
-.vG .split.side3{grid-template-columns:minmax(320px,34%) 1fr 230px}
-.vG .split.side3.collapsed{grid-template-columns:minmax(320px,38%) 1fr 56px}
-.vG .side{background:#fff;border:1px solid var(--line);border-radius:14px;display:flex;flex-direction:column;min-height:0;overflow:hidden}
-.vG .side-h{display:flex;justify-content:space-between;align-items:center;padding:10px 12px;border-bottom:1px solid var(--line);font-weight:600;position:relative}
-.vG .side-h small{color:var(--mute);font-weight:400}
-.vG .side-h.mini-h{justify-content:center;padding:10px 4px}
-.vG .mini{display:flex;flex-direction:column;align-items:center;gap:3px;padding:8px 2px;border-bottom:1px solid #f0f1f4;cursor:pointer;font-size:11px;font-family:ui-monospace,Menlo,monospace;position:relative}
-.vG .mini.on{background:var(--soft-info);box-shadow:inset -3px 0 0 var(--info)}
-.vG .mini.add{color:var(--info);font-size:16px}
-.vG .mini .unread{position:absolute;top:3px;right:4px;font-family:inherit}
-.vG .sdot{width:10px;height:10px;border-radius:50%;border:1px solid}
-.vG .sdot.t-mute{background:#d6dae2;border-color:#c3c8d2}
-.vG .sdot.t-info{background:var(--info);border-color:var(--info)}
-.vG .sdot.t-ok{background:var(--ok);border-color:var(--ok)}
-.vG .sdot.t-warn{background:var(--warn);border-color:var(--warn)}
-.vG .sdot.t-bad{background:var(--bad);border-color:var(--bad)}
-.vG .custs{overflow:auto;flex:1}
-.vG .cust{padding:9px 12px;border-bottom:1px solid #f0f1f4;cursor:pointer}
-.vG .cust:hover{background:#f7f8fb}
-.vG .cust.on{background:var(--soft-info);box-shadow:inset -3px 0 0 var(--info)}
-.vG .cust .row1{display:flex;justify-content:space-between;align-items:center;gap:6px;font-weight:600;font-size:13px}
-.vG .cust .need{font-size:12px;color:var(--mute);margin-top:3px;line-height:1.4}
-.vG .cust .unread{background:var(--bad);color:#fff;border-radius:99px;padding:0 6px;font-size:11px}
-.vG .addmenu{position:absolute;top:42px;left:6px;right:6px;background:#fff;border:1px solid var(--line);border-radius:10px;box-shadow:0 10px 30px rgba(0,0,0,.15);z-index:30;padding:6px;font-weight:400}
-.vG .addmenu button{display:block;width:100%;text-align:left;border:none;background:none;padding:7px 8px;border-radius:6px;font-size:12.5px}
-.vG .addmenu button:hover{background:#f3f5f9}
-.vG .addtip{font-size:11.5px;color:var(--mute);padding:4px 8px 6px}
 </style>
 </head>
 <body>
@@ -173,13 +147,13 @@ function fresh(){return{taskId:'T-'+Math.random().toString(16).slice(2,6),t:0,tu
 function hash(s){let h=2166136261;for(const c of s){h^=c.charCodeAt(0);h=Math.imul(h,16777619)}return(h>>>0).toString(16).padStart(8,'0')}
 const sleep=ms=>new Promise(r=>setTimeout(r,ms/speed));
 class Abort extends Error{}
-async function wait(ms,g){const mine=S;await sleep(ms);if(g!==gen||mine.dead)throw new Abort();S=mine}
+async function wait(ms,g){await sleep(ms);if(g!==gen)throw new Abort()}
 function fmt(t){return 'T+'+t.toFixed(1)+'s'}
 function tick(sec){S.t+=sec}
 function ev(o){const s=Object.assign({n:++S.stepCount,t:S.t,inst:S.cur,turn:S.turn,tone:'info',detail:''},o);S.steps.push(s);if(o.cap)S.caption=o.cap;render();return s}
-function toast(m){const mine=S;mine.toast=m;render();setTimeout(()=>{mine.toast=null;render()},2200)}
+function toast(m){S.toast=m;render();const g=gen;setTimeout(()=>{if(g===gen){S.toast=null;render()}},2200)}
 
-async function run(fn){const g=gen;const mine=S;mine.busy=true;render();try{await fn(g)}catch(e){if(!(e instanceof Abort))console.error(e)}finally{mine.busy=false;render()}}
+async function run(fn){const g=gen;S.busy=true;render();try{await fn(g)}catch(e){if(!(e instanceof Abort))console.error(e)}finally{if(g===gen){S.busy=false;render()}}}
 
 async function claim(g){if(S.lease.owner===S.cur)return;S.lease.version++;S.lease.owner=S.cur;S.lease.left=10;S.inst[S.cur]='执行中';S.task='RUNNING';ev({kind:'lease',title:`实例 ${S.cur} 认领任务`,detail:`FOR UPDATE SKIP LOCKED · 版本 ${S.lease.version} · 租约 10s`,tone:'info'});await wait(300,g)}
 function release(){const who=S.cur;S.lease.owner=null;S.lease.left=0;if(S.inst[who]==='执行中')S.inst[who]='空闲';S.task=S.closed?'CLOSED':'WAITING_USER';ev({kind:'lease',title:`实例 ${who} 释放租约`,detail:'本轮结束，任务转为 WAITING_USER',tone:'info',inst:who})}
@@ -222,7 +196,7 @@ async function tool(g,name,input,result,read){const st=ev({kind:'tool',title:`�
 
 function userMsg(text){S.msgs.push({who:'user',text,turn:S.turn+1});ev({kind:'user',title:'顾客消息',detail:text,tone:'mute',turn:S.turn+1})}
 
-async function turn1(g){S.turn=1;S.phase=0;await claim(g);await modelCall(g,'理解诉求',null);await tool(g,'查询订单',`顾客 ${S.customer} 近 30 天订单`,`2 笔候选：${ORDERS.map(o=>o.id).join('、')} · 进行中售后：无`,true);S.reads['查询订单']=orderVal();await modelCall(g,'追问订单','找到两笔包含跑步鞋的订单，你要退的是哪一笔？',{type:'choice'});ev({kind:'tool',title:'交互工具 · ask_user',detail:'槽位：订单 · 本轮结束',tone:'info'});S.pending={type:'choice'};S.phase=1;release()}
+async function turn1(g){S.turn=1;S.phase=0;await claim(g);await modelCall(g,'理解诉求',null);await tool(g,'查询订单','顾客 C-88 近 30 天订单',`2 笔候选：${ORDERS.map(o=>o.id).join('、')} · 进行中售后：无`,true);S.reads['查询订单']=orderVal();await modelCall(g,'追问订单','找到两笔包含跑步鞋的订单，你要退的是哪一笔？',{type:'choice'});ev({kind:'tool',title:'交互工具 · ask_user',detail:'槽位：订单 · 本轮结束',tone:'info'});S.pending={type:'choice'};S.phase=1;release()}
 
 function makeConf(params){const old=S.conf;const v=old?old.v+1:1;if(old&&old.valid){old.valid=false;ev({kind:'guard',title:`确认 v${old.v} 作废`,detail:'参数已变化，旧确认失效',tone:'warn'})}S.conf={v,params,hash:hash(JSON.stringify(params)),valid:true,confirmed:false}}
 
@@ -239,9 +213,9 @@ async function followup(g,text){S.turn++;if(/谢|结束|没有了|好的/.test(t
 function onSend(text){text=text.trim();if(!text||!canType())return;userMsg(text);if(S.turn===0)run(turn1);else run(g=>followup(g,text))}
 function canType(){return !S.busy&&!S.closed&&S.pending&&S.pending.type==='text'}
 
-function act(a,el){const[k,v]=a.split(':');if(k==='tt'){const t=+v;procOpen[t]=!isOpen(t,stepsOf(t));render();return}if(k==='tools'){toolsOpen=!toolsOpen;render();return}if(k==='bizx'){bizOpen=!bizOpen;render();return}if(k==='jump'){const t=+v;gSel=t;procOpen[t]=true;gScrollTo=t;render();return}if(k==='follow'){gSel=null;render();return}if(k==='cust'){selId=v;S=selCust().S;procOpen={};gSel=null;addOpen=false;render();return}if(k==='addcust'){addOpen=!addOpen;render();return}if(k==='addmode'){const c=newCustomer(v);selId=c.id;S=c.S;addOpen=false;procOpen={};gSel=null;render();return}if(k==='sidex'){sideOpen=!sideOpen;addOpen=false;render();return}if(k==='choose'){if(!S.pending||S.pending.type!=='choice'||S.busy)return;S.pending=null;S.order=v;const o=ORDERS.find(x=>x.id===v);userMsg(`就是这笔：${o.id}（${o.item}）`);run(turn2)}if(k==='confirm'){if(!S.pending||S.pending.type!=='confirm'||S.busy)return;S.pending=null;S.editing=false;userMsg('确认');run(turn3)}if(k==='modify'){if(!S.pending||S.pending.type!=='confirm'||S.busy)return;S.editing=true;render()}if(k==='cancelModify'){S.editing=false;render()}if(k==='submitModify'){const r=document.querySelector('[data-f=reason]').value;const q=+document.querySelector('[data-f=qty]').value;S.editing=false;S.pending=null;userMsg(`改一下：原因「${r}」，数量 ${q}`);run(g=>turnModify(g,r,q))}if(k==='kill'){if(S.closed)return;if(S.armed.kill){S.armed.kill=null}else{S.armed.kill=S.busy?'now':'between';toast(S.busy?'将在下一个步骤边界杀掉执行进程':'已就绪：将在两次写入之间杀掉执行进程')}render()}if(k==='drop'){S.armed.drop=!S.armed.drop;if(S.armed.drop)toast('已就绪：下一个写操作提交后断开连接');render()}if(k==='zombie'){S.armed.zombie=!S.armed.zombie;if(S.armed.zombie)toast('已就绪：下一个写操作标为 SENT 后暂停执行进程');render()}if(k==='mut'){const w1=S.intents.find(i=>i.key==='W1');if(w1&&w1.committed){toast('写1 已完成，请先点「重新开始」');return}S.armed.mut=S.armed.mut===v?null:v;if(S.armed.mut)toast('已就绪：写1 发出前崩溃，同时改动业务状态');render()}if(k==='reset')reset();if(k==='auto')autoplay('kill');if(k==='close'){if(S.busy||S.closed)return;S.closed=true;S.pending=null;S.task='CLOSED';ev({kind:'lease',title:'任务关闭',detail:'顾客结束会话 · CLOSED',tone:'mute'})}if(k==='speed'){speed=+v;render()}if(k==='env'){env=env==='exp'?'prod':'exp';setParam('env',env==='prod'?'prod':null);mount()}}
+function act(a,el){const[k,v]=a.split(':');if(k==='tt'){const t=+v;procOpen[t]=!isOpen(t,stepsOf(t));render();return}if(k==='tools'){toolsOpen=!toolsOpen;render();return}if(k==='bizx'){bizOpen=!bizOpen;render();return}if(k==='jump'){const t=+v;gSel=t;procOpen[t]=true;gScrollTo=t;render();return}if(k==='follow'){gSel=null;render();return}if(k==='newtask'){const c=document.querySelector('[data-f=cust]');if(c)gCustomer=c.value;reset();return}if(k==='choose'){if(!S.pending||S.pending.type!=='choice'||S.busy)return;S.pending=null;S.order=v;const o=ORDERS.find(x=>x.id===v);userMsg(`就是这笔：${o.id}（${o.item}）`);run(turn2)}if(k==='confirm'){if(!S.pending||S.pending.type!=='confirm'||S.busy)return;S.pending=null;S.editing=false;userMsg('确认');run(turn3)}if(k==='modify'){if(!S.pending||S.pending.type!=='confirm'||S.busy)return;S.editing=true;render()}if(k==='cancelModify'){S.editing=false;render()}if(k==='submitModify'){const r=document.querySelector('[data-f=reason]').value;const q=+document.querySelector('[data-f=qty]').value;S.editing=false;S.pending=null;userMsg(`改一下：原因「${r}」，数量 ${q}`);run(g=>turnModify(g,r,q))}if(k==='kill'){if(S.closed)return;if(S.armed.kill){S.armed.kill=null}else{S.armed.kill=S.busy?'now':'between';toast(S.busy?'将在下一个步骤边界杀掉执行进程':'已就绪：将在两次写入之间杀掉执行进程')}render()}if(k==='drop'){S.armed.drop=!S.armed.drop;if(S.armed.drop)toast('已就绪：下一个写操作提交后断开连接');render()}if(k==='zombie'){S.armed.zombie=!S.armed.zombie;if(S.armed.zombie)toast('已就绪：下一个写操作标为 SENT 后暂停执行进程');render()}if(k==='mut'){const w1=S.intents.find(i=>i.key==='W1');if(w1&&w1.committed){toast('写1 已完成，请先点「重新开始」');return}S.armed.mut=S.armed.mut===v?null:v;if(S.armed.mut)toast('已就绪：写1 发出前崩溃，同时改动业务状态');render()}if(k==='reset')reset();if(k==='auto')autoplay('kill');if(k==='close'){if(S.busy||S.closed)return;S.closed=true;S.pending=null;S.task='CLOSED';ev({kind:'lease',title:'任务关闭',detail:'顾客结束会话 · CLOSED',tone:'mute'})}if(k==='speed'){speed=+v;render()}if(k==='env'){env=env==='exp'?'prod':'exp';setParam('env',env==='prod'?'prod':null);mount()}}
 
-function reset(){const c=selCust();c.S.dead=true;c.S=fresh();c.S.customer=c.id;armScenario(c);S=c.S;procOpen={};gSel=null;mount()}
+function reset(){gen++;S=fresh();S.editing=false;procOpen={};gSel=null;mount()}
 
 async function until(pred,g){while(!pred()){await wait(120,g)}}
 async function typeInto(text,g){const inp=document.getElementById('chatInput');for(let i=1;i<=text.length;i++){inp.value=text.slice(0,i);await wait(55,g)}await wait(250,g);inp.value='';onSend(text)}
@@ -288,29 +262,21 @@ function keepScroll(el,fn,target){const near=el.scrollHeight-el.scrollTop-el.cli
 
 V.D={mount(root){root.innerHTML=`<div class="vD"><div class="top"><h1>售后 Agent · 对话</h1><span id="dStat"></span><span style="flex:1"></span><span id="dToolsBtn"></span>${envToggle()}<button class="btn sm" data-act="close">结束会话</button></div><div class="bizbar" id="dBiz"></div><div class="feed" id="dFeed"><div class="col" id="dCol"></div></div><div class="foot"><div class="foot-in">${chatForm('')}</div></div><div class="pop" id="dPop"></div></div>`},update(){q('dStat').innerHTML=statusChips();q('dToolsBtn').innerHTML=env==='exp'?`<button class="btn sm ${toolsOpen?'pri':''}" data-act="tools">演示控制${armedCount()?' · 已就绪 '+armedCount():''} ▾</button>`:'';const pop=q('dPop');pop.innerHTML=env==='exp'&&toolsOpen?controlsHTML(false):'';pop.style.display=env==='exp'&&toolsOpen?'':'none';q('dBiz').innerHTML=`<b style="color:var(--mute)">业务库</b>${invHTML()}<button class="btn sm" data-act="bizx">${bizOpen?'收起明细':'展开明细'}</button>${bizOpen?`<div style="flex-basis:100%">${bizHTML()}</div>`:''}`;let h='';for(const t of turns()){S.msgs.filter(m=>m.turn===t&&m.who==='user').forEach(m=>h+=msgHTML(m));h+=procHTML(t,stepsOf(t));S.msgs.filter(m=>m.turn===t&&m.who==='agent').forEach(m=>h+=msgHTML(m))}h+=tailHTML();if(!S.msgs.length)h+='<div class="hint">发一条消息开始，例如「我想退掉上周买的跑步鞋」</div>';q('dCol').innerHTML=h;stickBottom(q('dFeed'))}};
 
-const NEEDS={none:'退一双跑步鞋 · 无故障',kill:'退跑步鞋 · 两次写入之间执行进程被杀',drop:'退跑步鞋 · 写1 提交后响应丢失',zombie:'退跑步鞋 · 写1 发出前执行进程假死',competing:'退跑步鞋 · 故障期间他人提交了申请',refunded:'退跑步鞋 · 故障期间订单被退款',fee:'退跑步鞋 · 故障期间运费上调'};
-let CUST=[],selId=null,addOpen=false,sideOpen=true;
-function armScenario(c){const s=c.S;if(c.mode==='kill')s.armed.kill='between';else if(c.mode==='drop')s.armed.drop=true;else if(c.mode==='zombie')s.armed.zombie=true;else if(c.mode!=='none')s.armed.mut=c.mode}
-function newCustomer(mode){let id;do{id='C-'+(1000+Math.floor(Math.random()*9000))}while(CUST.some(c=>c.id===id));const c={id,mode,seen:0,S:fresh()};c.S.customer=id;armScenario(c);CUST.push(c);return c}
-function initCustomers(){['none','kill','fee'].forEach(newCustomer);selId=CUST[0].id;S=CUST[0].S}
-function selCust(){return CUST.find(c=>c.id===selId)||CUST[0]}
-function custState(c){const s=c.S;if(s.closed)return ['已关闭','t-mute'];if(s.busy&&s.steps.some(x=>x.kind==='fault')&&!s.done&&!s.stopped)return ['故障恢复中','t-bad'];if(s.busy)return ['处理中','t-info'];if(s.turn===0)return ['未开始','t-mute'];if(s.done)return ['已办完','t-ok'];if(s.stopped)return ['已停止','t-warn'];return ['等待顾客','t-mute']}
-function unreadOf(c){const agent=c.S.msgs.filter(m=>m.who==='agent').length;if(c.id===selId)c.seen=agent;return agent-c.seen}
-function sideHTML(){if(!sideOpen)return `<div class="side-h mini-h"><button class="btn sm" data-act="sidex" title="展开顾客列表">‹</button></div><div class="custs">${CUST.map(c=>{const [st,tone]=custState(c);const u=unreadOf(c);return `<div class="mini ${c.id===selId?'on':''}" data-act="cust:${c.id}" title="${c.id} · ${esc(NEEDS[c.mode])} · ${st}"><span class="sdot ${tone}"></span><span>${c.id.slice(2)}</span>${u>0?`<span class="unread">${u}</span>`:''}</div>`}).join('')}<div class="mini add" data-act="sidex" title="展开后添加顾客">＋</div></div>`;return `<div class="side-h"><span>演示顾客 <small>${CUST.length}</small></span><span style="display:flex;gap:4px"><button class="btn sm pri" data-act="addcust">＋ 添加</button><button class="btn sm" data-act="sidex" title="收起顾客列表">›</button></span>${addOpen?`<div class="addmenu"><div class="addtip">从场景添加演示顾客，顾客号和订单自动生成</div>${Object.entries(NEEDS).map(([k,v])=>`<button data-act="addmode:${k}">${esc(v)}</button>`).join('')}</div>`:''}</div><div class="custs">${CUST.map(c=>{const [st,tone]=custState(c);const u=unreadOf(c);return `<div class="cust ${c.id===selId?'on':''}" data-act="cust:${c.id}"><div class="row1"><span>${c.id}</span><span>${u>0?`<span class="unread">${u}</span> `:''}<span class="chip ${tone}">${st}</span></span></div><div class="need">${esc(NEEDS[c.mode])}</div></div>`}).join('')}</div>`}
-function gChatHTML(){let h='',last=null;for(const m of S.msgs){if(m.turn!==last){h+=`<div class="tdiv">第 ${m.turn} 轮</div>`;last=m.turn}h+=msgHTML(m,true)}if(!S.msgs.length)h+=`<div class="hint">以顾客 ${selCust().id} 的身份发一条消息开始</div>`;return h+tailHTML()}
-V.G={mount(root){gSel=null;root.innerHTML=`<div class="vG"><div class="top"><h1>售后 Agent · 工作台</h1><span id="gStat"></span><span style="flex:1"></span>${envToggle()}</div><div class="strip" id="gCtrl"></div><div class="split side3" id="gSplit"><section class="chat"><div class="chat-h"><span>对话工作台 · 顾客 <span id="gCust"></span></span><button class="btn sm" data-act="close">结束会话</button></div><div class="chat-sub"><span class="mono" id="gTaskId"></span><small>点一条消息，右侧跳到它所在的轮次</small></div><div class="msgs" id="gMsgs"></div>${chatForm('')}</section><section class="right"><div class="tl"><div class="tl-h"><h3>单任务执行时间线 · 按轮次</h3><span id="gTlInfo" class="chip t-mute"></span><span style="flex:1"></span><span id="gFollow"></span></div><div class="groups" id="gGroups"></div></div><div class="lower"><div><h3>写入意图</h3><div class="intents" id="gInt"></div></div><div><h3>业务库</h3><div id="gBiz"></div></div></div></section><section class="side" id="gSide"></section></div></div>`},update(){const exp=env==='exp';const c=selCust();q('gStat').innerHTML=statusChips();q('gCtrl').innerHTML=controlsHTML(false);q('gCtrl').style.display=exp?'':'none';q('gSplit').classList.toggle('collapsed',!sideOpen);q('gSide').innerHTML=sideHTML();q('gCust').textContent=c.id;q('gTaskId').textContent=`任务 ${S.taskId} · 顾客 ${c.id}`;keepScroll(q('gMsgs'),()=>{q('gMsgs').innerHTML=gChatHTML()});const ts=turns();q('gTlInfo').textContent=`${ts.length} 轮 · ${S.steps.length} 条事件`;q('gFollow').innerHTML=gSel===null?'<span class="chip t-info">跟随最新</span>':`<button class="btn sm" data-act="follow">已定位第 ${gSel} 轮 · 回到最新</button>`;const target=gScrollTo;gScrollTo=null;keepScroll(q('gGroups'),()=>{q('gGroups').innerHTML=ts.map(t=>{const u=S.msgs.find(m=>m.turn===t&&m.who==='user');return procHTML(t,stepsOf(t),u?u.text:'')}).join('')||'<div class="tl-detail">还没有事件</div>'},target?'turn-'+target:null);if(gSel===null){const g=q('gGroups');g.scrollTop=g.scrollHeight}q('gInt').innerHTML=intentsHTML();q('gBiz').innerHTML=bizHTML()}};
+const CUSTOMERS=['C-88','C-12','C-35'];
+let gCustomer='C-88';
+function gChatHTML(){let h='',last=null;for(const m of S.msgs){if(m.turn!==last){h+=`<div class="tdiv">第 ${m.turn} 轮</div>`;last=m.turn}h+=msgHTML(m,true)}if(!S.msgs.length)h+=`<div class="hint">以顾客 ${gCustomer} 的身份发一条消息开始</div>`;return h+tailHTML()}
+V.G={mount(root){gSel=null;root.innerHTML=`<div class="vG"><div class="top"><h1>售后 Agent · 工作台</h1><span id="gStat"></span><span style="flex:1"></span>${envToggle()}</div><div class="strip" id="gCtrl"></div><div class="split"><section class="chat"><div class="chat-h"><span class="who">对话工作台 · 以顾客 <select data-f="cust">${CUSTOMERS.map(c=>`<option ${c===gCustomer?'selected':''}>${c}</option>`).join('')}</select> 身份</span><span style="display:flex;gap:6px"><button class="btn sm" data-act="newtask" title="以所选顾客新建一个任务">新会话</button><button class="btn sm" data-act="close">结束会话</button></span></div><div class="chat-sub"><span class="mono" id="gTaskId"></span><small>点一条消息，右侧跳到它所在的轮次</small></div><div class="msgs" id="gMsgs"></div>${chatForm('')}</section><section class="right"><div class="tl"><div class="tl-h"><h3>单任务执行时间线 · 按轮次</h3><span id="gTlInfo" class="chip t-mute"></span><span style="flex:1"></span><span id="gFollow"></span></div><div class="groups" id="gGroups"></div></div><div class="lower"><div><h3>写入意图</h3><div class="intents" id="gInt"></div></div><div><h3>业务库</h3><div id="gBiz"></div></div></div></section></div></div>`},update(){const exp=env==='exp';q('gStat').innerHTML=statusChips();q('gCtrl').innerHTML=controlsHTML(false);q('gCtrl').style.display=exp?'':'none';q('gTaskId').textContent=`任务 ${S.taskId} · 顾客 ${gCustomer}`;keepScroll(q('gMsgs'),()=>{q('gMsgs').innerHTML=gChatHTML()});const ts=turns();q('gTlInfo').textContent=`${ts.length} 轮 · ${S.steps.length} 条事件`;q('gFollow').innerHTML=gSel===null?'<span class="chip t-info">跟随最新</span>':`<button class="btn sm" data-act="follow">已定位第 ${gSel} 轮 · 回到最新</button>`;const target=gScrollTo;gScrollTo=null;keepScroll(q('gGroups'),()=>{q('gGroups').innerHTML=ts.map(t=>{const u=S.msgs.find(m=>m.turn===t&&m.who==='user');return procHTML(t,stepsOf(t),u?u.text:'')}).join('')||'<div class="tl-detail">还没有事件</div>'},target?'turn-'+target:null);if(gSel===null){const g=q('gGroups');g.scrollTop=g.scrollHeight}q('gInt').innerHTML=intentsHTML();q('gBiz').innerHTML=bizHTML()}};
 
 function q(id){return document.getElementById(id)}
 let mounted=null;
 function mount(){const root=q('app');V[variant].mount(root);mounted=variant;q('swLab').textContent=`${variant} · ${VARIANTS.find(v=>v.k===variant).name}`;render()}
-function render(){const own=S;S=selCust().S;try{renderView()}finally{S=own}}
-function renderView(){if(!S||mounted!==variant)return;V[variant].update();syncInput();let t=document.querySelector('.toast');if(S.toast){if(!t){t=document.createElement('div');t.className='toast';document.body.appendChild(t)}t.textContent=S.toast}else if(t)t.remove()}
+function render(){if(!S||mounted!==variant)return;V[variant].update();syncInput();let t=document.querySelector('.toast');if(S.toast){if(!t){t=document.createElement('div');t.className='toast';document.body.appendChild(t)}t.textContent=S.toast}else if(t)t.remove()}
 function go(d){const i=VARIANTS.findIndex(v=>v.k===variant);variant=VARIANTS[(i+d+VARIANTS.length)%VARIANTS.length].k;setParam('variant',variant);mount()}
-document.addEventListener('click',e=>{const el=e.target.closest('[data-act]');if(el){e.preventDefault();S=selCust().S;act(el.dataset.act,el)}});
-document.addEventListener('submit',e=>{const f=e.target.closest('[data-form=chat]');if(!f)return;e.preventDefault();S=selCust().S;const inp=f.querySelector('input');const v=inp.value;inp.value='';onSend(v)});
+document.addEventListener('click',e=>{const el=e.target.closest('[data-act]');if(el){e.preventDefault();act(el.dataset.act,el)}});
+document.addEventListener('submit',e=>{const f=e.target.closest('[data-form=chat]');if(!f)return;e.preventDefault();const inp=f.querySelector('input');const v=inp.value;inp.value='';onSend(v)});
 document.addEventListener('keydown',e=>{const tg=e.target;if(tg&&(tg.tagName==='INPUT'||tg.tagName==='TEXTAREA'||tg.tagName==='SELECT'||tg.isContentEditable))return;if(e.key==='ArrowLeft')go(-1);if(e.key==='ArrowRight')go(1)});
 q('swPrev').onclick=()=>go(-1);q('swNext').onclick=()=>go(1);
-initCustomers();mount();
+S=fresh();mount();
 if(qs.get('auto'))autoplay(qs.get('auto'));
 </script>
 </body>
