@@ -2,7 +2,7 @@ import { and, asc, eq, sql } from "drizzle-orm";
 import type { ToolError } from "./business-package.ts";
 import type { ExecutionQueries } from "./db/database.ts";
 import { type writeIntentStates, writeIntents } from "./db/schema.ts";
-import { recordTimelineEvent } from "./timeline.ts";
+import { recordTimelineEventAtTaskTurn } from "./timeline.ts";
 
 export type WriteIntentState = (typeof writeIntentStates)[number];
 
@@ -98,7 +98,7 @@ async function recordStateChange(
 ): Promise<void> {
   const { operationId, taskId, tool, operation, state, parameters, deadline, result, error } =
     intent;
-  await recordTimelineEvent(db, taskId, {
+  await recordTimelineEventAtTaskTurn(db, taskId, {
     kind: "write_intent",
     operationId,
     tool,

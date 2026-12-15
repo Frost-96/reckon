@@ -6,7 +6,7 @@ import type { ExecutionQueries, ExecutionTx } from "./db/database.ts";
 import { handoffs } from "./db/schema.ts";
 import { type Lease, releaseLeases } from "./lease.ts";
 import { listUserVisibleMessages } from "./tasks.ts";
-import { recordTimelineEvent } from "./timeline.ts";
+import { recordTimelineEventAtTaskTurn } from "./timeline.ts";
 import { inconclusive } from "./verification.ts";
 import { writeIntentView } from "./write-intent-view.ts";
 import { listWriteIntents, type WriteIntent } from "./write-intents.ts";
@@ -105,7 +105,7 @@ export async function handOff(
   };
   const summary = handoffSummary(info);
   await tx.insert(handoffs).values({ taskId, info, summary });
-  await recordTimelineEvent(tx, taskId, { kind: "handoff", info, summary });
+  await recordTimelineEventAtTaskTurn(tx, taskId, { kind: "handoff", info, summary });
   await releaseLeases(tx, [taskId], { state: "HANDED_OFF", handoffReason: reason });
 }
 
