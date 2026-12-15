@@ -1,6 +1,11 @@
 import { expect, test } from "vitest";
 import type { Message, TimelineEntry, TimelineEvent, WriteIntentState } from "../task-api.ts";
-import { groupTurns, mergeTimeline, writeIntentsOf } from "./timeline.ts";
+import {
+  describeWriteIntentChange,
+  groupTurns,
+  mergeTimeline,
+  writeIntentsOf,
+} from "./timeline.ts";
 
 function lease(
   id: number,
@@ -41,7 +46,7 @@ test("events sort by time, and by id within the same millisecond, whatever order
 
 let nextId = 100;
 
-function at(entry: TimelineEntry): TimelineEvent {
+function at<Entry extends TimelineEntry>(entry: Entry): Entry & { id: number; at: string } {
   nextId += 1;
   return {
     ...entry,
@@ -226,4 +231,52 @@ test("the write intent panel shows each intent's current state and the path it t
       history: ["PREPARED", "SENT"],
     },
   ]);
+});
+
+function replaced(turn: number, parameters: unknown) {
+  return at({
+    kind: "write_intent",
+    turn,
+    operationId: "op-create_aftersales",
+    tool: "submit_return",
+    operation: "create_aftersales",
+    from: "PREPARED",
+    to: "PREPARED",
+    parameters,
+    deadline: null,
+    result: null,
+    error: null,
+  });
+}
+
+test("a write intent whose parameters were replaced while PREPARED shows the replacement in its path, between its states", () => {
+  const events = [
+    intent(2, null, "PREPARED"),
+    replaced(3, { returnFeeCents: 1200 }),
+    intent(3, "PREPARED", "SENT"),
+  ];
+
+  expect(
+    writeIntentsOf(events).map(({ state, history }) => ({
+      state,
+      history: history.map(({ state, change }) => [change, state]),
+    })),
+  ).toEqual([
+    {
+      state: "SENT",
+      history: [
+        ["state", "PREPARED"],
+        ["parameters", "PREPARED"],
+        ["state", "SENT"],
+      ],
+    },
+  ]);
+});
+
+test("the timeline describes a state transition by its path, and a parameter replacement by the parameters it now holds", () => {
+  expect(describeWriteIntentChange(intent(1, null, "PREPARED"))).toBe("新建 → PREPARED");
+  expect(describeWriteIntentChange(intent(1, "SENT", "UNKNOWN"))).toBe("SENT → UNKNOWN");
+  expect(describeWriteIntentChange(replaced(3, { returnFeeCents: 1200 }))).toBe(
+    '参数已更新，仍为 PREPARED：{"returnFeeCents":1200}',
+  );
 });

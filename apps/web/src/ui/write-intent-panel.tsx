@@ -34,10 +34,14 @@ function WriteIntentCard({ intent }: { intent: WriteIntentView }) {
         </div>
       )}
       <div className="mt-1.5 flex flex-wrap items-center gap-1">
-        {intent.history.map(({ eventId, state }, index) => (
+        {intent.history.map(({ eventId, state, change }, index) => (
           <Fragment key={eventId}>
             {index > 0 && <span className="text-2xs text-mute">→</span>}
-            <Chip tone={writeIntentTones[state]}>{state}</Chip>
+            {change === "parameters" ? (
+              <Chip tone="mute">参数已更新</Chip>
+            ) : (
+              <Chip tone={writeIntentTones[state]}>{state}</Chip>
+            )}
           </Fragment>
         ))}
       </div>
