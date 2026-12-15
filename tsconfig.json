@@ -25,5 +25,6 @@
     "scripts",
     "vitest.config.ts",
     "vitest.global-setup.ts"
-  ]
+  ],
+  "exclude": ["apps/web"]
 }

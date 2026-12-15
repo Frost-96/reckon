@@ -231,7 +231,12 @@ async function runToolCall(
   }
   const { tool, parameters } = parsed;
   if (tool.kind === "interaction") {
-    const question = tool.ask(parameters);
+    const question = await tool.ask(parameters, {
+      taskId: lease.taskId,
+      customerId: lease.customerId,
+      signal: context.signal,
+      requestTimeoutMs: context.retryPolicy.requestTimeoutMs,
+    });
     const outcome: ToolOutcome = { ok: true, value: question.result };
     return { step: toolStep(lease, call, seq, parameters, outcome), question };
   }

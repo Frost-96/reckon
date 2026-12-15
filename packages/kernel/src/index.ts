@@ -1,6 +1,7 @@
 export {
   type AssessInput,
   type BusinessPackage,
+  type ConfirmationField,
   type Disposition,
   type DispositionKind,
   defineReadTool,

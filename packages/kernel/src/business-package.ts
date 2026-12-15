@@ -73,6 +73,11 @@ export interface WriteOperationDeclaration<ToolParameters = unknown, Parameters 
   verify(request: VerificationRequest<Parameters>): Promise<VerificationOutcome>;
 }
 
+export interface ConfirmationField {
+  label: string;
+  value: string;
+}
+
 export interface WriteToolDeclaration<Parameters extends z.ZodType = z.ZodType> {
   kind: "write";
   name: string;
@@ -80,6 +85,10 @@ export interface WriteToolDeclaration<Parameters extends z.ZodType = z.ZodType> 
   parameters: Parameters;
   normalize?(parameters: z.output<Parameters>): z.output<Parameters>;
   requiresConfirmation?: boolean;
+  confirmationFields?(
+    parameters: z.output<Parameters>,
+    context: ToolContext,
+  ): Promise<ConfirmationField[]>;
   identity(parameters: z.output<Parameters>): unknown;
   operations: readonly WriteOperationDeclaration<z.output<Parameters>>[];
 }

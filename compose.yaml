@@ -1,12 +1,12 @@
 name: reckon
 
 # Profiles, one per compose project:
-# - dev: the task API, one executor, the business mock without its admin API.
+# - dev: the task API, one executor, the business mock without its admin API, and the workbench.
 # - experiment: for scenario runs (`pnpm scenario`). Two executors that, at the fault points a
 #   run plans, either kill themselves and come back by restart policy, or stop themselves with
 #   SIGSTOP until a peer has taken the task over; a business mock whose admin API resets
 #   scenario data; and a task API with demo controls, which plan faults into a task's run and
-#   go through that admin API.
+#   go through that admin API. Its workbench opens tasks that `pnpm demo:prepare` sets up.
 
 # APP_IMAGE_TAG: parallel stacks built from different checkouts each use their own tag.
 x-app: &app
@@ -43,6 +43,19 @@ x-business-mock: &business-mock
   ports:
     - "${BUSINESS_MOCK_PORT:-3100}:3000"
   healthcheck: *app-healthcheck
+
+# The workbench: `vite preview` serves the build and proxies the task API's paths, so the API
+# needs no CORS. The native config loader keeps vite from writing a bundled config into the
+# image, which the node user cannot write to.
+x-web: &web
+  <<: *app
+  working_dir: /app/apps/web
+  command: ["node_modules/.bin/vite", "preview", "--host", "0.0.0.0", "--configLoader", "native"]
+  ports:
+    - "${WEB_PORT:-5173}:4173"
+  healthcheck:
+    <<: *app-healthcheck
+    test: ["CMD", "node", "/app/scripts/healthcheck.ts", "http://127.0.0.1:4173/"]
 
 services:
   # One PostgreSQL shared by every checkout: the project name is fixed and the init script is
@@ -95,6 +108,15 @@ services:
       PORT: "3000"
       BUSINESS_DATABASE_URL: postgres://business:${BUSINESS_DB_PASSWORD:-business}@postgres:5432/business
 
+  web:
+    <<: *web
+    profiles: [dev]
+    depends_on:
+      api:
+        condition: service_healthy
+    environment:
+      TASK_API_URL: http://api:3000
+
   experiment-api:
     <<: *api
     profiles: [experiment]
@@ -129,6 +151,15 @@ services:
       BUSINESS_DATABASE_URL: postgres://business:${BUSINESS_DB_PASSWORD:-business}@postgres:5432/business
       # Only here: the evaluator resets scenario data and sets fault modes through it.
       ADMIN_API_ENABLED: "true"
+
+  experiment-web:
+    <<: *web
+    profiles: [experiment]
+    depends_on:
+      experiment-api:
+        condition: service_healthy
+    environment:
+      TASK_API_URL: http://experiment-api:3000
 
 volumes:
   postgres-data:

@@ -231,6 +231,10 @@ test("the write tool's normalization is what the customer confirms, and a call w
     kind: "confirmation_request",
     tool: "book_room",
     parameters: { roomId: "R7", nights: 2 },
+    fields: [
+      { label: "roomId", value: "R7" },
+      { label: "nights", value: "2" },
+    ],
   });
   await postCustomerMessage(db, taskId, "yes", { confirms: await requestedConfirmation(taskId) });
   const { model } = await runTurnWith(businessPackage, [

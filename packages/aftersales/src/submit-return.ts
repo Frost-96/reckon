@@ -1,6 +1,8 @@
 import {
+  type ConfirmationField,
   defineWriteOperation,
   defineWriteTool,
+  type ToolContext,
   type ToolDeclaration,
   type VerificationOutcome,
 } from "@reckon/kernel";
@@ -18,6 +20,46 @@ const returnRequest = z.object({
 type ReturnRequest = z.output<typeof returnRequest>;
 
 const createdAftersales = z.object({ id: z.string() });
+
+const orderLines = z.looseObject({
+  lines: z.array(z.looseObject({ id: z.string(), productName: z.string() })),
+});
+
+async function productNameOf(
+  business: BusinessService,
+  request: ReturnRequest,
+  context: ToolContext,
+): Promise<string | undefined> {
+  const { customerId, signal } = context;
+  const order = await business.lookUp(
+    pathOf("customers", customerId, "orders", request.orderId),
+    signal,
+  );
+  if (!order.answered) {
+    return undefined;
+  }
+  const parsed = orderLines.safeParse(order.body);
+  return parsed.data?.lines.find((line) => line.id === request.lineId)?.productName;
+}
+
+function yuan(cents: number): string {
+  return `${(cents / 100).toFixed(2)} 元`;
+}
+
+async function returnFields(
+  business: BusinessService,
+  request: ReturnRequest,
+  context: ToolContext,
+): Promise<ConfirmationField[]> {
+  const productName = await productNameOf(business, request, context);
+  return [
+    { label: "订单", value: request.orderId },
+    { label: "商品", value: productName ?? request.lineId },
+    { label: "数量", value: String(request.quantity) },
+    { label: "原因", value: request.reason },
+    { label: "运费", value: yuan(request.returnFeeCents) },
+  ];
+}
 
 const listedAftersales = z.array(
   z.looseObject({
@@ -50,6 +92,7 @@ export function submitReturnTool(business: BusinessService): ToolDeclaration {
     parameters: returnRequest,
     normalize: (request) => ({ ...request, reason: request.reason.replace(/\s+/g, " ") }),
     requiresConfirmation: true,
+    confirmationFields: (request, context) => returnFields(business, request, context),
     identity: ({ orderId, lineId }) => ({ orderId, lineId }),
     operations: [
       defineWriteOperation({

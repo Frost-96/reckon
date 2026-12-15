@@ -10,5 +10,6 @@ RUN pnpm fetch --prod
 
 COPY . .
 RUN pnpm install --offline --frozen-lockfile --prod
+RUN pnpm --filter @reckon/web build
 
 USER node
