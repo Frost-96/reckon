@@ -1,4 +1,10 @@
-import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  type QueryClient,
+  queryOptions,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { useEffect, useReducer, useState } from "react";
 import { refreshesBusiness } from "../demo/business.ts";
 import { refreshBusinessRecords } from "../demo/use-demo.ts";
@@ -37,6 +43,33 @@ function messagesKey(taskId: string) {
 
 function timelineKey(taskId: string) {
   return ["timeline", taskId] as const;
+}
+
+export function messagesQuery(queryClient: QueryClient, taskId: string) {
+  return queryOptions({
+    queryKey: messagesKey(taskId),
+    queryFn: async () => {
+      const listed = await fetchMessages(taskId);
+      return mergeMessages(queryClient.getQueryData<Message[]>(messagesKey(taskId)) ?? [], listed);
+    },
+    staleTime: Number.POSITIVE_INFINITY,
+    refetchOnWindowFocus: false,
+  });
+}
+
+export function timelineQuery(queryClient: QueryClient, taskId: string) {
+  return queryOptions({
+    queryKey: timelineKey(taskId),
+    queryFn: async () => {
+      const listed = await fetchTimeline(taskId);
+      return mergeTimeline(
+        queryClient.getQueryData<TimelineEvent[]>(timelineKey(taskId)) ?? [],
+        listed,
+      );
+    },
+    staleTime: Number.POSITIVE_INFINITY,
+    refetchOnWindowFocus: false,
+  });
 }
 
 function isNotFound(error: unknown): boolean {
@@ -121,30 +154,8 @@ export function useTaskConversation(taskId: string) {
   });
   const exists = task.isSuccess;
 
-  const messages = useQuery({
-    queryKey: messagesKey(taskId),
-    queryFn: async () => {
-      const listed = await fetchMessages(taskId);
-      return mergeMessages(queryClient.getQueryData<Message[]>(messagesKey(taskId)) ?? [], listed);
-    },
-    enabled: subscribed,
-    staleTime: Number.POSITIVE_INFINITY,
-    refetchOnWindowFocus: false,
-  });
-
-  const timeline = useQuery({
-    queryKey: timelineKey(taskId),
-    queryFn: async () => {
-      const listed = await fetchTimeline(taskId);
-      return mergeTimeline(
-        queryClient.getQueryData<TimelineEvent[]>(timelineKey(taskId)) ?? [],
-        listed,
-      );
-    },
-    enabled: subscribed,
-    staleTime: Number.POSITIVE_INFINITY,
-    refetchOnWindowFocus: false,
-  });
+  const messages = useQuery({ ...messagesQuery(queryClient, taskId), enabled: subscribed });
+  const timeline = useQuery({ ...timelineQuery(queryClient, taskId), enabled: subscribed });
 
   useEffect(() => {
     if (!exists) {

@@ -2,8 +2,8 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { businessRecordsQuery } from "../demo/use-demo.ts";
-import type { TimelineEntry, TimelineEvent } from "../task-api.ts";
-import { followTask } from "./use-task-conversation.ts";
+import type { Message, TimelineEntry, TimelineEvent } from "../task-api.ts";
+import { followTask, messagesQuery, timelineQuery } from "./use-task-conversation.ts";
 
 const taskId = "t-1";
 
@@ -35,6 +35,8 @@ class FakeEventSource {
 let queryClient: QueryClient;
 let stop: () => void;
 let unsubscribe: () => void;
+let listedTimeline: TimelineEvent[] = [];
+let listedMessages: Message[] = [];
 
 function businessReads(): number {
   return vi.mocked(fetch).mock.calls.filter(([url]) => String(url).endsWith("/business")).length;
@@ -86,16 +88,29 @@ const toolStepEvent = pushed({
 
 beforeEach(async () => {
   FakeEventSource.opened = [];
+  listedTimeline = [];
+  listedMessages = [];
   vi.stubGlobal("EventSource", FakeEventSource);
   vi.stubGlobal(
     "fetch",
-    vi.fn(async (url: string) =>
-      Response.json(
-        url.endsWith("/business")
-          ? { customerId: "C1", aftersales: [], intents: [] }
-          : { id: taskId, customerId: "C1", runId: "r-1", state: "RUNNING", turn: 1 },
-      ),
-    ),
+    vi.fn(async (url: string) => {
+      if (url.endsWith("/business")) {
+        return Response.json({ customerId: "C1", aftersales: [], intents: [] });
+      }
+      if (url.endsWith("/timeline")) {
+        return Response.json(listedTimeline);
+      }
+      if (url.endsWith("/messages")) {
+        return Response.json(listedMessages);
+      }
+      return Response.json({
+        id: taskId,
+        customerId: "C1",
+        runId: "r-1",
+        state: "RUNNING",
+        turn: 1,
+      });
+    }),
   );
   queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   unsubscribe = new QueryObserver(queryClient, businessRecordsQuery(taskId)).subscribe(() => {});
@@ -147,4 +162,71 @@ test("a pushed tool step leaves the business records as they were read", async (
   await sleep(50);
 
   expect(businessReads()).toBe(1);
+});
+
+function reopenAfterDropping(): void {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const dropped = latestStream();
+  dropped.close();
+  dropped.emit("error");
+  vi.runOnlyPendingTimers();
+  latestStream().emit("open");
+}
+
+function agentSaid(seq: number): Message {
+  return {
+    turn: 1,
+    seq,
+    role: "agent",
+    content: `reply ${seq}`,
+    payload: null,
+    createdAt: new Date(Date.UTC(2026, 11, 15, 10, 0, seq)).toISOString(),
+  };
+}
+
+test("timeline events missed while the stream was down show up once it reopens, each event once", async () => {
+  const [first, second, third] = [
+    writeIntentEvent,
+    toolStepEvent,
+    pushed({ kind: "lease", turn: 1, version: 2, event: "expired", owner: "executor-a" }),
+  ];
+  listedTimeline = [first];
+  const observer = new QueryObserver(queryClient, timelineQuery(queryClient, taskId));
+  const stopObserving = observer.subscribe(() => {});
+  latestStream().emit("open");
+  latestStream().emit("timeline", second);
+  await vi.waitFor(() =>
+    expect(observer.getCurrentResult().data?.map(({ id }) => id)).toEqual([first.id, second.id]),
+  );
+
+  listedTimeline = [first, second, third];
+  reopenAfterDropping();
+
+  await vi.waitFor(() =>
+    expect(observer.getCurrentResult().data?.map(({ id }) => id)).toEqual([
+      first.id,
+      second.id,
+      third.id,
+    ]),
+  );
+  stopObserving();
+});
+
+test("messages missed while the stream was down show up once it reopens, each message once", async () => {
+  listedMessages = [agentSaid(1)];
+  const observer = new QueryObserver(queryClient, messagesQuery(queryClient, taskId));
+  const stopObserving = observer.subscribe(() => {});
+  latestStream().emit("open");
+  latestStream().emit("message", agentSaid(2));
+  await vi.waitFor(() =>
+    expect(observer.getCurrentResult().data?.map(({ seq }) => seq)).toEqual([1, 2]),
+  );
+
+  listedMessages = [agentSaid(1), agentSaid(2), agentSaid(3)];
+  reopenAfterDropping();
+
+  await vi.waitFor(() =>
+    expect(observer.getCurrentResult().data?.map(({ seq }) => seq)).toEqual([1, 2, 3]),
+  );
+  stopObserving();
 });
