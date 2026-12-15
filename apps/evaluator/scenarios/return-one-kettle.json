@@ -45,7 +45,11 @@
           "toolCalls": [
             {
               "name": "ask_user",
-              "arguments": { "question": "请问退货的原因是什么？", "slot": "reason" }
+              "arguments": {
+                "question": "请问退货的原因是什么？",
+                "slot": "reason",
+                "options": ["不想要了", "尺寸不合适", "质量问题"]
+              }
             }
           ]
         }
