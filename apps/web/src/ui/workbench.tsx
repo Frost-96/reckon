@@ -2,7 +2,9 @@ import { useMemo, useState } from "react";
 import type { StreamStatus } from "../conversation/use-task-conversation.ts";
 import { useTaskConversation } from "../conversation/use-task-conversation.ts";
 import { orderLinesOf } from "../demo/demo.ts";
+import { useDemoControls } from "../demo/use-demo.ts";
 import { groupTurns, writeIntentsOf } from "../timeline/timeline.ts";
+import { BusinessPanel } from "./business-panel.tsx";
 import { Chip } from "./chip.tsx";
 import { ConversationPanel } from "./conversation-panel.tsx";
 import { DemoBar } from "./demo-bar.tsx";
@@ -27,6 +29,8 @@ export function Workbench({ taskId }: { taskId: string }) {
   const groups = useMemo(() => groupTurns(timeline, messages), [timeline, messages]);
   const intents = useMemo(() => writeIntentsOf(timeline), [timeline]);
   const orderLines = useMemo(() => orderLinesOf(messages, timeline), [messages, timeline]);
+  const demo = useDemoControls();
+  const showsBusiness = demo !== undefined && demo !== null;
 
   return (
     <div className="flex h-full flex-col">
@@ -58,12 +62,17 @@ export function Workbench({ taskId }: { taskId: string }) {
               selectedTurn={selectedTurn}
               onFollow={() => setSelectedTurn(null)}
             />
-            <div className="grid max-h-64 min-h-0 grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)] gap-3">
+            <div
+              className={`grid max-h-64 min-h-0 gap-3 ${showsBusiness ? "grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)]" : "grid-cols-1"}`}
+            >
               <WriteIntentPanel intents={intents} />
-              <section className="min-h-0 overflow-auto rounded-2xl border border-line bg-panel px-3.5 py-2.5">
-                <h2 className="m-0 mb-1.5 text-sm font-semibold text-mute">业务库</h2>
-                <p className="m-0 text-xs text-mute">业务库面板尚未接入。</p>
-              </section>
+              {showsBusiness && (
+                <BusinessPanel
+                  taskId={taskId}
+                  timeline={timeline}
+                  polling={task.state !== "CLOSED"}
+                />
+              )}
             </div>
           </div>
         </main>

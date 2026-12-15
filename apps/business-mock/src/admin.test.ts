@@ -182,3 +182,35 @@ test("the admin interface does not exist unless enabled", async () => {
     await pool.end();
   }
 });
+
+test("the admin listing of a customer's aftersales matches the public query and keeps answering through an unavailability window", async () => {
+  await mock.reset("seed-1");
+  const { aftersalesId, shipmentId } = await submitReturn("op-create-1", "op-ship-1");
+  await mock.app.inject({
+    method: "POST",
+    url: "/admin/business-changes",
+    payload: {
+      changes: [
+        { kind: "other_application", id: "AS-OTHER", orderId: "O1", lineId: "L2", quantity: 1 },
+      ],
+    },
+  });
+  const published = (await mock.app.inject({ url: "/customers/C1/aftersales" })).json();
+  await mock.configure({ unavailability: { scope: "all", durationMs: 60_000 } });
+
+  const listed = await mock.app.inject({ url: "/admin/customers/C1/aftersales" });
+  const publicMeanwhile = await mock.app.inject({ url: "/customers/C1/aftersales" });
+
+  expect(publicMeanwhile.statusCode).toBe(503);
+  expect(listed.statusCode).toBe(200);
+  expect(listed.json()).toEqual(published);
+  expect(listed.json()).toMatchObject([
+    {
+      id: aftersalesId,
+      clientRef: "op-create-1",
+      returnShipment: { id: shipmentId, aftersalesId, clientRef: "op-ship-1" },
+    },
+    { id: "AS-OTHER", clientRef: null, returnShipment: null },
+  ]);
+  expect((await mock.app.inject({ url: "/admin/customers/C2/aftersales" })).json()).toEqual([]);
+});
