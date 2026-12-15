@@ -3,14 +3,13 @@ import { confirmationCardStates } from "../conversation/cards.ts";
 import { composerStatus } from "../conversation/composer.ts";
 import type { useTaskConversation } from "../conversation/use-task-conversation.ts";
 import type { Task } from "../task-api.ts";
+import type { View } from "../workbench/view.ts";
 import { Button } from "./button.tsx";
 import { Composer } from "./composer.tsx";
 import { MessageList } from "./message-list.tsx";
 
-export type ConversationFrame = "panel" | "phone";
-
 interface ConversationPanelProps {
-  frame: ConversationFrame;
+  view: View;
   task: Task;
   conversation: ReturnType<typeof useTaskConversation>;
   selectedTurn: number | null;
@@ -40,13 +39,13 @@ function PhoneHeader() {
   );
 }
 
-const frameLooks: Record<ConversationFrame, string> = {
-  panel: "rounded-2xl border border-line",
-  phone: "h-full w-full max-w-[420px] rounded-[2.25rem] border-[10px] border-ink shadow-xl",
+const frameLooks: Record<View, string> = {
+  split: "rounded-2xl border border-line",
+  customer: "h-full w-full max-w-[420px] rounded-[2.25rem] border-[10px] border-ink shadow-xl",
 };
 
 export function ConversationPanel({
-  frame,
+  view,
   task,
   conversation,
   selectedTurn,
@@ -71,8 +70,8 @@ export function ConversationPanel({
   }
 
   return (
-    <section className={`flex min-h-0 flex-col overflow-hidden bg-bg ${frameLooks[frame]}`}>
-      {frame === "phone" ? <PhoneHeader /> : <PanelHeader task={task} />}
+    <section className={`flex min-h-0 flex-col overflow-hidden bg-bg ${frameLooks[view]}`}>
+      {view === "customer" ? <PhoneHeader /> : <PanelHeader task={task} />}
       {notice !== null && (
         <div className="flex items-center justify-between gap-2 border-b border-bad/30 bg-soft-bad px-3.5 py-1.5 text-xs text-bad">
           <span>{notice}</span>
@@ -84,7 +83,7 @@ export function ConversationPanel({
         draft={draft}
         cardStates={cardStates}
         answerable={status.open}
-        showsTurns={frame === "panel"}
+        showsTurns={view === "split"}
         selectedTurn={selectedTurn}
         onSelectTurn={onSelectTurn}
         onAnswer={(content) => sendMessage(content)}
@@ -94,9 +93,7 @@ export function ConversationPanel({
       <Composer
         open={status.open}
         hint={status.hint}
-        placeholder={
-          amending ? "说明要改什么" : frame === "phone" ? "输入消息" : "以顾客身份输入消息"
-        }
+        placeholder={amending ? "说明要改什么" : "以顾客身份输入消息"}
         inputRef={input}
         onSend={(content, sent) => sendMessage(content, undefined, sent)}
       />

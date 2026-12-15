@@ -4,14 +4,14 @@ import { useTaskConversation } from "../conversation/use-task-conversation.ts";
 import { orderLinesOf } from "../demo/demo.ts";
 import { useDemoControls } from "../demo/use-demo.ts";
 import { groupTurns, writeIntentsOf } from "../timeline/timeline.ts";
+import { useView } from "../workbench/use-view.ts";
+import { panelsOf } from "../workbench/view.ts";
 import { BusinessPanel } from "./business-panel.tsx";
 import { Chip } from "./chip.tsx";
 import { ConversationPanel } from "./conversation-panel.tsx";
 import { DemoBar } from "./demo-bar.tsx";
 import { TaskStateChip } from "./task-state-chip.tsx";
 import { TimelinePanel } from "./timeline-panel.tsx";
-import { useView } from "./use-view.ts";
-import { panelsOf } from "./view.ts";
 import { ViewSwitch } from "./view-switch.tsx";
 import { WriteIntentPanel } from "./write-intent-panel.tsx";
 
@@ -35,7 +35,6 @@ export function Workbench({ taskId }: { taskId: string }) {
   const demo = useDemoControls();
   const [view, switchView] = useView();
   const panels = panelsOf(view, { demo: demo !== undefined && demo !== null });
-  const showsBusiness = panels.has("business");
 
   return (
     <div className="flex h-full flex-col">
@@ -65,7 +64,7 @@ export function Workbench({ taskId }: { taskId: string }) {
           }
         >
           <ConversationPanel
-            frame={view === "customer" ? "phone" : "panel"}
+            view={view}
             task={task}
             conversation={conversation}
             selectedTurn={selectedTurn}
@@ -80,10 +79,10 @@ export function Workbench({ taskId }: { taskId: string }) {
                 onFollow={() => setSelectedTurn(null)}
               />
               <div
-                className={`grid max-h-64 min-h-0 gap-3 ${showsBusiness ? "grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)]" : "grid-cols-1"}`}
+                className={`grid max-h-64 min-h-0 gap-3 ${panels.has("business") ? "grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)]" : "grid-cols-1"}`}
               >
                 {panels.has("write_intents") && <WriteIntentPanel intents={intents} />}
-                {showsBusiness && (
+                {panels.has("business") && (
                   <BusinessPanel taskId={taskId} timeline={timeline} taskState={task.state} />
                 )}
               </div>

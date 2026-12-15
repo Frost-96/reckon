@@ -1,4 +1,4 @@
-import type { View } from "./view.ts";
+import type { View } from "../workbench/view.ts";
 
 const viewLabels: Record<View, string> = {
   customer: "顾客视角",
