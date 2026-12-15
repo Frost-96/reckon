@@ -10,9 +10,16 @@ import { MessageList } from "./message-list.tsx";
 interface ConversationPanelProps {
   task: Task;
   conversation: ReturnType<typeof useTaskConversation>;
+  selectedTurn: number | null;
+  onSelectTurn(turn: number): void;
 }
 
-export function ConversationPanel({ task, conversation }: ConversationPanelProps) {
+export function ConversationPanel({
+  task,
+  conversation,
+  selectedTurn,
+  onSelectTurn,
+}: ConversationPanelProps) {
   const { messages, draft, sending, send, notice, dismissNotice } = conversation;
   const input = useRef<HTMLInputElement>(null);
   const [amending, setAmending] = useState(false);
@@ -38,7 +45,7 @@ export function ConversationPanel({ task, conversation }: ConversationPanelProps
       </header>
       <div className="flex justify-between gap-2 border-b border-line bg-panel px-3.5 py-1 text-xs text-mute">
         <span className="font-mono">任务 {task.id}</span>
-        <span>第 {task.turn} 轮</span>
+        <span>点一条消息，右侧定位到它所在的轮次 · 第 {task.turn} 轮</span>
       </div>
       {notice !== null && (
         <div className="flex items-center justify-between gap-2 border-b border-bad/30 bg-soft-bad px-3.5 py-1.5 text-xs text-bad">
@@ -51,6 +58,8 @@ export function ConversationPanel({ task, conversation }: ConversationPanelProps
         draft={draft}
         cardStates={cardStates}
         answerable={status.open}
+        selectedTurn={selectedTurn}
+        onSelectTurn={onSelectTurn}
         onAnswer={(content) => sendMessage(content)}
         onConfirm={(request) => sendMessage("确认", request.seq)}
         onAmend={amend}

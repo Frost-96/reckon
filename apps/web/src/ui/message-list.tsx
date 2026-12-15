@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useRef } from "react";
+import { Fragment, type KeyboardEvent, type MouseEvent, useEffect, useRef } from "react";
 import type { ConfirmationCardState } from "../conversation/cards.ts";
 import type { Draft } from "../conversation/draft.ts";
 import type { Message } from "../task-api.ts";
@@ -10,16 +10,23 @@ interface MessageListProps {
   draft: Draft | null;
   cardStates: ReadonlyMap<number, ConfirmationCardState>;
   answerable: boolean;
+  selectedTurn: number | null;
+  onSelectTurn(turn: number): void;
   onAnswer(content: string): void;
   onConfirm(request: Message): void;
   onAmend(): void;
 }
 
-function TurnDivider({ turn }: { turn: number }) {
+function TurnDivider({ turn, onSelect }: { turn: number; onSelect(): void }) {
   return (
-    <div className="flex w-full items-center gap-2 self-center text-2xs text-mute before:flex-1 before:border-t before:border-dashed before:border-line before:content-[''] after:flex-1 after:border-t after:border-dashed after:border-line after:content-['']">
+    <button
+      type="button"
+      onClick={onSelect}
+      title="在时间线中定位这一轮"
+      className="flex w-full cursor-pointer items-center gap-2 self-center border-0 bg-transparent p-0 text-2xs text-mute before:flex-1 before:border-t before:border-dashed before:border-line before:content-[''] after:flex-1 after:border-t after:border-dashed after:border-line after:content-[''] hover:text-info"
+    >
       第 {turn} 轮
-    </div>
+    </button>
   );
 }
 
@@ -32,10 +39,22 @@ export function MessageList({
   draft,
   cardStates,
   answerable,
+  selectedTurn,
+  onSelectTurn,
   onAnswer,
   onConfirm,
   onAmend,
 }: MessageListProps) {
+  function select(turn: number) {
+    return (event: MouseEvent | KeyboardEvent) => {
+      const onControl = event.target instanceof Element && event.target.closest("button") !== null;
+      const pressed = !("key" in event) || event.key === "Enter";
+      if (!onControl && pressed) {
+        onSelectTurn(turn);
+      }
+    };
+  }
+
   const bottom = useRef<HTMLDivElement>(null);
   const latest = messages.at(-1);
 
@@ -53,8 +72,14 @@ export function MessageList({
         const newTurn = messages[index - 1]?.turn !== message.turn;
         return (
           <Fragment key={`${message.turn}:${message.seq}`}>
-            {newTurn && <TurnDivider turn={message.turn} />}
-            <div className={message.role === "customer" ? customerBubble : agentBubble}>
+            {newTurn && (
+              <TurnDivider turn={message.turn} onSelect={() => onSelectTurn(message.turn)} />
+            )}
+            <article
+              onClick={select(message.turn)}
+              onKeyDown={select(message.turn)}
+              className={`${message.role === "customer" ? customerBubble : agentBubble} cursor-pointer hover:ring-2 hover:ring-soft-info ${message.turn === selectedTurn ? "ring-2 ring-info" : ""}`}
+            >
               {message.content}
               {payload?.kind === "question" && payload.options !== undefined && (
                 <QuestionCard
@@ -75,7 +100,7 @@ export function MessageList({
               {payload?.kind === "waiting_external" && (
                 <p className="m-0 mt-1 text-xs text-warn">业务服务恢复后，Agent 会接着处理。</p>
               )}
-            </div>
+            </article>
           </Fragment>
         );
       })}
