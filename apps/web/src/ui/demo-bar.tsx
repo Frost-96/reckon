@@ -7,7 +7,7 @@ import {
   dropWriteResponse,
   planFault,
 } from "../demo/demo-api.ts";
-import { businessRecordsKey, useDemoControls } from "../demo/use-demo.ts";
+import { refreshBusinessRecords, useDemoControls } from "../demo/use-demo.ts";
 
 const faultPointLabels: Record<string, string> = {
   after_read_before_checkpoint: "读到结果后、写检查点前",
@@ -82,8 +82,7 @@ function Controls({ taskId, orderLines, controls }: DemoBarProps & { controls: D
   const [busy, setBusy] = useState<string | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
   const queryClient = useQueryClient();
-  const refreshBusiness = () =>
-    queryClient.invalidateQueries({ queryKey: businessRecordsKey(taskId) });
+  const refreshBusiness = () => refreshBusinessRecords(queryClient, taskId);
 
   async function act(
     key: string,

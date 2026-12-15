@@ -1,7 +1,7 @@
 import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useReducer, useState } from "react";
 import { refreshesBusiness } from "../demo/business.ts";
-import { businessRecordsKey } from "../demo/use-demo.ts";
+import { refreshBusinessRecords } from "../demo/use-demo.ts";
 import {
   type CustomerMessage,
   type DraftDelta,
@@ -59,8 +59,7 @@ function followTask(
   let source: EventSource | undefined;
   let retry: ReturnType<typeof setTimeout> | undefined;
   const refreshTask = () => queryClient.invalidateQueries({ queryKey: taskKey(taskId) });
-  const refreshBusiness = () =>
-    queryClient.invalidateQueries({ queryKey: businessRecordsKey(taskId) });
+  const refreshBusiness = () => refreshBusinessRecords(queryClient, taskId);
 
   function open(): void {
     const opened = new EventSource(taskEventsUrl(taskId));

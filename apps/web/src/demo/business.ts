@@ -1,7 +1,7 @@
 import type { TimelineEvent } from "../task-api.ts";
 import type { Consistency, JudgedIntent } from "./demo-api.ts";
 
-export function staleRequestsFenced(events: readonly TimelineEvent[]): number {
+export function fencedLeaseCount(events: readonly TimelineEvent[]): number {
   return events.filter((event) => event.kind === "lease" && event.event === "fenced").length;
 }
 

@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import type { TimelineEntry, TimelineEvent } from "../task-api.ts";
-import { consistencyOfTask, refreshesBusiness, staleRequestsFenced } from "./business.ts";
+import { consistencyOfTask, fencedLeaseCount, refreshesBusiness } from "./business.ts";
 import type { JudgedIntent } from "./demo-api.ts";
 
 let nextId = 0;
@@ -28,10 +28,10 @@ function intent(operationId: string, consistency: JudgedIntent["consistency"]): 
   };
 }
 
-test("stale requests fenced counts the timeline's fenced lease events, and nothing else", () => {
-  expect(staleRequestsFenced([lease("claimed"), lease("expired"), lease("rebuilt")])).toBe(0);
+test("the fenced count counts the timeline's fenced lease events, and nothing else", () => {
+  expect(fencedLeaseCount([lease("claimed"), lease("expired"), lease("rebuilt")])).toBe(0);
   expect(
-    staleRequestsFenced([lease("claimed"), lease("fenced"), lease("resumed"), lease("fenced")]),
+    fencedLeaseCount([lease("claimed"), lease("fenced"), lease("resumed"), lease("fenced")]),
   ).toBe(2);
 });
 

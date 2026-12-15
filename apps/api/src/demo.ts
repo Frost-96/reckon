@@ -29,7 +29,7 @@ const aftersalesRecords = z.array(
   }),
 );
 
-async function taskOfRun(db: ExecutionDb, params: unknown) {
+async function taskWithRun(db: ExecutionDb, params: unknown) {
   const task = await getTask(db, taskIdOf(params));
   if (task === undefined) {
     taskNotFound();
@@ -42,7 +42,7 @@ async function taskOfRun(db: ExecutionDb, params: unknown) {
 }
 
 async function runOfTask(db: ExecutionDb, params: unknown): Promise<string> {
-  return (await taskOfRun(db, params)).runId;
+  return (await taskWithRun(db, params)).runId;
 }
 
 function businessMockAdmin(baseUrl: string) {
@@ -84,7 +84,7 @@ export function registerDemoRoutes(
   app.get("/demo", async () => ({ faultPoints: faultPointNames, faultEffects }));
 
   app.get("/demo/tasks/:taskId/business", async (request) => {
-    const { id, customerId } = await taskOfRun(db, request.params);
+    const { id, customerId } = await taskWithRun(db, request.params);
     const intents = await listWriteIntents(db, id);
     const records = aftersalesRecords.parse(
       await admin("GET", `/admin/customers/${encodeURIComponent(customerId)}/aftersales`),

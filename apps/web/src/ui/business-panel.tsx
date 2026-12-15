@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { consistencyOfTask, staleRequestsFenced } from "../demo/business.ts";
+import { consistencyOfTask, fencedLeaseCount } from "../demo/business.ts";
 import type { AftersalesRecord, Consistency, JudgedIntent } from "../demo/demo-api.ts";
 import { useBusinessRecords } from "../demo/use-demo.ts";
 import type { TimelineEvent } from "../task-api.ts";
@@ -119,8 +119,7 @@ function ConsistencyBadge({ intents }: { intents: readonly JudgedIntent[] }) {
   if (intents.length === 0) {
     return <Chip tone="mute">还没有写入意图</Chip>;
   }
-  const { verdict } = consistencyOfTask(intents);
-  const { label, tone } = verdictLooks[verdict];
+  const { label, tone } = verdictLooks[consistencyOfTask(intents).verdict];
   return <Chip tone={tone}>{label}</Chip>;
 }
 
@@ -134,12 +133,10 @@ function NamedIntents({ intents }: { intents: readonly JudgedIntent[] }) {
       {named.map((intent) => {
         const looks = namedLooks[intent.consistency];
         return (
-          <li key={intent.operationId} className="truncate" title={intent.operationId}>
+          <li key={intent.operationId} className="break-all">
             <span className={`font-semibold ${looks?.className ?? ""}`}>{looks?.label}</span>
             {` · ${intent.tool} · ${intent.operation} · ${intent.state} · `}
-            <span className="font-mono">
-              <ClientRef clientRef={intent.operationId} />
-            </span>
+            <span className="font-mono">{intent.operationId}</span>
           </li>
         );
       })}
@@ -155,7 +152,7 @@ interface BusinessPanelProps {
 
 export function BusinessPanel({ taskId, timeline, polling }: BusinessPanelProps) {
   const { records, error } = useBusinessRecords(taskId, { polling });
-  const fenced = staleRequestsFenced(timeline);
+  const fenced = fencedLeaseCount(timeline);
   return (
     <section className="min-h-0 overflow-auto rounded-2xl border border-line bg-panel px-3.5 py-2.5">
       <div className="mb-1.5 flex flex-wrap items-center gap-1.5">
@@ -164,7 +161,7 @@ export function BusinessPanel({ taskId, timeline, polling }: BusinessPanelProps)
         {fenced > 0 && <Chip tone="warn">{`已拦截过期请求 ×${fenced}`}</Chip>}
       </div>
       {error !== null && (
-        <p className="m-0 mb-1.5 text-xs text-bad">{`业务库读取失败：${error.message}`}</p>
+        <p className="m-0 mb-1.5 text-xs text-mute">{`业务库读取失败：${error.message}`}</p>
       )}
       {records === undefined ? (
         error === null && <p className="m-0 text-xs text-mute">正在读取业务库…</p>

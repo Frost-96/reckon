@@ -1,10 +1,14 @@
-import { useQuery } from "@tanstack/react-query";
+import { type QueryClient, useQuery } from "@tanstack/react-query";
 import { fetchBusinessRecords, fetchDemoControls } from "./demo-api.ts";
 
 const businessPollMs = 3000;
 
-export function businessRecordsKey(taskId: string) {
+function businessRecordsKey(taskId: string) {
   return ["business", taskId] as const;
+}
+
+export function refreshBusinessRecords(queryClient: QueryClient, taskId: string) {
+  return queryClient.invalidateQueries({ queryKey: businessRecordsKey(taskId) });
 }
 
 export function useDemoControls() {
