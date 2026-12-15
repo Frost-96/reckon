@@ -1,6 +1,7 @@
 import { and, eq, sql } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
+import { findAftersales } from "./aftersales.ts";
 import { type BusinessChange, businessChangesRequestSchema } from "./business-changes.ts";
 import {
   defaultMockConfig,
@@ -83,6 +84,11 @@ export function registerAdminRoutes(
   app.get("/admin/held-writes", async () => late.held());
 
   app.get("/admin/write-requests", async () => writeRequests.list());
+
+  app.get<{ Params: { customerId: string } }>(
+    "/admin/customers/:customerId/aftersales",
+    async (request) => findAftersales(db, { customerId: request.params.customerId }),
+  );
 
   app.post("/admin/reset", async (request, reply) => {
     const { seed, fixture } = parseRequest(resetSchema, request.body);

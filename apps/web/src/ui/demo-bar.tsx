@@ -1,13 +1,13 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
 import { demoRefusalOf, type OrderLine } from "../demo/demo.ts";
 import {
   changeBusiness,
   type DemoControls,
   dropWriteResponse,
-  fetchDemoControls,
   planFault,
 } from "../demo/demo-api.ts";
+import { businessRecordsKey, useDemoControls } from "../demo/use-demo.ts";
 
 const faultPointLabels: Record<string, string> = {
   after_read_before_checkpoint: "读到结果后、写检查点前",
@@ -81,6 +81,9 @@ function Controls({ taskId, orderLines, controls }: DemoBarProps & { controls: D
   const [planned, setPlanned] = useState<ReadonlyMap<string, FaultPlanState>>(new Map());
   const [busy, setBusy] = useState<string | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
+  const queryClient = useQueryClient();
+  const refreshBusiness = () =>
+    queryClient.invalidateQueries({ queryKey: businessRecordsKey(taskId) });
 
   async function act(
     key: string,
@@ -118,13 +121,27 @@ function Controls({ taskId, orderLines, controls }: DemoBarProps & { controls: D
     }
   }
 
-  function otherApplication({ orderId, lineId, quantity }: OrderLine) {
+  async function otherApplication({ orderId, lineId, quantity }: OrderLine) {
     const id = `AS-DEMO-${Date.now().toString(36).toUpperCase()}`;
-    void act(
+    const outcome = await act(
       `change:${orderId}/${lineId}`,
       () => changeBusiness(taskId, [{ kind: "other_application", id, orderId, lineId, quantity }]),
       `已插入他人对 ${orderId}/${lineId} 的售后申请 ${id}。`,
     );
+    if (outcome === "done") {
+      void refreshBusiness();
+    }
+  }
+
+  async function dropResponse(endpoint: string) {
+    const outcome = await act(
+      `drop:${endpoint}`,
+      () => dropWriteResponse(taskId, endpoint),
+      `已设置：${endpoint} 下一次提交后，业务服务断开连接、不回响应。`,
+    );
+    if (outcome === "done") {
+      void refreshBusiness();
+    }
   }
 
   return (
@@ -161,13 +178,7 @@ function Controls({ taskId, orderLines, controls }: DemoBarProps & { controls: D
             label={endpoint}
             note="下一次提交后断开连接"
             disabled={busy !== null}
-            onClick={() =>
-              void act(
-                `drop:${endpoint}`,
-                () => dropWriteResponse(taskId, endpoint),
-                `已设置：${endpoint} 下一次提交后，业务服务断开连接、不回响应。`,
-              )
-            }
+            onClick={() => void dropResponse(endpoint)}
           />
         ))}
       </Group>
@@ -181,7 +192,7 @@ function Controls({ taskId, orderLines, controls }: DemoBarProps & { controls: D
             label={`他人申请 ${line.orderId}/${line.lineId} × ${line.quantity}`}
             note="他人对同一订单行提交售后申请"
             disabled={busy !== null}
-            onClick={() => otherApplication(line)}
+            onClick={() => void otherApplication(line)}
           />
         ))}
       </Group>
@@ -195,14 +206,9 @@ function Controls({ taskId, orderLines, controls }: DemoBarProps & { controls: D
 }
 
 export function DemoBar(props: DemoBarProps) {
-  const controls = useQuery({
-    queryKey: ["demo"],
-    queryFn: fetchDemoControls,
-    staleTime: Number.POSITIVE_INFINITY,
-    retry: false,
-  });
-  if (controls.data === undefined || controls.data === null) {
+  const controls = useDemoControls();
+  if (controls === undefined || controls === null) {
     return null;
   }
-  return <Controls {...props} controls={controls.data} />;
+  return <Controls {...props} controls={controls} />;
 }

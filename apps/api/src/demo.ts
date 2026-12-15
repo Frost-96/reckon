@@ -4,12 +4,14 @@ import {
   faultEffects,
   faultPointNames,
   getTask,
+  listWriteIntents,
   markDemoRun,
   planDemoFault,
   plannedFaultSchema,
 } from "@reckon/kernel";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
+import { judgeWriteIntents } from "./business.ts";
 import { ApiError, parseRequest, taskIdOf, taskNotFound } from "./tasks.ts";
 
 export interface DemoControlOptions {
@@ -20,16 +22,27 @@ const droppedWriteResponseBody = z.object({ endpoint: z.string().min(1) }).stric
 const businessChangesBody = z.object({ changes: z.array(z.unknown()).min(1) }).strict();
 const mockConfigView = z.object({ dropConnectionAfterCommit: z.array(z.string()) }).loose();
 const mockRefusal = z.object({ error: z.object({ code: z.string(), message: z.string() }) });
+const aftersalesRecords = z.array(
+  z.looseObject({
+    clientRef: z.string().nullable(),
+    returnShipment: z.looseObject({ clientRef: z.string() }).nullable(),
+  }),
+);
 
-async function runOfTask(db: ExecutionDb, params: unknown): Promise<string> {
+async function taskOfRun(db: ExecutionDb, params: unknown) {
   const task = await getTask(db, taskIdOf(params));
   if (task === undefined) {
     taskNotFound();
   }
-  if (task.runId === null) {
+  const { runId } = task;
+  if (runId === null) {
     throw new ApiError(409, "TASK_HAS_NO_RUN", "Demo controls act on a task of a run");
   }
-  return task.runId;
+  return { ...task, runId };
+}
+
+async function runOfTask(db: ExecutionDb, params: unknown): Promise<string> {
+  return (await taskOfRun(db, params)).runId;
 }
 
 function businessMockAdmin(baseUrl: string) {
@@ -69,6 +82,28 @@ export function registerDemoRoutes(
   const admin = businessMockAdmin(businessMockUrl);
 
   app.get("/demo", async () => ({ faultPoints: faultPointNames, faultEffects }));
+
+  app.get("/demo/tasks/:taskId/business", async (request) => {
+    const { id, customerId } = await taskOfRun(db, request.params);
+    const intents = await listWriteIntents(db, id);
+    const records = aftersalesRecords.parse(
+      await admin("GET", `/admin/customers/${encodeURIComponent(customerId)}/aftersales`),
+    );
+    const ownRefs = new Set(intents.map(({ operationId }) => operationId));
+    const isOwn = (clientRef: string | null) => clientRef !== null && ownRefs.has(clientRef);
+    return {
+      customerId,
+      aftersales: records.map((record) => ({
+        ...record,
+        own: isOwn(record.clientRef),
+        returnShipment:
+          record.returnShipment === null
+            ? null
+            : { ...record.returnShipment, own: isOwn(record.returnShipment.clientRef) },
+      })),
+      intents: judgeWriteIntents(intents, records),
+    };
+  });
 
   app.post("/demo/tasks/:taskId/faults", async (request, reply) => {
     const fault = parseRequest(plannedFaultSchema, request.body);

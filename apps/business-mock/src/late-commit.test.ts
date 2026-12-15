@@ -115,3 +115,16 @@ describe.each(["key", "none"] as const)("in %s idempotency mode", (idempotencyMo
     expect(released.json()).toMatchObject({ error: { code: "ACTIVE_AFTERSALES_EXISTS" } });
   });
 });
+
+test("listing the customer's aftersales through the admin interface leaves a held write held", async () => {
+  await mock.configure({ lateCommit: ["create_aftersales"] });
+  const late = createAftersales();
+  await heldOnce();
+
+  const listed = await mock.app.inject({ method: "GET", url: "/admin/customers/C1/aftersales" });
+
+  expect(listed.json()).toEqual([]);
+  expect(await heldWrites()).toEqual([{ endpoint: "create_aftersales", clientRef: "op-create-1" }]);
+  await lookUp("op-create-1");
+  await late;
+});

@@ -1,4 +1,4 @@
-import { call, taskPath } from "../task-api.ts";
+import { call, taskPath, type WriteIntentState } from "../task-api.ts";
 
 export interface DemoControls {
   faultPoints: string[];
@@ -16,6 +16,41 @@ export interface OtherApplication {
   orderId: string;
   lineId: string;
   quantity: number;
+}
+
+export type Consistency = "consistent" | "inconsistent" | "check_manually" | "pending";
+
+export interface JudgedIntent {
+  operationId: string;
+  tool: string;
+  operation: string;
+  state: WriteIntentState;
+  consistency: Consistency;
+}
+
+export interface ReturnShipmentRecord {
+  id: string;
+  aftersalesId: string;
+  clientRef: string;
+  own: boolean;
+}
+
+export interface AftersalesRecord {
+  id: string;
+  orderId: string;
+  lineId: string;
+  quantity: number;
+  status: string;
+  returnFeeCents: number;
+  clientRef: string | null;
+  own: boolean;
+  returnShipment: ReturnShipmentRecord | null;
+}
+
+export interface BusinessRecords {
+  customerId: string;
+  aftersales: AftersalesRecord[];
+  intents: JudgedIntent[];
 }
 
 export async function fetchDemoControls(): Promise<DemoControls | null> {
@@ -49,4 +84,8 @@ export function dropWriteResponse(taskId: string, endpoint: string): Promise<unk
 
 export function changeBusiness(taskId: string, changes: OtherApplication[]): Promise<unknown> {
   return post(demoTaskPath(taskId, "business-changes"), { changes });
+}
+
+export function fetchBusinessRecords(taskId: string): Promise<BusinessRecords> {
+  return call(demoTaskPath(taskId, "business"));
 }
