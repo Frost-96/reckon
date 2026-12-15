@@ -3,18 +3,49 @@ import { confirmationCardStates } from "../conversation/cards.ts";
 import { composerStatus } from "../conversation/composer.ts";
 import type { useTaskConversation } from "../conversation/use-task-conversation.ts";
 import type { Task } from "../task-api.ts";
+import type { View } from "../workbench/view.ts";
 import { Button } from "./button.tsx";
 import { Composer } from "./composer.tsx";
 import { MessageList } from "./message-list.tsx";
 
 interface ConversationPanelProps {
+  view: View;
   task: Task;
   conversation: ReturnType<typeof useTaskConversation>;
   selectedTurn: number | null;
   onSelectTurn(turn: number): void;
 }
 
+function PanelHeader({ task }: { task: Task }) {
+  return (
+    <>
+      <header className="flex items-center justify-between gap-2 border-b border-line bg-panel px-3.5 py-2.5 font-semibold">
+        对话工作台 · 以顾客 {task.customerId} 身份
+      </header>
+      <div className="flex justify-between gap-2 border-b border-line bg-panel px-3.5 py-1 text-xs text-mute">
+        <span className="font-mono">任务 {task.id}</span>
+        <span>点一条消息，右侧定位到它所在的轮次 · 第 {task.turn} 轮</span>
+      </div>
+    </>
+  );
+}
+
+function PhoneHeader() {
+  return (
+    <header className="flex flex-col items-center gap-1 border-b border-line bg-panel px-3.5 pt-2 pb-2.5">
+      <span className="h-1.5 w-16 rounded-full bg-line" />
+      <span className="font-semibold">售后客服</span>
+    </header>
+  );
+}
+
+const frameLooks: Record<View, string> = {
+  split: "rounded-2xl border border-line",
+  customer: "h-full w-full max-w-[420px] rounded-[2.25rem] border-[10px] border-ink shadow-xl",
+};
+
 export function ConversationPanel({
+  view,
   task,
   conversation,
   selectedTurn,
@@ -39,14 +70,8 @@ export function ConversationPanel({
   }
 
   return (
-    <section className="flex min-h-0 flex-col overflow-hidden rounded-2xl border border-line bg-bg">
-      <header className="flex items-center justify-between gap-2 border-b border-line bg-panel px-3.5 py-2.5 font-semibold">
-        对话工作台 · 以顾客 {task.customerId} 身份
-      </header>
-      <div className="flex justify-between gap-2 border-b border-line bg-panel px-3.5 py-1 text-xs text-mute">
-        <span className="font-mono">任务 {task.id}</span>
-        <span>点一条消息，右侧定位到它所在的轮次 · 第 {task.turn} 轮</span>
-      </div>
+    <section className={`flex min-h-0 flex-col overflow-hidden bg-bg ${frameLooks[view]}`}>
+      {view === "customer" ? <PhoneHeader /> : <PanelHeader task={task} />}
       {notice !== null && (
         <div className="flex items-center justify-between gap-2 border-b border-bad/30 bg-soft-bad px-3.5 py-1.5 text-xs text-bad">
           <span>{notice}</span>
@@ -58,6 +83,7 @@ export function ConversationPanel({
         draft={draft}
         cardStates={cardStates}
         answerable={status.open}
+        showsTurns={view === "split"}
         selectedTurn={selectedTurn}
         onSelectTurn={onSelectTurn}
         onAnswer={(content) => sendMessage(content)}
