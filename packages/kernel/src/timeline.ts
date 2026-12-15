@@ -65,14 +65,14 @@ export async function recordTimelineEvent(
   await notifyTask(db, { kind: "timeline", taskId, id: recorded.id });
 }
 
-type TaskStateEntry = Extract<TimelineEntry, { kind: "write_intent" | "lease" | "handoff" }>;
+type TaskTurnEntry = Extract<TimelineEntry, { kind: "write_intent" | "lease" | "handoff" }>;
 
 type WithoutTurn<Entry> = Entry extends unknown ? Omit<Entry, "turn"> : never;
 
 export async function recordTimelineEventAtTaskTurn(
   db: ExecutionQueries,
   taskId: string,
-  entry: WithoutTurn<TaskStateEntry>,
+  entry: WithoutTurn<TaskTurnEntry>,
 ): Promise<void> {
   const [task] = await db.select({ turn: tasks.turn }).from(tasks).where(eq(tasks.id, taskId));
   if (task === undefined) {
