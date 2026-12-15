@@ -1,4 +1,5 @@
 import { type QueryClient, queryOptions, useQuery } from "@tanstack/react-query";
+import type { TaskState } from "../task-api.ts";
 import {
   changeBusiness,
   dropWriteResponse,
@@ -13,10 +14,11 @@ function businessRecordsKey(taskId: string) {
   return ["business", taskId] as const;
 }
 
-export function businessRecordsQuery(taskId: string) {
+export function businessRecordsQuery(taskId: string, taskState: TaskState) {
   return queryOptions({
     queryKey: businessRecordsKey(taskId),
     queryFn: () => fetchBusinessRecords(taskId),
+    refetchInterval: taskState === "CLOSED" ? false : businessPollMs,
     refetchOnWindowFocus: false,
   });
 }
@@ -45,10 +47,7 @@ export function useDemoControls() {
   }).data;
 }
 
-export function useBusinessRecords(taskId: string, { polling }: { polling: boolean }) {
-  const records = useQuery({
-    ...businessRecordsQuery(taskId),
-    refetchInterval: polling ? businessPollMs : false,
-  });
+export function useBusinessRecords(taskId: string, taskState: TaskState) {
+  const records = useQuery(businessRecordsQuery(taskId, taskState));
   return { records: records.data, error: records.error };
 }

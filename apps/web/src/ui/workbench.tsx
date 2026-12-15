@@ -67,11 +67,7 @@ export function Workbench({ taskId }: { taskId: string }) {
             >
               <WriteIntentPanel intents={intents} />
               {showsBusiness && (
-                <BusinessPanel
-                  taskId={taskId}
-                  timeline={timeline}
-                  polling={task.state !== "CLOSED"}
-                />
+                <BusinessPanel taskId={taskId} timeline={timeline} taskState={task.state} />
               )}
             </div>
           </div>

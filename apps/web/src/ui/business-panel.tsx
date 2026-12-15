@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { consistencyOfTask, fencedLeaseCount } from "../demo/business.ts";
 import type { AftersalesRecord, Consistency, JudgedIntent } from "../demo/demo-api.ts";
 import { useBusinessRecords } from "../demo/use-demo.ts";
-import type { TimelineEvent } from "../task-api.ts";
+import type { TaskState, TimelineEvent } from "../task-api.ts";
 import { Chip, type Tone } from "./chip.tsx";
 
 const verdictLooks: Record<Consistency, { label: string; tone: Tone }> = {
@@ -147,11 +147,11 @@ function NamedIntents({ intents }: { intents: readonly JudgedIntent[] }) {
 interface BusinessPanelProps {
   taskId: string;
   timeline: readonly TimelineEvent[];
-  polling: boolean;
+  taskState: TaskState;
 }
 
-export function BusinessPanel({ taskId, timeline, polling }: BusinessPanelProps) {
-  const { records, error } = useBusinessRecords(taskId, { polling });
+export function BusinessPanel({ taskId, timeline, taskState }: BusinessPanelProps) {
+  const { records, error } = useBusinessRecords(taskId, taskState);
   const fenced = fencedLeaseCount(timeline);
   return (
     <section className="min-h-0 overflow-auto rounded-2xl border border-line bg-panel px-3.5 py-2.5">
