@@ -75,6 +75,24 @@ const writeIntentEvent = pushed({
   error: null,
 });
 
+const recheckEvent = pushed({
+  kind: "recheck",
+  version: 2,
+  turn: 1,
+  afterSeq: 3,
+  reads: [],
+  changes: [],
+  disposition: "continue",
+  reason: null,
+});
+
+const handoffEvent = pushed({
+  kind: "handoff",
+  turn: 1,
+  info: { reason: "unavailable", trigger: null, nextStep: "manual review" },
+  summary: "handed off",
+});
+
 const toolStepEvent = pushed({
   kind: "tool_step",
   turn: 1,
@@ -113,7 +131,9 @@ beforeEach(async () => {
     }),
   );
   queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  unsubscribe = new QueryObserver(queryClient, businessRecordsQuery(taskId)).subscribe(() => {});
+  unsubscribe = new QueryObserver(queryClient, businessRecordsQuery(taskId, "CLOSED")).subscribe(
+    () => {},
+  );
   await vi.waitFor(() => expect(businessReads()).toBe(1));
   stop = followTask(queryClient, taskId, {
     onStatus: () => {},
@@ -151,8 +171,12 @@ test("the business records are read again when the event stream reopens after dr
   await vi.waitFor(() => expect(businessReads()).toBe(3));
 });
 
-test("a pushed write intent event reads the business records again", async () => {
-  latestStream().emit("timeline", writeIntentEvent);
+test.each([
+  ["write intent", writeIntentEvent],
+  ["recheck", recheckEvent],
+  ["handoff", handoffEvent],
+])("a pushed %s event reads the business records again", async (_, event) => {
+  latestStream().emit("timeline", event);
 
   await vi.waitFor(() => expect(businessReads()).toBe(2));
 });

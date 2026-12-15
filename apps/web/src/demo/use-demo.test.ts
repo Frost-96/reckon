@@ -28,7 +28,7 @@ beforeEach(async () => {
   vi.stubGlobal("fetch", stubbedFetch());
   controlAnswer = () => new Response(null, { status: 204 });
   queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const observer = new QueryObserver(queryClient, businessRecordsQuery(taskId));
+  const observer = new QueryObserver(queryClient, businessRecordsQuery(taskId, "CLOSED"));
   unsubscribe = observer.subscribe(() => {});
   await vi.waitFor(() => expect(businessReads()).toBe(1));
 });
