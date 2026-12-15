@@ -158,7 +158,7 @@ export function BusinessPanel({ taskId, timeline, polling }: BusinessPanelProps)
       <div className="mb-1.5 flex flex-wrap items-center gap-1.5">
         <h2 className="m-0 mr-1 text-sm font-semibold text-mute">业务库</h2>
         {records !== undefined && <ConsistencyBadge intents={records.intents} />}
-        {fenced > 0 && <Chip tone="warn">{`已拦截过期请求 ×${fenced}`}</Chip>}
+        {fenced > 0 && <Chip tone="warn">{`已隔离旧持有者 ×${fenced}`}</Chip>}
       </div>
       {error !== null && (
         <p className="m-0 mb-1.5 text-xs text-mute">{`业务库读取失败：${error.message}`}</p>
