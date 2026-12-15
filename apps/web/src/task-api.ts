@@ -39,6 +39,91 @@ export interface Message {
   createdAt: string;
 }
 
+export type WriteIntentState =
+  | "PREPARED"
+  | "SENT"
+  | "CONFIRMED"
+  | "UNKNOWN"
+  | "VERIFIED_DONE"
+  | "VERIFIED_ABSENT"
+  | "REJECTED"
+  | "HANDOFF"
+  | "CANCELLED";
+
+export type LeaseEventKind = "claimed" | "expired" | "rebuilt" | "resumed" | "fenced";
+
+export type DispositionKind = "continue" | "reconfirm" | "stop" | "handoff";
+
+export interface ToolError {
+  code: string;
+  message: string;
+  operation?: string;
+}
+
+export interface ModelToolCall {
+  id: string;
+  name: string;
+  arguments: string;
+}
+
+export interface RecheckedRead {
+  seq: number;
+  tool: string;
+  changed: boolean;
+}
+
+export interface ReadChange {
+  tool: string;
+  parameters: unknown;
+  before: unknown;
+  after: unknown;
+}
+
+export interface HandoffInfo {
+  reason: string;
+  detail?: ToolError;
+  trigger: string | null;
+  nextStep: string;
+}
+
+interface StepEntry {
+  seq: number;
+  turn: number;
+  status: "ok" | "error";
+  attempt: number;
+}
+
+export type TimelineEntry =
+  | (StepEntry & { kind: "model_step"; content: string | null; toolCalls: ModelToolCall[] })
+  | (StepEntry & { kind: "tool_step"; tool: string; arguments: string; output: unknown })
+  | {
+      kind: "write_intent";
+      turn: number;
+      operationId: string;
+      tool: string;
+      operation: string;
+      from: WriteIntentState | null;
+      to: WriteIntentState;
+      parameters: unknown;
+      deadline: string | null;
+      result: unknown;
+      error: ToolError | null;
+    }
+  | { kind: "lease"; turn: number; version: number; event: LeaseEventKind; owner: string }
+  | {
+      kind: "recheck";
+      version: number;
+      turn: number;
+      afterSeq: number;
+      reads: RecheckedRead[];
+      changes: ReadChange[];
+      disposition: DispositionKind;
+      reason: ToolError | null;
+    }
+  | { kind: "handoff"; turn: number; info: HandoffInfo; summary: string };
+
+export type TimelineEvent = TimelineEntry & { id: number; at: string };
+
 export interface DraftDelta {
   turn: number;
   stepSeq: number;
@@ -67,18 +152,28 @@ async function errorOf(response: Response): Promise<TaskApiError> {
     typeof error === "object" && error !== null && "code" in error && typeof error.code === "string"
       ? error.code
       : undefined;
-  return new TaskApiError(response.status, code, `${response.url} answered ${response.status}`);
+  const message =
+    typeof error === "object" &&
+    error !== null &&
+    "message" in error &&
+    typeof error.message === "string"
+      ? error.message
+      : `${response.url} answered ${response.status}`;
+  return new TaskApiError(response.status, code, message);
 }
 
-async function call<T>(path: string, init?: RequestInit): Promise<T> {
+export async function call<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(path, init);
   if (!response.ok) {
     throw await errorOf(response);
   }
+  if (response.status === 204) {
+    return undefined as T;
+  }
   return (await response.json()) as T;
 }
 
-function taskPath(taskId: string, ...rest: string[]): string {
+export function taskPath(taskId: string, ...rest: string[]): string {
   return ["/tasks", encodeURIComponent(taskId), ...rest].join("/");
 }
 
@@ -88,6 +183,10 @@ export function fetchTask(taskId: string): Promise<Task> {
 
 export function fetchMessages(taskId: string): Promise<Message[]> {
   return call(taskPath(taskId, "messages"));
+}
+
+export function fetchTimeline(taskId: string): Promise<TimelineEvent[]> {
+  return call(taskPath(taskId, "timeline"));
 }
 
 export interface CustomerMessage {

@@ -1,8 +1,14 @@
+import { useMemo, useState } from "react";
 import type { StreamStatus } from "../conversation/use-task-conversation.ts";
 import { useTaskConversation } from "../conversation/use-task-conversation.ts";
+import { orderLinesOf } from "../demo/demo.ts";
+import { groupTurns, writeIntentsOf } from "../timeline/timeline.ts";
 import { Chip } from "./chip.tsx";
 import { ConversationPanel } from "./conversation-panel.tsx";
+import { DemoBar } from "./demo-bar.tsx";
 import { TaskStateChip } from "./task-state-chip.tsx";
+import { TimelinePanel } from "./timeline-panel.tsx";
+import { WriteIntentPanel } from "./write-intent-panel.tsx";
 
 const streamLabels: Record<StreamStatus, string> = {
   connecting: "事件流连接中",
@@ -16,10 +22,14 @@ function Notice({ children }: { children: string }) {
 
 export function Workbench({ taskId }: { taskId: string }) {
   const conversation = useTaskConversation(taskId);
-  const { task, missing, failed, stream } = conversation;
+  const { task, missing, failed, stream, messages, timeline } = conversation;
+  const [selectedTurn, setSelectedTurn] = useState<number | null>(null);
+  const groups = useMemo(() => groupTurns(timeline, messages), [timeline, messages]);
+  const intents = useMemo(() => writeIntentsOf(timeline), [timeline]);
+  const orderLines = useMemo(() => orderLinesOf(messages, timeline), [messages, timeline]);
 
   return (
-    <div className="grid h-full grid-rows-[auto_1fr]">
+    <div className="flex h-full flex-col">
       <header className="flex flex-wrap items-center gap-2.5 border-b border-line bg-panel px-4 py-2.5">
         <h1 className="m-0 mr-2 text-lg">售后 Agent · 工作台</h1>
         {task !== undefined && <TaskStateChip state={task.state} />}
@@ -27,20 +37,35 @@ export function Workbench({ taskId }: { taskId: string }) {
           <Chip tone={stream === "open" ? "ok" : "warn"}>{streamLabels[stream]}</Chip>
         )}
       </header>
+      {task !== undefined && <DemoBar taskId={taskId} orderLines={orderLines} />}
       {missing && (
         <Notice>{`任务 ${taskId} 不存在。请重新运行 pnpm demo:prepare，打开它打印出的链接。`}</Notice>
       )}
       {failed && <Notice>任务 API 暂时连不上，请确认它在运行。</Notice>}
       {task === undefined && !missing && !failed && <Notice>正在加载任务…</Notice>}
       {task !== undefined && (
-        <main className="grid min-h-0 grid-cols-[minmax(21rem,38%)_1fr] gap-3 px-4 py-3">
-          <ConversationPanel task={task} conversation={conversation} />
-          <section className="flex min-h-0 flex-col overflow-hidden rounded-2xl border border-line bg-panel">
-            <header className="border-b border-line px-3.5 py-2 text-sm font-semibold text-mute">
-              单任务执行时间线 · 按轮次
-            </header>
-            <p className="m-0 p-3.5 text-xs text-mute">时间线尚未接入。</p>
-          </section>
+        <main className="grid min-h-0 flex-1 grid-cols-[minmax(21rem,38%)_1fr] gap-3 px-4 py-3">
+          <ConversationPanel
+            task={task}
+            conversation={conversation}
+            selectedTurn={selectedTurn}
+            onSelectTurn={setSelectedTurn}
+          />
+          <div className="grid min-h-0 grid-rows-[1fr_auto] gap-3">
+            <TimelinePanel
+              groups={groups}
+              latestTurn={task.turn}
+              selectedTurn={selectedTurn}
+              onFollow={() => setSelectedTurn(null)}
+            />
+            <div className="grid max-h-64 min-h-0 grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)] gap-3">
+              <WriteIntentPanel intents={intents} />
+              <section className="min-h-0 overflow-auto rounded-2xl border border-line bg-panel px-3.5 py-2.5">
+                <h2 className="m-0 mb-1.5 text-sm font-semibold text-mute">业务库</h2>
+                <p className="m-0 text-xs text-mute">业务库面板尚未接入。</p>
+              </section>
+            </div>
+          </div>
         </main>
       )}
     </div>

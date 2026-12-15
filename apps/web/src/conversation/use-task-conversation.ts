@@ -5,11 +5,14 @@ import {
   type DraftDelta,
   fetchMessages,
   fetchTask,
+  fetchTimeline,
   type Message,
   postCustomerMessage,
   TaskApiError,
+  type TimelineEvent,
   taskEventsUrl,
 } from "../task-api.ts";
+import { mergeTimeline } from "../timeline/timeline.ts";
 import { type DraftEvent, foldDraft, noDraft } from "./draft.ts";
 import { mergeMessages } from "./messages.ts";
 
@@ -28,6 +31,10 @@ function taskKey(taskId: string) {
 
 function messagesKey(taskId: string) {
   return ["messages", taskId] as const;
+}
+
+function timelineKey(taskId: string) {
+  return ["timeline", taskId] as const;
 }
 
 function isNotFound(error: unknown): boolean {
@@ -58,6 +65,7 @@ function followTask(
       handlers.onStatus("open");
       handlers.onSubscribed();
       void queryClient.invalidateQueries({ queryKey: messagesKey(taskId) });
+      void queryClient.invalidateQueries({ queryKey: timelineKey(taskId) });
       void refreshTask();
     });
     opened.addEventListener("draft", (event) => {
@@ -70,7 +78,11 @@ function followTask(
       );
       void refreshTask();
     });
-    opened.addEventListener("timeline", () => {
+    opened.addEventListener("timeline", (event) => {
+      const pushed = JSON.parse(event.data) as TimelineEvent;
+      queryClient.setQueryData<TimelineEvent[]>(timelineKey(taskId), (known = []) =>
+        mergeTimeline(known, [pushed]),
+      );
       void refreshTask();
     });
     opened.addEventListener("error", () => {
@@ -113,6 +125,20 @@ export function useTaskConversation(taskId: string) {
     refetchOnWindowFocus: false,
   });
 
+  const timeline = useQuery({
+    queryKey: timelineKey(taskId),
+    queryFn: async () => {
+      const listed = await fetchTimeline(taskId);
+      return mergeTimeline(
+        queryClient.getQueryData<TimelineEvent[]>(timelineKey(taskId)) ?? [],
+        listed,
+      );
+    },
+    enabled: subscribed,
+    staleTime: Number.POSITIVE_INFINITY,
+    refetchOnWindowFocus: false,
+  });
+
   useEffect(() => {
     if (!exists) {
       return;
@@ -147,6 +173,7 @@ export function useTaskConversation(taskId: string) {
     missing: isNotFound(task.error),
     failed: task.isError && !isNotFound(task.error),
     messages: messages.data ?? [],
+    timeline: timeline.data ?? [],
     draft: drafts.draft,
     stream,
     notice,
