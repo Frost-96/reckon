@@ -10,6 +10,7 @@ interface MessageListProps {
   draft: Draft | null;
   cardStates: ReadonlyMap<number, ConfirmationCardState>;
   answerable: boolean;
+  showsTurns: boolean;
   selectedTurn: number | null;
   onSelectTurn(turn: number): void;
   onAnswer(content: string): void;
@@ -33,12 +34,14 @@ function TurnDivider({ turn, onSelect }: { turn: number; onSelect(): void }) {
 const bubble = "max-w-[82%] whitespace-pre-wrap rounded-2xl px-3 py-2 leading-relaxed";
 const customerBubble = `${bubble} self-end rounded-br-sm bg-info text-panel`;
 const agentBubble = `${bubble} self-start rounded-bl-sm border border-line bg-panel`;
+const selectable = "cursor-pointer hover:ring-2 hover:ring-soft-info";
 
 export function MessageList({
   messages,
   draft,
   cardStates,
   answerable,
+  showsTurns,
   selectedTurn,
   onSelectTurn,
   onAnswer,
@@ -72,13 +75,13 @@ export function MessageList({
         const newTurn = messages[index - 1]?.turn !== message.turn;
         return (
           <Fragment key={`${message.turn}:${message.seq}`}>
-            {newTurn && (
+            {showsTurns && newTurn && (
               <TurnDivider turn={message.turn} onSelect={() => onSelectTurn(message.turn)} />
             )}
             <article
-              onClick={select(message.turn)}
-              onKeyDown={select(message.turn)}
-              className={`${message.role === "customer" ? customerBubble : agentBubble} cursor-pointer hover:ring-2 hover:ring-soft-info ${message.turn === selectedTurn ? "ring-2 ring-info" : ""}`}
+              onClick={showsTurns ? select(message.turn) : undefined}
+              onKeyDown={showsTurns ? select(message.turn) : undefined}
+              className={`${message.role === "customer" ? customerBubble : agentBubble} ${showsTurns ? selectable : ""} ${showsTurns && message.turn === selectedTurn ? "ring-2 ring-info" : ""}`}
             >
               {message.content}
               {payload?.kind === "question" && payload.options !== undefined && (
