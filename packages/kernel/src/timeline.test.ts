@@ -68,6 +68,10 @@ async function runTurn(
 }
 
 function line(event: TimelineEvent): string {
+  return `t${event.turn} ${happening(event)}`;
+}
+
+function happening(event: TimelineEvent): string {
   switch (event.kind) {
     case "model_step":
     case "tool_step":
@@ -128,21 +132,21 @@ test("a task's timeline lists, in database time order, its steps, each write int
 
   const timeline = await listTimeline(db, taskId);
   expect(timeline.map(line)).toEqual([
-    "claimed v1 executor-1",
-    "model_step 1",
-    "tool_step 2",
-    "model_step 3",
-    "tool_step 4",
-    "claimed v2 executor-1",
-    "model_step 5",
-    "hold_room - -> PREPARED",
-    "hold_room PREPARED -> SENT",
-    "hold_room SENT -> CONFIRMED",
-    "expired v2 executor-1",
-    "claimed v3 executor-2",
-    "rebuilt v3 executor-2",
-    "recheck handoff",
-    "handoff RECHECK_HANDOFF",
+    "t1 claimed v1 executor-1",
+    "t1 model_step 1",
+    "t1 tool_step 2",
+    "t1 model_step 3",
+    "t1 tool_step 4",
+    "t2 claimed v2 executor-1",
+    "t2 model_step 5",
+    "t2 hold_room - -> PREPARED",
+    "t2 hold_room PREPARED -> SENT",
+    "t2 hold_room SENT -> CONFIRMED",
+    "t2 expired v2 executor-1",
+    "t2 claimed v3 executor-2",
+    "t2 rebuilt v3 executor-2",
+    "t2 recheck handoff",
+    "t2 handoff RECHECK_HANDOFF",
   ]);
   const times = timeline.map((event) => event.at.getTime());
   expect(times).toEqual([...times].sort((a, b) => a - b));
@@ -232,13 +236,13 @@ test("a stalled owner's rejected checkpoint shows on the timeline as its lease b
   expect(await stalledTurn).toEqual({ taskId, result: "lease_lost" });
 
   expect((await listTimeline(db, taskId)).map(line)).toEqual([
-    "claimed v1 executor-1",
-    "expired v1 executor-1",
-    "claimed v2 executor-2",
-    "rebuilt v2 executor-2",
-    "recheck continue",
-    "resumed v2 executor-2",
-    "model_step 1",
-    "fenced v1 executor-1",
+    "t1 claimed v1 executor-1",
+    "t1 expired v1 executor-1",
+    "t1 claimed v2 executor-2",
+    "t1 rebuilt v2 executor-2",
+    "t1 recheck continue",
+    "t1 resumed v2 executor-2",
+    "t1 model_step 1",
+    "t1 fenced v1 executor-1",
   ]);
 });

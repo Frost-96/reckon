@@ -149,7 +149,7 @@ test("a demonstrator following a task gets each timeline event once it is writte
 
   const timeline = await call<TimelineItem[]>("GET", `/tasks/${taskId}/timeline`);
   expect(timeline).toMatchObject([
-    { kind: "lease", event: "claimed", version: 1, owner: "executor-1" },
+    { kind: "lease", turn: 1, event: "claimed", version: 1, owner: "executor-1" },
     { kind: "model_step", seq: 1, turn: 1, status: "ok", attempt: 1 },
     {
       kind: "tool_step",

@@ -1,7 +1,7 @@
 import { and, asc, eq, max } from "drizzle-orm";
 import type { ExecutionQueries } from "./db/database.ts";
 import { type leaseEventKinds, leaseEvents } from "./db/schema.ts";
-import { recordTimelineEvent } from "./timeline.ts";
+import { recordTimelineEventAtTaskTurn } from "./timeline.ts";
 
 export type LeaseEventKind = (typeof leaseEventKinds)[number];
 
@@ -39,7 +39,7 @@ async function recordOnTimeline(
   db: ExecutionQueries,
   { taskId, version, kind, owner }: Omit<LeaseEvent, "at">,
 ): Promise<void> {
-  await recordTimelineEvent(db, taskId, { kind: "lease", version, event: kind, owner });
+  await recordTimelineEventAtTaskTurn(db, taskId, { kind: "lease", version, event: kind, owner });
 }
 
 export async function listLeaseEvents(db: ExecutionQueries, taskId: string): Promise<LeaseEvent[]> {

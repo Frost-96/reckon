@@ -1,7 +1,7 @@
 import { and, asc, eq, sql } from "drizzle-orm";
 import type { DispositionKind, ReadChange, ToolError } from "./business-package.ts";
 import type { ExecutionQueries } from "./db/database.ts";
-import { timelineEvents } from "./db/schema.ts";
+import { tasks, timelineEvents } from "./db/schema.ts";
 import type { HandoffInfo } from "./handoff.ts";
 import type { LeaseEventKind } from "./lease-events.ts";
 import type { ModelToolCall } from "./model.ts";
@@ -22,6 +22,7 @@ export type TimelineEntry =
   | (StepEntry & { kind: "tool_step"; tool: string; arguments: string; output: unknown })
   | {
       kind: "write_intent";
+      turn: number;
       operationId: string;
       tool: string;
       operation: string;
@@ -32,7 +33,7 @@ export type TimelineEntry =
       result: unknown;
       error: ToolError | null;
     }
-  | { kind: "lease"; version: number; event: LeaseEventKind; owner: string }
+  | { kind: "lease"; turn: number; version: number; event: LeaseEventKind; owner: string }
   | {
       kind: "recheck";
       version: number;
@@ -43,7 +44,7 @@ export type TimelineEntry =
       disposition: DispositionKind;
       reason: ToolError | null;
     }
-  | { kind: "handoff"; info: HandoffInfo; summary: string };
+  | { kind: "handoff"; turn: number; info: HandoffInfo; summary: string };
 
 export type TimelineEventKind = TimelineEntry["kind"];
 
@@ -62,6 +63,22 @@ export async function recordTimelineEvent(
     throw new Error(`Timeline event of task ${taskId} insert returned no row`);
   }
   await notifyTask(db, { kind: "timeline", taskId, id: recorded.id });
+}
+
+type TaskTurnEntry = Extract<TimelineEntry, { kind: "write_intent" | "lease" | "handoff" }>;
+
+type WithoutTurn<Entry> = Entry extends unknown ? Omit<Entry, "turn"> : never;
+
+export async function recordTimelineEventAtTaskTurn(
+  db: ExecutionQueries,
+  taskId: string,
+  entry: WithoutTurn<TaskTurnEntry>,
+): Promise<void> {
+  const [task] = await db.select({ turn: tasks.turn }).from(tasks).where(eq(tasks.id, taskId));
+  if (task === undefined) {
+    throw new Error(`Task ${taskId} of a timeline event does not exist`);
+  }
+  await recordTimelineEvent(db, taskId, { ...entry, turn: task.turn });
 }
 
 function eventOf(row: typeof timelineEvents.$inferSelect): TimelineEvent {
