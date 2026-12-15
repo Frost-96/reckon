@@ -27,6 +27,8 @@ test.each<[WriteIntentState, "recorded" | "missing", string]>([
   ["UNKNOWN", "recorded", "pending"],
   ["UNKNOWN", "missing", "pending"],
   ["SENT", "recorded", "pending"],
+  ["SENT", "missing", "pending"],
+  ["PREPARED", "recorded", "pending"],
   ["PREPARED", "missing", "pending"],
 ])(
   "a %s write intent whose record is %s in the business service is %s",
