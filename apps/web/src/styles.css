@@ -1,0 +1,37 @@
+@import "tailwindcss";
+
+@theme {
+  --color-bg: #f6f7f9;
+  --color-panel: #fff;
+  --color-ink: #1d2330;
+  --color-mute: #6b7385;
+  --color-line: #e3e6ec;
+  --color-ok: #1f9d55;
+  --color-warn: #d98a00;
+  --color-bad: #d64045;
+  --color-info: #3b6fd9;
+  --color-soft-ok: #e7f6ee;
+  --color-soft-warn: #fff4dc;
+  --color-soft-bad: #fde9ea;
+  --color-soft-info: #eaf0fd;
+  --color-exp: #f2b705;
+
+  --text-2xs: 0.6875rem;
+  --text-xs: 0.75rem;
+  --text-sm: 0.8125rem;
+  --text-base: 0.875rem;
+  --text-lg: 1rem;
+
+  --font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+  --font-mono: ui-monospace, Menlo, monospace;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  @apply m-0 bg-bg font-sans text-base text-ink;
+}

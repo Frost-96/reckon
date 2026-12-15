@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { defaultFixture } from "@reckon/business-mock/test-support";
-import { listUserVisibleMessages, listWriteIntents } from "@reckon/kernel";
+import { listUserVisibleMessages, listWriteIntents, postCustomerMessage } from "@reckon/kernel";
 import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
 import {
   type AftersalesUnderTest,
@@ -71,6 +71,60 @@ test("one confirmed submit_return creates exactly one aftersales order and its r
   expect(lastToolResult(model.requests[1])).toMatchObject({
     create_aftersales: { clientRef: createAftersales },
     create_return_shipment: { clientRef: createReturnShipment },
+  });
+});
+
+test("the confirmation request shows the customer the product by name and the fee in yuan, and keeps the parameters as written", async () => {
+  const taskId = await env.newTask("C1");
+  await postCustomerMessage(env.db, taskId, "我要退货");
+  await env.runTurn([
+    {
+      toolCalls: [
+        {
+          name: "request_confirmation",
+          arguments: { tool: "submit_return", parameters: kettleReturn, message: "请确认" },
+        },
+      ],
+    },
+  ]);
+
+  expect((await listUserVisibleMessages(env.db, taskId)).at(-1)?.payload).toEqual({
+    kind: "confirmation_request",
+    tool: "submit_return",
+    parameters: kettleReturn,
+    fields: [
+      { label: "订单", value: "O1" },
+      { label: "商品", value: "Kettle" },
+      { label: "数量", value: "1" },
+      { label: "原因", value: "尺寸不合适" },
+      { label: "运费", value: "8.00 元" },
+    ],
+  });
+});
+
+test("a confirmation request for a line the order does not have shows the line as given, since there is no product to name", async () => {
+  const taskId = await env.newTask("C1");
+  await postCustomerMessage(env.db, taskId, "我要退货");
+  await env.runTurn([
+    {
+      toolCalls: [
+        {
+          name: "request_confirmation",
+          arguments: {
+            tool: "submit_return",
+            parameters: { ...kettleReturn, lineId: "L9" },
+            message: "请确认",
+          },
+        },
+      ],
+    },
+  ]);
+
+  const request = (await listUserVisibleMessages(env.db, taskId)).at(-1)?.payload;
+  expect(request).toMatchObject({ kind: "confirmation_request" });
+  expect(request?.kind === "confirmation_request" && request.fields[1]).toEqual({
+    label: "商品",
+    value: "L9",
   });
 });
 

@@ -1,4 +1,5 @@
 import { and, asc, eq, sql } from "drizzle-orm";
+import type { ConfirmationField } from "./business-package.ts";
 import { confirmByCustomer } from "./confirmations.ts";
 import type { ExecutionDb, ExecutionQueries } from "./db/database.ts";
 import { type messageRoles, type taskStates, tasks, userVisibleMessages } from "./db/schema.ts";
@@ -12,7 +13,12 @@ export type MessageRole = (typeof messageRoles)[number];
 
 export type MessagePayload =
   | { kind: "question"; slot: string; options?: string[] }
-  | { kind: "confirmation_request"; tool: string; parameters: unknown }
+  | {
+      kind: "confirmation_request";
+      tool: string;
+      parameters: unknown;
+      fields: ConfirmationField[];
+    }
   | { kind: "confirmation"; seq: number; tool: string; parameters: unknown }
   | { kind: "waiting_external" };
 

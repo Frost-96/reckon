@@ -1,6 +1,9 @@
+import { canonicalJson } from "@reckon/shared";
 import { z } from "zod";
 import {
+  type ConfirmationField,
   normalizedParameters,
+  type ToolContext,
   type ToolError,
   type WriteToolDeclaration,
 } from "./business-package.ts";
@@ -13,7 +16,11 @@ export interface InteractionTool<Parameters extends z.ZodType = z.ZodType> {
   name: string;
   description: string;
   parameters: Parameters;
-  ask(parameters: z.output<Parameters>): Question;
+  ask(parameters: z.output<Parameters>, context: InteractionContext): Promise<Question>;
+}
+
+export interface InteractionContext extends ToolContext {
+  requestTimeoutMs: number;
 }
 
 export interface Question {
@@ -38,7 +45,7 @@ export const askUser = defineInteractionTool({
     slot: z.string().min(1).describe("这个问题要补全的信息，用业务工具的参数名表示"),
     options: z.array(z.string().min(1)).min(1).optional().describe("可供顾客选择的选项"),
   }),
-  ask({ question, slot, options }) {
+  async ask({ question, slot, options }) {
     return {
       content: question,
       payload: { kind: "question", slot, ...(options === undefined ? {} : { options }) },
@@ -67,20 +74,54 @@ export function requestConfirmation(writeTools: readonly WriteToolDeclaration[])
     description:
       "调用写工具之前，请顾客确认这组参数，然后结束本轮、等待顾客确认。参数一变，原确认即失效。",
     parameters: rest.length === 0 ? first : z.discriminatedUnion("tool", [first, ...rest]),
-    ask({ tool, parameters: parsed, message }) {
+    async ask({ tool, parameters: parsed, message }, context) {
       const writeTool = byName.get(tool);
       if (writeTool === undefined) {
         throw new Error(`request_confirmation was parsed for ${tool}, which is not offered`);
       }
       const parameters = normalizedParameters(writeTool, parsed);
+      const fields = await confirmationFields(writeTool, parameters, context);
       return {
         content: message,
-        payload: { kind: "confirmation_request", tool, parameters },
+        payload: { kind: "confirmation_request", tool, parameters, fields },
         result: { status: "waiting_for_customer" },
         record: (tx, at) => recordConfirmationRequest(tx, { ...at, tool, parameters }),
       };
     },
   });
+}
+
+async function confirmationFields(
+  tool: WriteToolDeclaration,
+  parameters: unknown,
+  context: InteractionContext,
+): Promise<ConfirmationField[]> {
+  if (tool.confirmationFields === undefined) {
+    return parameterFields(parameters);
+  }
+  const timeout = AbortSignal.timeout(context.requestTimeoutMs);
+  try {
+    return await tool.confirmationFields(parameters, {
+      taskId: context.taskId,
+      customerId: context.customerId,
+      signal: AbortSignal.any([context.signal, timeout]),
+    });
+  } catch (error) {
+    if (timeout.aborted && !context.signal.aborted) {
+      return parameterFields(parameters);
+    }
+    throw error;
+  }
+}
+
+function parameterFields(parameters: unknown): ConfirmationField[] {
+  if (typeof parameters !== "object" || parameters === null) {
+    return [{ label: "parameters", value: canonicalJson(parameters) }];
+  }
+  return Object.entries(parameters).map(([label, value]) => ({
+    label,
+    value: typeof value === "string" ? value : canonicalJson(value),
+  }));
 }
 
 export const notExecuted: ToolError = {

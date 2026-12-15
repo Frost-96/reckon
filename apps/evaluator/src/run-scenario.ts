@@ -14,6 +14,7 @@ import {
   listWriteIntents,
   type PlannedFault,
   type RetryPolicyInput,
+  type Run,
   type TurnRerun,
   tookEffect,
   type WriteIntent,
@@ -112,11 +113,17 @@ export interface ScenarioResult {
   stream?: StreamReport;
 }
 
-export async function runScenario(
+export interface PreparedRun {
+  run: Run;
+  faultPlan: PlannedFault[];
+  businessFaults: BusinessFaults;
+}
+
+export async function prepareRun(
   scenario: Scenario,
   environment: ScenarioEnvironment,
   options: RunOptions = {},
-): Promise<ScenarioResult> {
+): Promise<PreparedRun> {
   const now = environment.now ?? (() => new Date());
   const faultPlan = options.faultPlan ?? [];
   await resetBusinessMock(environment.businessMockUrl, {
@@ -146,6 +153,15 @@ export async function runScenario(
       ...(clock === undefined ? {} : { clock }),
     },
   });
+  return { run, faultPlan, businessFaults };
+}
+
+export async function runScenario(
+  scenario: Scenario,
+  environment: ScenarioEnvironment,
+  options: RunOptions = {},
+): Promise<ScenarioResult> {
+  const { run, faultPlan, businessFaults } = await prepareRun(scenario, environment, options);
   const changes = changeBusinessDuringFault(
     environment.executionDb,
     environment.businessMockUrl,

@@ -59,6 +59,9 @@ async function follow(taskId: string) {
             .map((line) => [line.slice(0, line.indexOf(":")), line.slice(line.indexOf(":") + 2)]),
         );
         buffer = buffer.slice(end + 2);
+        if (!fields.has("data")) {
+          continue;
+        }
         events.push({
           event: fields.get("event") ?? "",
           data: JSON.parse(fields.get("data") ?? ""),
@@ -75,6 +78,17 @@ async function follow(taskId: string) {
     },
   };
 }
+
+test("a follower learns it is subscribed before the task has anything to say, so it can list what was written before", async () => {
+  const taskId = await startTask();
+  const response = await fetch(new URL(`/tasks/${taskId}/events`, baseUrl));
+  const reader = response.body?.getReader();
+
+  const first = await reader?.read();
+
+  expect(new TextDecoder().decode(first?.value)).toMatch(/^:.*\n\n$/);
+  await reader?.cancel();
+});
 
 test("a customer following a task sees the agent's reply stream in as drafts, then the written message, and nothing of other tasks", async () => {
   const taskId = await startTask();

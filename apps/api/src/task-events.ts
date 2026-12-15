@@ -163,7 +163,6 @@ export function registerTaskEventRoutes(
       "cache-control": "no-cache",
       connection: "keep-alive",
     });
-    raw.flushHeaders();
     const unsubscribe = hub.subscribe(taskId, {
       onEvent({ event, data }) {
         raw.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
@@ -173,5 +172,8 @@ export function registerTaskEventRoutes(
       },
     });
     raw.on("close", unsubscribe);
+    if (!raw.writableEnded) {
+      raw.write(": subscribed\n\n");
+    }
   });
 }
