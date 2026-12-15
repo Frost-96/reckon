@@ -65,7 +65,7 @@ export function MessageList({
               )}
               {payload?.kind === "confirmation_request" && (
                 <ConfirmationCard
-                  fields={payload.fields}
+                  fields={payload.fields ?? []}
                   state={cardStates.get(message.seq) ?? "superseded"}
                   answerable={answerable}
                   onConfirm={() => onConfirm(message)}

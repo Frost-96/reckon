@@ -25,7 +25,7 @@ export type MessagePayload =
       kind: "confirmation_request";
       tool: string;
       parameters: unknown;
-      fields: ConfirmationField[];
+      fields?: ConfirmationField[];
     }
   | { kind: "confirmation"; seq: number; tool: string; parameters: unknown }
   | { kind: "waiting_external" };
