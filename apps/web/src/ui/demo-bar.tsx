@@ -1,13 +1,8 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
 import { demoRefusalOf, type OrderLine } from "../demo/demo.ts";
-import {
-  changeBusiness,
-  type DemoControls,
-  dropWriteResponse,
-  planFault,
-} from "../demo/demo-api.ts";
-import { refreshBusinessRecords, useDemoControls } from "../demo/use-demo.ts";
+import { type DemoControls, planFault } from "../demo/demo-api.ts";
+import { businessChangingControls, useDemoControls } from "../demo/use-demo.ts";
 
 const faultPointLabels: Record<string, string> = {
   after_read_before_checkpoint: "读到结果后、写检查点前",
@@ -82,7 +77,7 @@ function Controls({ taskId, orderLines, controls }: DemoBarProps & { controls: D
   const [busy, setBusy] = useState<string | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
   const queryClient = useQueryClient();
-  const refreshBusiness = () => refreshBusinessRecords(queryClient, taskId);
+  const business = businessChangingControls(queryClient, taskId);
 
   async function act(
     key: string,
@@ -120,27 +115,21 @@ function Controls({ taskId, orderLines, controls }: DemoBarProps & { controls: D
     }
   }
 
-  async function otherApplication({ orderId, lineId, quantity }: OrderLine) {
+  function otherApplication({ orderId, lineId, quantity }: OrderLine) {
     const id = `AS-DEMO-${Date.now().toString(36).toUpperCase()}`;
-    const outcome = await act(
+    void act(
       `change:${orderId}/${lineId}`,
-      () => changeBusiness(taskId, [{ kind: "other_application", id, orderId, lineId, quantity }]),
+      () => business.changeBusiness([{ kind: "other_application", id, orderId, lineId, quantity }]),
       `已插入他人对 ${orderId}/${lineId} 的售后申请 ${id}。`,
     );
-    if (outcome === "done") {
-      void refreshBusiness();
-    }
   }
 
-  async function dropResponse(endpoint: string) {
-    const outcome = await act(
+  function dropResponse(endpoint: string) {
+    void act(
       `drop:${endpoint}`,
-      () => dropWriteResponse(taskId, endpoint),
+      () => business.dropWriteResponse(endpoint),
       `已设置：${endpoint} 下一次提交后，业务服务断开连接、不回响应。`,
     );
-    if (outcome === "done") {
-      void refreshBusiness();
-    }
   }
 
   return (
@@ -177,7 +166,7 @@ function Controls({ taskId, orderLines, controls }: DemoBarProps & { controls: D
             label={endpoint}
             note="下一次提交后断开连接"
             disabled={busy !== null}
-            onClick={() => void dropResponse(endpoint)}
+            onClick={() => dropResponse(endpoint)}
           />
         ))}
       </Group>
@@ -191,7 +180,7 @@ function Controls({ taskId, orderLines, controls }: DemoBarProps & { controls: D
             label={`他人申请 ${line.orderId}/${line.lineId} × ${line.quantity}`}
             note="他人对同一订单行提交售后申请"
             disabled={busy !== null}
-            onClick={() => void otherApplication(line)}
+            onClick={() => otherApplication(line)}
           />
         ))}
       </Group>

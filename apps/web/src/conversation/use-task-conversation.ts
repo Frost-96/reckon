@@ -47,7 +47,7 @@ function foldDrafts(state: typeof noDraft, events: readonly DraftEvent[]) {
   return events.reduce(foldDraft, state);
 }
 
-function followTask(
+export function followTask(
   queryClient: QueryClient,
   taskId: string,
   handlers: {
