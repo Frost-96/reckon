@@ -73,12 +73,24 @@ export function groupTurns(
 
 type WriteIntentEvent = Extract<TimelineEvent, { kind: "write_intent" }>;
 
+export type WriteIntentChange = "state" | "parameters";
+
+function changeOf(event: WriteIntentEvent): WriteIntentChange {
+  return event.from === event.to ? "parameters" : "state";
+}
+
+export function describeWriteIntentChange(event: WriteIntentEvent): string {
+  return changeOf(event) === "parameters"
+    ? `参数已更新，仍为 ${event.to}：${JSON.stringify(event.parameters)}`
+    : `${event.from ?? "新建"} → ${event.to}`;
+}
+
 export interface WriteIntentView {
   operationId: string;
   tool: string;
   operation: string;
   state: WriteIntentState;
-  history: { eventId: number; state: WriteIntentState }[];
+  history: { eventId: number; state: WriteIntentState; change: WriteIntentChange }[];
   deadline: string | null;
   result: unknown;
   error: WriteIntentEvent["error"];
@@ -91,13 +103,14 @@ export function writeIntentsOf(events: readonly TimelineEvent[]): WriteIntentVie
       continue;
     }
     const { id, operationId, tool, operation, to, deadline, result, error } = event;
+    const step = { eventId: id, state: to, change: changeOf(event) };
     const history = byId.get(operationId)?.history ?? [];
     byId.set(operationId, {
       operationId,
       tool,
       operation,
       state: to,
-      history: [...history, { eventId: id, state: to }],
+      history: [...history, step],
       deadline,
       result,
       error,

@@ -15,6 +15,7 @@ import {
   getHandoff,
   getTask,
   listRechecks,
+  listTimeline,
   listUserVisibleMessages,
   listWriteIntents,
   type ModelMessage,
@@ -254,6 +255,26 @@ test("a change goes to assess with the task's write intents and confirmation; re
     { operation: "issue_voucher" },
   ]);
   expect(systemMessagesAfterTheFirst(next.model.requests[0])).toEqual([messages.at(-1)]);
+});
+
+test("after reconfirm, the timeline shows the hold prepared with the first parameters, its parameters replaced by the newly confirmed ones while still PREPARED, then sent with them", async () => {
+  const rooms = roomPackage({ disposition: { kind: "reconfirm", reason: rateChanged } });
+  const taskId = await droppedWhileBooking(rooms.businessPackage, "after_prepared");
+  rooms.rates.R7 = 120;
+  const threeNights = { roomId: "R7", nights: 3 };
+  await runTurnWith(rooms.businessPackage, [askToConfirm(threeNights)]);
+  await confirmLatest(taskId);
+
+  await runTurnWith(rooms.businessPackage, [book(threeNights), { content: "Booked." }]);
+
+  const holds = (await listTimeline(db, taskId)).filter(
+    (event) => event.kind === "write_intent" && event.operation === "hold_room",
+  );
+  expect(holds.slice(0, 3)).toMatchObject([
+    { from: null, to: "PREPARED", parameters: { customerId: "C1", ...booking }, turn: 2 },
+    { from: "PREPARED", to: "PREPARED", parameters: { customerId: "C1", ...threeNights }, turn: 3 },
+    { from: "PREPARED", to: "SENT", parameters: { customerId: "C1", ...threeNights }, turn: 3 },
+  ]);
 });
 
 test("stop cancels the writes not yet sent and invalidates the confirmation: the model is told, and nothing is ever written", async () => {

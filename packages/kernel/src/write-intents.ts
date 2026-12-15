@@ -69,7 +69,7 @@ export async function prepareWriteIntent(
   if (prepared === undefined) {
     throw new Error(`Write intent ${intent.operationId} insert returned no row`);
   }
-  await recordStateChange(db, null, prepared);
+  await recordChange(db, null, prepared);
   return prepared;
 }
 
@@ -87,11 +87,11 @@ export async function transitionWriteIntent(
   if (moved === undefined) {
     throw new Error(`Write intent ${operationId} is not ${from}; cannot move it to ${to}`);
   }
-  await recordStateChange(db, from, moved);
+  await recordChange(db, from, moved);
   return moved;
 }
 
-async function recordStateChange(
+async function recordChange(
   db: ExecutionQueries,
   from: WriteIntentState | null,
   intent: WriteIntent,
@@ -125,6 +125,7 @@ export async function replacePreparedParameters(
   if (replaced === undefined) {
     throw new Error(`Write intent ${operationId} is no longer PREPARED; its parameters stay`);
   }
+  await recordChange(db, "PREPARED", replaced);
   return replaced;
 }
 

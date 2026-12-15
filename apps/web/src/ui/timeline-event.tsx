@@ -1,4 +1,5 @@
 import type { TimelineEvent } from "../task-api.ts";
+import { describeWriteIntentChange } from "../timeline/timeline.ts";
 import type { Tone } from "./chip.tsx";
 import { dispositionLooks, leaseLooks, writeIntentTones } from "./looks.ts";
 
@@ -35,11 +36,10 @@ function described(event: TimelineEvent): Described {
         tone: event.status === "ok" ? "info" : "bad",
       };
     case "write_intent": {
-      const path = `${event.from ?? "新建"} → ${event.to}`;
       const error = event.error === null ? "" : ` · ${event.error.code}：${event.error.message}`;
       return {
         title: `写入意图 · ${event.operation}`,
-        detail: `${path}${error}`,
+        detail: `${describeWriteIntentChange(event)}${error}`,
         tone: writeIntentTones[event.to],
       };
     }
