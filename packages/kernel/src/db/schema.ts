@@ -17,6 +17,7 @@ import {
 import type { ReadChange, ToolError } from "../business-package.ts";
 import type { HandoffInfo } from "../handoff.ts";
 import type { RecheckedRead } from "../recheck.ts";
+import type { ReplayDivergence } from "../runs.ts";
 import type { ToolCallInput } from "../step-log.ts";
 import type { MessagePayload } from "../tasks.ts";
 import type { TimelineEntry } from "../timeline.ts";
@@ -52,13 +53,21 @@ export const writeIntentStates = [
   "CANCELLED",
 ] as const;
 
-export const runs = pgTable("runs", {
-  id: uuid().primaryKey().defaultRandom(),
-  scenario: text().notNull(),
-  config: jsonb().notNull(),
-  demo: boolean().notNull().default(false),
-  createdAt: timestamptz().notNull().defaultNow(),
-});
+export const runs = pgTable(
+  "runs",
+  {
+    id: uuid().primaryKey().defaultRandom(),
+    scenario: text().notNull(),
+    config: jsonb().notNull(),
+    demo: boolean().notNull().default(false),
+    voidedAt: timestamptz(),
+    divergence: jsonb().$type<ReplayDivergence>(),
+    createdAt: timestamptz().notNull().defaultNow(),
+  },
+  (t) => [
+    check("runs_divergence_iff_voided", sql`(${t.voidedAt} IS NULL) = (${t.divergence} IS NULL)`),
+  ],
+);
 
 export const tasks = pgTable(
   "tasks",
@@ -234,10 +243,10 @@ export const rechecks = pgTable(
 export const writeIntents = pgTable(
   "write_intents",
   {
-    operationId: text().primaryKey(),
     taskId: uuid()
       .notNull()
       .references(() => tasks.id),
+    operationId: text().notNull(),
     tool: text().notNull(),
     operation: text().notNull(),
     state: text({ enum: writeIntentStates }).notNull(),
@@ -248,7 +257,10 @@ export const writeIntents = pgTable(
     createdAt: timestamptz().notNull().defaultNow(),
     updatedAt: timestamptz().notNull().defaultNow(),
   },
-  (t) => [index("write_intents_by_task").on(t.taskId, t.createdAt)],
+  (t) => [
+    primaryKey({ columns: [t.taskId, t.operationId] }),
+    index("write_intents_by_task").on(t.taskId, t.createdAt),
+  ],
 );
 
 export const handoffs = pgTable("handoffs", {
@@ -271,4 +283,22 @@ export const timelineEvents = pgTable(
     at: timestamptz().notNull().defaultNow(),
   },
   (t) => [index("timeline_events_by_task").on(t.taskId, t.at, t.id)],
+);
+
+export const modelRecordings = pgTable(
+  "model_recordings",
+  {
+    runId: uuid()
+      .notNull()
+      .references(() => runs.id),
+    taskId: uuid()
+      .notNull()
+      .references(() => tasks.id),
+    requestHash: text().notNull(),
+    attempt: integer().notNull(),
+    request: jsonb().notNull(),
+    chunks: jsonb().$type<unknown[]>().notNull().default([]),
+    createdAt: timestamptz().notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.runId, t.requestHash, t.taskId, t.attempt] })],
 );

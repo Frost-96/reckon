@@ -12,7 +12,10 @@ import {
   listRechecks,
   listTurnReruns,
   listWriteIntents,
+  type ModelConfig,
   type PlannedFault,
+  pinnedModel,
+  type ReplayDivergence,
   type RetryPolicyInput,
   type Run,
   type TurnRerun,
@@ -45,6 +48,7 @@ import {
   taskApi,
 } from "./http.ts";
 import { type ModelUsageReport, reportModelUsage } from "./model-usage.ts";
+import type { RecordingFile } from "./recording-file.ts";
 import { type FaultReport, reportFaults } from "./recovery-timings.ts";
 import { businessFixture, type OutcomeCategory, type Scenario } from "./scenario.ts";
 import { type Conversation, converse } from "./simulated-user.ts";
@@ -61,7 +65,17 @@ export interface ScenarioEnvironment {
   turnTimeoutMs?: number;
 }
 
+export type RunModel = { kind: "real" } | { kind: "replay"; recording: RecordingFile };
+
+export class RecordingOfAnotherScenarioError extends Error {
+  constructor(recorded: string, scenario: string) {
+    super(`The recording is of scenario ${recorded}, not ${scenario}`);
+    this.name = "RecordingOfAnotherScenarioError";
+  }
+}
+
 export interface RunOptions {
+  model?: RunModel;
   arm?: Arm;
   faultPlan?: PlannedFault[];
   businessFaults?: BusinessFaults;
@@ -98,6 +112,7 @@ export interface ScenarioResult {
   arm: Arm;
   demo: boolean;
   passed: boolean;
+  voided: ReplayDivergence | null;
   outcome: { expected: OutcomeCategory; actual: OutcomeCategory | null; achieved: boolean };
   conversation: Conversation;
   assertions: AssertionResult[];
@@ -126,11 +141,15 @@ export async function prepareRun(
 ): Promise<PreparedRun> {
   const now = environment.now ?? (() => new Date());
   const faultPlan = options.faultPlan ?? [];
+  const { model, businessStart } = runModel(scenario, options.model, now());
   await resetBusinessMock(environment.businessMockUrl, {
     seed: scenario.seed,
-    fixture: businessFixture(scenario.business, now()),
+    fixture: businessFixture(scenario.business, businessStart),
   });
-  const clock = options.clockRate === undefined ? undefined : startLogicalClock(options.clockRate);
+  const clock =
+    options.clockRate === undefined && options.model === undefined
+      ? undefined
+      : { ...startLogicalClock(options.clockRate ?? 1), logicalStart: businessStart.toISOString() };
   const switches = {
     ...(options.checkFee === undefined ? {} : { checkFee: options.checkFee }),
     ...(options.idempotencyMode === undefined ? {} : { idempotencyMode: options.idempotencyMode }),
@@ -144,7 +163,8 @@ export async function prepareRun(
   const run = await createRun(environment.executionDb, {
     scenario: scenario.name,
     config: {
-      model: { kind: "scripted", turns: scenario.model.turns },
+      model,
+      seed: scenario.seed,
       faultPlan,
       businessService,
       ...(options.arm === undefined ? {} : { arm: options.arm }),
@@ -154,6 +174,27 @@ export async function prepareRun(
     },
   });
   return { run, faultPlan, businessFaults };
+}
+
+function runModel(
+  scenario: Scenario,
+  chosen: RunModel | undefined,
+  now: Date,
+): { model: ModelConfig; businessStart: Date } {
+  if (chosen === undefined) {
+    return { model: { kind: "scripted", turns: scenario.model.turns }, businessStart: now };
+  }
+  if (chosen.kind === "real") {
+    return { model: { kind: "real", model: pinnedModel }, businessStart: now };
+  }
+  const { scenario: recorded, businessStart, model, calls } = chosen.recording;
+  if (recorded !== scenario.name) {
+    throw new RecordingOfAnotherScenarioError(recorded, scenario.name);
+  }
+  return {
+    model: { kind: "replay", recording: { model, calls } },
+    businessStart: new Date(businessStart),
+  };
 }
 
 export async function runScenario(
@@ -211,16 +252,18 @@ export async function runScenario(
   const handoff = await reportHandoff(environment, conversation);
   const rechecks = await listRechecks(environment.executionDb, conversation.taskId);
   const intents = await listWriteIntents(environment.executionDb, conversation.taskId);
-  const actual = outcomeOf(conversation, intents);
+  const finished = await getRun(environment.executionDb, run.id);
+  const voided = finished?.divergence ?? null;
+  const actual = voided === null ? outcomeOf(conversation, intents) : null;
   const changed = scenario.businessChangesDuringFault.length > 0;
   const achieved = actual === scenario.expected.outcome;
-  const demo = (await getRun(environment.executionDb, run.id))?.demo ?? false;
   return {
     scenario: scenario.name,
     runId: run.id,
     arm: run.config.arm,
-    demo,
+    demo: finished?.demo ?? false,
     passed:
+      voided === null &&
       achieved &&
       assertions.every((result) => result.passed) &&
       faults.every((fault) => fault.fired && (fault.stall?.contained ?? true)) &&
@@ -228,6 +271,7 @@ export async function runScenario(
       (handoff === null || handoff.consistent) &&
       (!changed || businessChanges.beforeTakeover) &&
       (stream === undefined || (stream.consistent && stream.timeline.consistent)),
+    voided,
     outcome: { expected: scenario.expected.outcome, actual, achieved },
     conversation,
     assertions,

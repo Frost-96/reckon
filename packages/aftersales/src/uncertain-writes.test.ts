@@ -34,6 +34,14 @@ async function aftersalesOf(customerId: string): Promise<ListedAftersales[]> {
   return response.json();
 }
 
+function withoutDeadline<Document extends object>(document: Document | null | undefined) {
+  if (document == null) {
+    return document;
+  }
+  const { deadline: _deadline, ...shown } = document as Document & { deadline?: string };
+  return shown;
+}
+
 const kettleReturn = {
   orderId: "O1",
   lineId: "L1",
@@ -58,8 +66,8 @@ test("an aftersales order whose response was lost is found by its client ref and
     { operation: "create_return_shipment", state: "CONFIRMED" },
   ]);
   expect(lastToolResult(model.requests[1])).toEqual({
-    create_aftersales: { ...record, returnShipment: null },
-    create_return_shipment: record?.returnShipment,
+    create_aftersales: { ...withoutDeadline(record), returnShipment: null },
+    create_return_shipment: withoutDeadline(record?.returnShipment),
   });
 });
 
@@ -79,8 +87,9 @@ test("a return shipment whose response was lost is found by its client ref, and 
       result: { clientRef: record?.returnShipment?.clientRef },
     },
   ]);
-  expect(lastToolResult(model.requests[1])).toMatchObject({
-    create_return_shipment: record?.returnShipment,
+  expect(lastToolResult(model.requests[1])).toEqual({
+    create_aftersales: expect.not.objectContaining({ deadline: expect.anything() }),
+    create_return_shipment: withoutDeadline(record?.returnShipment),
   });
 });
 

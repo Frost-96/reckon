@@ -8,6 +8,7 @@ import {
 } from "@reckon/kernel";
 import { z } from "zod";
 import { type BusinessService, pathOf } from "./business-service.ts";
+import { showingDone, shownAftersales, shownReturnShipment } from "./documents.ts";
 import { customerAftersalesPath } from "./query-aftersales.ts";
 
 const returnRequest = z.object({
@@ -99,15 +100,19 @@ export function submitReturnTool(business: BusinessService): ToolDeclaration {
         name: "create_aftersales",
         parameters: (request: ReturnRequest, { customerId }) => ({ customerId, ...request }),
         send: ({ parameters, operationId, deadline, signal }) =>
-          business.post(
-            "aftersales",
-            { ...parameters, clientRef: operationId, deadline: deadline.toISOString() },
-            { idempotencyKey: operationId, signal },
+          showingDone(
+            business.post(
+              "aftersales",
+              { ...parameters, clientRef: operationId, deadline: deadline.toISOString() },
+              { idempotencyKey: operationId, signal },
+            ),
+            shownAftersales,
           ),
         verify: ({ parameters: { customerId }, operationId, signal }) =>
-          findWritten(business, { customerId, clientRef: operationId, signal }, (records) =>
-            records.find((record) => record.clientRef === operationId),
-          ),
+          findWritten(business, { customerId, clientRef: operationId, signal }, (records) => {
+            const written = records.find((record) => record.clientRef === operationId);
+            return written === undefined ? undefined : shownAftersales(written);
+          }),
       }),
       defineWriteOperation({
         name: "create_return_shipment",
@@ -116,19 +121,21 @@ export function submitReturnTool(business: BusinessService): ToolDeclaration {
           aftersalesId: createdAftersales.parse(earlier[0]).id,
         }),
         send: ({ parameters: { customerId, aftersalesId }, operationId, deadline, signal }) =>
-          business.post(
-            pathOf("aftersales", aftersalesId, "return-shipments"),
-            { customerId, clientRef: operationId, deadline: deadline.toISOString() },
-            { idempotencyKey: operationId, signal },
+          showingDone(
+            business.post(
+              pathOf("aftersales", aftersalesId, "return-shipments"),
+              { customerId, clientRef: operationId, deadline: deadline.toISOString() },
+              { idempotencyKey: operationId, signal },
+            ),
+            shownReturnShipment,
           ),
         verify: ({ parameters: { customerId }, operationId, signal }) =>
-          findWritten(
-            business,
-            { customerId, clientRef: operationId, signal },
-            (records) =>
-              records.find((record) => record.returnShipment?.clientRef === operationId)
-                ?.returnShipment,
-          ),
+          findWritten(business, { customerId, clientRef: operationId, signal }, (records) => {
+            const shipment = records.find(
+              (record) => record.returnShipment?.clientRef === operationId,
+            )?.returnShipment;
+            return shipment == null ? undefined : shownReturnShipment(shipment);
+          }),
       }),
     ],
   });

@@ -1,21 +1,30 @@
 import { canonicalHash, canonicalJson } from "@reckon/shared";
 import { z } from "zod";
 import { normalizedParameters, type ToolError, type ToolOutcome } from "./business-package.ts";
-import type { ExecutionDb } from "./db/database.ts";
+import type { ExecutionDb, ExecutionTx } from "./db/database.ts";
 import { type ExternalWaitContext, waitForBusinessService } from "./external-wait.ts";
 import {
   handOff,
   modelCallBudgetExceeded,
+  modelOutputTruncated,
+  modelOutputUnusable,
   retriesExhausted,
   writeOutcomeUnknown,
 } from "./handoff.ts";
 import { notExecuted, type Question } from "./interaction.ts";
-import { checkpoint, type Lease, releaseToCustomer } from "./lease.ts";
-import type { ModelClient, ModelMessage, ModelRequest, ModelToolCall } from "./model.ts";
+import { checkpoint, type Lease, releaseLeases, releaseToCustomer } from "./lease.ts";
+import type {
+  ModelClient,
+  ModelMessage,
+  ModelRequest,
+  ModelResponse,
+  ModelToolCall,
+} from "./model.ts";
 import { runReadTool } from "./read-tool.ts";
 import { listRecheckNotices, type RecheckContext, type RecheckNotice } from "./recheck.ts";
+import { ReplayDivergenceError } from "./replay.ts";
 import { ServiceUnavailableError } from "./retry.ts";
-import type { ExecutionBudget } from "./runs.ts";
+import { type ExecutionBudget, voidRun } from "./runs.ts";
 import {
   appendStep,
   type ModelStep,
@@ -51,7 +60,7 @@ interface TaskHistory {
   notices: RecheckNotice[];
 }
 
-export type TurnEnd = "waiting_user" | "waiting_external" | "handed_off";
+export type TurnEnd = "waiting_user" | "waiting_external" | "handed_off" | "closed";
 
 export async function runTurn(context: TurnContext): Promise<TurnEnd> {
   const history = await loadHistory(context.db, context.lease.taskId);
@@ -127,21 +136,42 @@ async function continueTurn(context: TurnContext, history: TaskHistory): Promise
     }
     const request = buildModelRequest(context, history);
     const seq = history.nextSeq;
-    const response = await model.complete(request, {
-      signal,
-      onTextDelta: draftPublisher(context, seq),
-    });
+    let response: ModelResponse;
+    try {
+      response = await model.complete(request, {
+        signal,
+        onTextDelta: draftPublisher(context, seq),
+      });
+    } catch (error) {
+      if (!(error instanceof ReplayDivergenceError) || signal.aborted) {
+        throw error;
+      }
+      const modelCall = modelCallsOfTurn(history.steps, lease.turn) + 1;
+      await checkpoint(db, lease, (tx) => closeDiverged(tx, lease, modelCall, error));
+      return "closed";
+    }
     signal.throwIfAborted();
+    const unusable = unusableOutputReason(response);
     const step: ModelStep = {
       taskId: lease.taskId,
       seq,
       turn: lease.turn,
       kind: "model",
-      status: "ok",
+      status: unusable === undefined ? "ok" : "error",
       attempt: lease.version,
       inputHash: canonicalHash(request),
       output: response,
     };
+    if (unusable !== undefined) {
+      const { finishReason, model: identity } = response;
+      await checkpoint(db, lease, async (tx) => {
+        await appendStep(tx, step);
+        await handOff(tx, context, unusable, null, {
+          modelOutput: { finishReason, ...(identity === undefined ? {} : { model: identity }) },
+        });
+      });
+      return "handed_off";
+    }
     if (response.toolCalls.length > 0) {
       await checkpoint(db, lease, (tx) => appendStep(tx, step));
       logged(step);
@@ -160,6 +190,35 @@ async function continueTurn(context: TurnContext, history: TaskHistory): Promise
     });
     return "waiting_user";
   }
+}
+
+function unusableOutputReason(response: ModelResponse): string | undefined {
+  const { finishReason, model } = response;
+  if (model !== undefined && model.served !== model.requested) {
+    return modelOutputUnusable;
+  }
+  if (finishReason === "length") {
+    return modelOutputTruncated;
+  }
+  return finishReason === "stop" || finishReason === "tool_calls" ? undefined : modelOutputUnusable;
+}
+
+async function closeDiverged(
+  tx: ExecutionTx,
+  lease: Lease,
+  modelCall: number,
+  divergence: ReplayDivergenceError,
+): Promise<void> {
+  if (lease.runId === null) {
+    throw new Error(`Task ${lease.taskId} diverged from a recording without belonging to a run`);
+  }
+  await voidRun(tx, lease.runId, {
+    taskId: lease.taskId,
+    turn: lease.turn,
+    modelCall,
+    requestHash: divergence.requestHash,
+  });
+  await releaseLeases(tx, [lease.taskId], { state: "CLOSED" });
 }
 
 function draftPublisher(context: TurnContext, seq: number): (text: string) => Promise<void> {

@@ -24,6 +24,7 @@ import {
 } from "./write-intents.ts";
 
 export interface WriteContext extends VerificationContext {
+  operationNamespace: string;
   arm: ArmBehaviour;
   writeDeadlineMs: number;
   retryPolicy: RetryPolicy;
@@ -58,7 +59,7 @@ export async function runWriteTool(
   for (const operation of tool.operations) {
     operationId =
       operationId === undefined
-        ? canonicalHash([lease.taskId, operation.name, tool.identity(parameters)])
+        ? canonicalHash([context.operationNamespace, operation.name, tool.identity(parameters)])
         : canonicalHash([operationId, operation.name]);
     const outcome = await write(context, {
       tool: tool.name,
@@ -139,7 +140,7 @@ async function write(context: WriteContext, pending: PendingWrite): Promise<Oper
       case "PREPARED":
         if (!sameParameters(intent.parameters, parameters)) {
           await checkpoint(db, lease, (tx) =>
-            replacePreparedParameters(tx, operationId, parameters),
+            replacePreparedParameters(tx, { taskId: lease.taskId, operationId }, parameters),
           );
         }
         intent = await sendFrom("PREPARED");
@@ -158,11 +159,15 @@ async function write(context: WriteContext, pending: PendingWrite): Promise<Oper
       }
       case "VERIFIED_ABSENT":
         intent = await checkpoint(db, lease, (tx) =>
-          transitionWriteIntent(tx, operationId, {
-            from: "VERIFIED_ABSENT",
-            to: "PREPARED",
-            parameters,
-          }),
+          transitionWriteIntent(
+            tx,
+            { taskId: lease.taskId, operationId },
+            {
+              from: "VERIFIED_ABSENT",
+              to: "PREPARED",
+              parameters,
+            },
+          ),
         );
         break;
       case "CONFIRMED":
@@ -206,7 +211,7 @@ async function send(
     await checkpoint(db, lease, (tx) =>
       transitionWriteIntent(
         tx,
-        operationId,
+        { taskId: lease.taskId, operationId },
         sending === "PREPARED"
           ? { from: "PREPARED", to: "SENT", deadline }
           : { from: sending, to: "SENT", deadline, parameters },
@@ -227,7 +232,11 @@ async function send(
       case "done": {
         const result = asStoredJson(outcome.result);
         const confirmed = await checkpoint(db, lease, (tx) =>
-          transitionWriteIntent(tx, operationId, { from: "SENT", to: "CONFIRMED", result }),
+          transitionWriteIntent(
+            tx,
+            { taskId: lease.taskId, operationId },
+            { from: "SENT", to: "CONFIRMED", result },
+          ),
         );
         await context.onFaultPoint({
           name: "after_write_confirmed",
@@ -240,18 +249,30 @@ async function send(
       case "rejected": {
         const { error } = outcome;
         return checkpoint(db, lease, (tx) =>
-          transitionWriteIntent(tx, operationId, { from: "SENT", to: "REJECTED", error }),
+          transitionWriteIntent(
+            tx,
+            { taskId: lease.taskId, operationId },
+            { from: "SENT", to: "REJECTED", error },
+          ),
         );
       }
       case "parameter_mismatch": {
         const { error } = outcome;
         return checkpoint(db, lease, (tx) =>
-          transitionWriteIntent(tx, operationId, { from: "SENT", to: "HANDOFF", error }),
+          transitionWriteIntent(
+            tx,
+            { taskId: lease.taskId, operationId },
+            { from: "SENT", to: "HANDOFF", error },
+          ),
         );
       }
       case "unknown": {
         const unknown = await checkpoint(db, lease, (tx) =>
-          transitionWriteIntent(tx, operationId, { from: "SENT", to: "UNKNOWN" }),
+          transitionWriteIntent(
+            tx,
+            { taskId: lease.taskId, operationId },
+            { from: "SENT", to: "UNKNOWN" },
+          ),
         );
         await context.onFaultPoint({
           name: "after_unknown",
@@ -263,7 +284,11 @@ async function send(
       }
       case "unavailable": {
         await checkpoint(db, lease, (tx) =>
-          transitionWriteIntent(tx, operationId, { from: "SENT", to: "PREPARED", deadline: null }),
+          transitionWriteIntent(
+            tx,
+            { taskId: lease.taskId, operationId },
+            { from: "SENT", to: "PREPARED", deadline: null },
+          ),
         );
         state = "PREPARED";
         if (attempt >= retryPolicy.maxAttempts) {

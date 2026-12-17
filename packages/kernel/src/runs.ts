@@ -1,10 +1,13 @@
 import { logicalClockSchema } from "@reckon/shared";
-import { eq } from "drizzle-orm";
+import { and, asc, eq, isNull, sql } from "drizzle-orm";
 import { z } from "zod";
 import type { ExecutionDb, ExecutionQueries } from "./db/database.ts";
-import { runs } from "./db/schema.ts";
+import { runs, tasks } from "./db/schema.ts";
 import type { ModelForTask } from "./executor.ts";
 import { faultPointLabel, type PlannedFault, plannedFaultSchema } from "./fault-points.ts";
+import { bailianBaseUrl, createOpenAiModel, pinnedModel } from "./openai-model.ts";
+import { modelCallRecorder } from "./recordings.ts";
+import { createReplayModel, modelRecordingSchema } from "./replay.ts";
 import { externalWaitSchema, retryPolicySchema } from "./retry.ts";
 import { createTurnScriptedModel } from "./scripted-model.ts";
 
@@ -22,6 +25,16 @@ const scriptedResponse = z
     toolCalls: z.array(scriptedToolCall).optional(),
   })
   .strict();
+
+export const scriptedTurnsSchema = z.array(z.array(scriptedResponse));
+
+const modelSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("scripted"), turns: scriptedTurnsSchema }).strict(),
+  z.object({ kind: z.literal("real"), model: z.string().min(1).default(pinnedModel) }).strict(),
+  z.object({ kind: z.literal("replay"), recording: modelRecordingSchema }).strict(),
+]);
+
+export type ModelConfig = z.output<typeof modelSchema>;
 
 export const arms = [
   "turn_rerun",
@@ -44,9 +57,7 @@ export const defaultExecutionBudget: ExecutionBudget = executionBudgetSchema.par
 
 export const runConfigSchema = z
   .object({
-    model: z
-      .object({ kind: z.literal("scripted"), turns: z.array(z.array(scriptedResponse)) })
-      .strict(),
+    model: modelSchema,
     faultPlan: z.array(plannedFaultSchema).default([]),
     retryPolicy: retryPolicySchema.prefault({}),
     externalWait: externalWaitSchema.prefault({}),
@@ -58,17 +69,27 @@ export const runConfigSchema = z
       .default(24 * 60 * 60_000),
     arm: z.enum(arms).default("call_checkpoint"),
     businessService: z.record(z.string(), z.unknown()).optional(),
+    seed: z.string().min(1).optional(),
   })
   .strict();
 
 export type RunConfig = z.output<typeof runConfigSchema>;
 export type RunConfigInput = z.input<typeof runConfigSchema>;
 
+export interface ReplayDivergence {
+  taskId: string;
+  turn: number;
+  modelCall: number;
+  requestHash: string;
+}
+
 export interface Run {
   id: string;
   scenario: string;
   config: RunConfig;
   demo: boolean;
+  voidedAt: Date | null;
+  divergence: ReplayDivergence | null;
   createdAt: Date;
 }
 
@@ -146,12 +167,63 @@ export async function planDemoFault(
   });
 }
 
-export function modelOfRun(db: ExecutionDb): ModelForTask {
-  return async ({ taskId, runId }) => {
+export async function voidRun(
+  db: ExecutionQueries,
+  runId: string,
+  divergence: ReplayDivergence,
+): Promise<void> {
+  await db
+    .update(runs)
+    .set({ voidedAt: sql`now()`, divergence })
+    .where(and(eq(runs.id, runId), isNull(runs.voidedAt)));
+}
+
+export async function operationNamespaceOf(
+  db: ExecutionQueries,
+  taskId: string,
+  run: Run | undefined,
+): Promise<string> {
+  const seed = run?.config.seed;
+  if (run === undefined || seed === undefined) {
+    return taskId;
+  }
+  const inRun = await db
+    .select({ id: tasks.id })
+    .from(tasks)
+    .where(eq(tasks.runId, run.id))
+    .orderBy(asc(tasks.createdAt), asc(tasks.id));
+  const ordinal = inRun.findIndex((task) => task.id === taskId) + 1;
+  if (ordinal === 0) {
+    throw new Error(`Task ${taskId} is not in run ${run.id}`);
+  }
+  return `${seed}#${ordinal}`;
+}
+
+export interface RealModelAccess {
+  apiKey?: string | undefined;
+  fetch?: typeof globalThis.fetch;
+}
+
+export function modelOfRun(db: ExecutionDb, access: RealModelAccess = {}): ModelForTask {
+  return async ({ taskId, runId, attempt }) => {
     const run = runId === null ? undefined : await getRun(db, runId);
     if (run === undefined) {
       throw new Error(`Task ${taskId} belongs to no run, so it has no model`);
     }
-    return createTurnScriptedModel(run.config.model.turns);
+    const { model } = run.config;
+    switch (model.kind) {
+      case "scripted":
+        return createTurnScriptedModel(model.turns);
+      case "replay":
+        return createReplayModel(model.recording);
+      case "real":
+        return createOpenAiModel({
+          fetch: access.fetch ?? globalThis.fetch,
+          baseURL: bailianBaseUrl,
+          apiKey: access.apiKey ?? "",
+          model: model.model,
+          recorder: modelCallRecorder(db, { runId: run.id, taskId, attempt }),
+        });
+    }
   };
 }

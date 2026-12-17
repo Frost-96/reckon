@@ -40,12 +40,20 @@ export async function verifyWriteIntent(
       case "done": {
         const result = asStoredJson(outcome.result);
         return checkpoint(db, lease, (tx) =>
-          transitionWriteIntent(tx, operationId, { from, to: "VERIFIED_DONE", result }),
+          transitionWriteIntent(
+            tx,
+            { taskId: lease.taskId, operationId },
+            { from, to: "VERIFIED_DONE", result },
+          ),
         );
       }
       case "absent":
         return checkpoint(db, lease, (tx) =>
-          transitionWriteIntent(tx, operationId, { from, to: "VERIFIED_ABSENT" }),
+          transitionWriteIntent(
+            tx,
+            { taskId: lease.taskId, operationId },
+            { from, to: "VERIFIED_ABSENT" },
+          ),
         );
       case "inconclusive":
         if (pauseMs !== undefined) {
@@ -54,7 +62,11 @@ export async function verifyWriteIntent(
     }
   }
   return checkpoint(db, lease, (tx) =>
-    transitionWriteIntent(tx, operationId, { from, to: "HANDOFF", error: inconclusive }),
+    transitionWriteIntent(
+      tx,
+      { taskId: lease.taskId, operationId },
+      { from, to: "HANDOFF", error: inconclusive },
+    ),
   );
 }
 

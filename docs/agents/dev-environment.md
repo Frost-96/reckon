@@ -26,6 +26,14 @@ Demo controls (`/demo/...` on the experiment profile's task API) drop write resp
 
 `pnpm test:scenarios` starts and tears down a project of its own on free ports, so it is safe from any checkout. It builds the image and takes minutes, so it stays out of CI.
 
+## Real model runs and recordings
+
+`DASHSCOPE_API_KEY` is the only credential: the maintainer keeps it in the repo root's `.env` (ignored by git and by the image build). Compose hands it to the experiment executors; `pnpm scenario --real-model` refuses to start without it in its own environment, so load it into that shell first (`set -a; . ./.env; set +a`). Every real model call costs money against the spend cap (see `GLOSSARY.md`): run only what the issue at hand allows.
+
+- A real model run records each call's raw chunks in the execution database. `pnpm recording export <runId> <file>` writes them out as a recording file.
+- `pnpm scenario <scenario.json> --replay <file>` replays one; it calls no model and needs no key. A request the recording lacks voids the run: the command reports it and exits with 3.
+- Never put the key, or request headers, in a recording, a fixture, a log or a PR.
+
 ## Migrations
 
 The execution database's migrations live in `packages/kernel`; the business database's in `apps/business-mock`. Each migration's `snapshot.json` names its parents in `prevIds`, so the migrations form a tree. drizzle-kit 1.0 accepts sibling migrations on one parent, and the migrator also applies a sibling that arrives later with an earlier timestamp. Branches developed in parallel each run `pnpm --filter <package> db:generate` and merge their migrations as they are.

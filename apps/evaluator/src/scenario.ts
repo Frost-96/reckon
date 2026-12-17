@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { businessChangeSchema } from "@reckon/business-mock/business-changes";
 import { aftersalesStatuses, orderStatuses } from "@reckon/business-mock/schema";
-import { runConfigSchema } from "@reckon/kernel";
+import { scriptedTurnsSchema } from "@reckon/kernel";
 import { z } from "zod";
 
 const id = z.string().min(1);
@@ -93,7 +93,7 @@ export const scenarioSchema = z
     business: businessData,
     businessChangesDuringFault: z.array(businessChangeSchema).default([]),
     simulatedUser,
-    model: z.object({ turns: runConfigSchema.shape.model.shape.turns }).strict(),
+    model: z.object({ turns: scriptedTurnsSchema }).strict(),
     expected: z
       .object({
         outcome: z.enum(outcomeCategories),

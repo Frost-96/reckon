@@ -139,12 +139,14 @@ async function enforce(
     case "continue":
       return;
     case "handoff":
-      await handOff(tx, context, recheckHandoff, recoveryTrigger(lease), disposition.reason);
+      await handOff(tx, context, recheckHandoff, recoveryTrigger(lease), {
+        detail: disposition.reason,
+      });
       return;
     case "stop":
       for (const intent of await listWriteIntents(tx, lease.taskId)) {
         if (cancellable(intent.state)) {
-          await transitionWriteIntent(tx, intent.operationId, {
+          await transitionWriteIntent(tx, intent, {
             from: intent.state,
             to: "CANCELLED",
           });

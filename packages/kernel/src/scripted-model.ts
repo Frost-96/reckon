@@ -77,13 +77,21 @@ async function stream(
     await options.onTextDelta?.(fragment);
   }
   options.signal?.throwIfAborted();
-  const response = toResponse(scripted, callIdPrefix);
-  return { ...response, usage: estimatedUsage(request, response) };
+  const { content, toolCalls } = toResponse(scripted, callIdPrefix);
+  return {
+    content,
+    toolCalls,
+    finishReason: toolCalls.length > 0 ? "tool_calls" : "stop",
+    usage: estimatedUsage(request, { content, toolCalls }),
+  };
 }
 
 const charactersPerToken = 4;
 
-function estimatedUsage(request: ModelRequest, response: ModelResponse): ModelUsage {
+function estimatedUsage(
+  request: ModelRequest,
+  response: Pick<ModelResponse, "content" | "toolCalls">,
+): ModelUsage {
   const tokens = (json: string) => Math.ceil(Array.from(json).length / charactersPerToken);
   return {
     inputTokens: tokens(canonicalJson(request)),
@@ -102,7 +110,10 @@ function fragments(text: string): string[] {
   return result;
 }
 
-function toResponse(scripted: ScriptedResponse, callIdPrefix: string): ModelResponse {
+function toResponse(
+  scripted: ScriptedResponse,
+  callIdPrefix: string,
+): Pick<ModelResponse, "content" | "toolCalls"> {
   const toolCalls = (scripted.toolCalls ?? []).map(
     (call, k): ModelToolCall => ({
       id: call.id ?? `${callIdPrefix}_${k + 1}`,
