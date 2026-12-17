@@ -7,12 +7,13 @@ import { checkWritesFirst } from "./handoff.ts";
 import { claimTask, type Lease, LeaseLostError, renewLease } from "./lease.ts";
 import type { ModelClient } from "./model.ts";
 import { runSettings } from "./run-settings.ts";
-import { getRun } from "./runs.ts";
+import { getRun, operationNamespaceOf } from "./runs.ts";
 import { createToolRegistry } from "./tool-registry.ts";
 
 export type ModelForTask = (task: {
   taskId: string;
   runId: string | null;
+  attempt: number;
 }) => ModelClient | Promise<ModelClient>;
 
 export interface ExecutorOptions {
@@ -62,13 +63,18 @@ export function createExecutor(options: ExecutorOptions): Executor {
     try {
       const model =
         typeof options.model === "function"
-          ? await options.model({ taskId: lease.taskId, runId: lease.runId })
+          ? await options.model({
+              taskId: lease.taskId,
+              runId: lease.runId,
+              attempt: lease.version,
+            })
           : options.model;
       const run = lease.runId === null ? undefined : await getRun(options.db, lease.runId);
       const settings = runSettings(run?.config);
       const result = await runTurn({
         db: options.db,
         lease,
+        operationNamespace: await operationNamespaceOf(options.db, lease.taskId, run),
         arm: settings.arm,
         systemPrompt: options.businessPackage.systemPrompt,
         suggestNextStep,

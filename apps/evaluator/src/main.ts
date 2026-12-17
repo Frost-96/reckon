@@ -1,14 +1,22 @@
 import { parseArgs } from "node:util";
 import { idempotencyModes, writeEndpoints } from "@reckon/business-mock/schema";
-import { arms, faultPointNames, type PlannedFault, parseFaultPointLabel } from "@reckon/kernel";
+import {
+  apiKeyVariable,
+  arms,
+  faultPointNames,
+  type PlannedFault,
+  parseFaultPointLabel,
+} from "@reckon/kernel";
 import { z } from "zod";
 import { type BusinessFaults, businessFaultsSchema } from "./business-faults.ts";
 import { defaultFreezeOptions, describeFreezeChange, verifyFreezeBeforeRun } from "./freeze.ts";
-import { runScenario } from "./run-scenario.ts";
+import { InvalidRecordingError, loadRecordingFile } from "./recording-file.ts";
+import { type RunModel, runScenario } from "./run-scenario.ts";
 import { InvalidScenarioError, loadScenario } from "./scenario.ts";
 import { connectToStack } from "./stack-environment.ts";
 
-const usage = `Usage: pnpm scenario <scenario.json> [--arm <arm>] [--fault <point>[:<target>]]...
+const usage = `Usage: pnpm scenario <scenario.json> [--real-model | --replay <recording.json>]
+  [--arm <arm>] [--fault <point>[:<target>]]...
   [--stall <point>[:<target>]]...
   [--unavailable <scope>:<durationMs>] [--response-delay <scope>:<delayMs>:<durationMs>]
   [--drop-connection-after-commit <endpoint>]... [--late-commit <endpoint>]...
@@ -38,6 +46,8 @@ function parseCommandLine() {
       "fee-check": { type: "string" },
       "clock-rate": { type: "string" },
       "watch-stream": { type: "boolean", default: false },
+      "real-model": { type: "boolean", default: false },
+      replay: { type: "string" },
     },
   });
 }
@@ -131,9 +141,32 @@ if (frozenChanges.length > 0) {
   process.exit(2);
 }
 
+async function chosenModel(): Promise<RunModel | undefined> {
+  const { "real-model": real, replay } = args.values;
+  if (real && replay !== undefined) {
+    return fail("Give --real-model or --replay, not both.");
+  }
+  if (real) {
+    if (!process.env[apiKeyVariable]) {
+      return fail(`--real-model needs ${apiKeyVariable} in the environment.`);
+    }
+    return { kind: "real" };
+  }
+  if (replay === undefined) {
+    return undefined;
+  }
+  try {
+    return { kind: "replay", recording: await loadRecordingFile(replay) };
+  } catch (error) {
+    return fail(error instanceof InvalidRecordingError ? error.message : String(error));
+  }
+}
+const model = await chosenModel();
+
 const stack = connectToStack();
 try {
   const result = await runScenario(scenario, stack.environment, {
+    ...(model === undefined ? {} : { model }),
     faultPlan,
     businessFaults,
     watchStream: args.values["watch-stream"],
@@ -143,7 +176,11 @@ try {
     ...(clockRate === undefined ? {} : { clockRate }),
   });
   console.log(JSON.stringify(result, null, 2));
-  process.exitCode = result.passed ? 0 : 1;
+  if (result.voided !== null) {
+    const { turn, modelCall } = result.voided;
+    console.error(`作废：回放在第 ${turn} 轮第 ${modelCall} 次模型调用偏离录制，不判终态类别。`);
+  }
+  process.exitCode = result.voided !== null ? 3 : result.passed ? 0 : 1;
 } finally {
   await stack.close();
 }

@@ -26,10 +26,18 @@ export interface ModelUsage {
   outputTokens: number;
 }
 
+export interface ModelIdentity {
+  requested: string;
+  served: string;
+}
+
 export interface ModelResponse {
   content: string | null;
   toolCalls: ModelToolCall[];
+  finishReason: string;
   usage?: ModelUsage;
+  model?: ModelIdentity;
+  requestHash?: string;
 }
 
 export interface ModelCallOptions {

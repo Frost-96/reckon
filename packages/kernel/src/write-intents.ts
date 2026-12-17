@@ -73,19 +73,25 @@ export async function prepareWriteIntent(
   return prepared;
 }
 
+export type WriteIntentKey = Pick<WriteIntent, "taskId" | "operationId">;
+
+function keyed({ taskId, operationId }: WriteIntentKey) {
+  return and(eq(writeIntents.taskId, taskId), eq(writeIntents.operationId, operationId));
+}
+
 export async function transitionWriteIntent(
   db: ExecutionQueries,
-  operationId: string,
+  key: WriteIntentKey,
   transition: WriteIntentTransition,
 ): Promise<WriteIntent> {
   const { from, to, ...changes } = transition;
   const [moved] = await db
     .update(writeIntents)
     .set({ ...changes, state: to, updatedAt: sql`now()` })
-    .where(and(eq(writeIntents.operationId, operationId), eq(writeIntents.state, from)))
+    .where(and(keyed(key), eq(writeIntents.state, from)))
     .returning();
   if (moved === undefined) {
-    throw new Error(`Write intent ${operationId} is not ${from}; cannot move it to ${to}`);
+    throw new Error(`Write intent ${key.operationId} is not ${from}; cannot move it to ${to}`);
   }
   await recordChange(db, from, moved);
   return moved;
@@ -114,16 +120,16 @@ async function recordChange(
 
 export async function replacePreparedParameters(
   db: ExecutionQueries,
-  operationId: string,
+  key: WriteIntentKey,
   parameters: unknown,
 ): Promise<WriteIntent> {
   const [replaced] = await db
     .update(writeIntents)
     .set({ parameters, updatedAt: sql`now()` })
-    .where(and(eq(writeIntents.operationId, operationId), eq(writeIntents.state, "PREPARED")))
+    .where(and(keyed(key), eq(writeIntents.state, "PREPARED")))
     .returning();
   if (replaced === undefined) {
-    throw new Error(`Write intent ${operationId} is no longer PREPARED; its parameters stay`);
+    throw new Error(`Write intent ${key.operationId} is no longer PREPARED; its parameters stay`);
   }
   await recordChange(db, "PREPARED", replaced);
   return replaced;

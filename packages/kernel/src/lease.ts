@@ -147,7 +147,8 @@ export type LeaseRelease =
       externalWaits: number;
       nextProbeAt: Date;
     }
-  | { state: "HANDED_OFF"; handoffReason: string };
+  | { state: "HANDED_OFF"; handoffReason: string }
+  | { state: "CLOSED" };
 
 export async function releaseLeases(
   tx: ExecutionTx,

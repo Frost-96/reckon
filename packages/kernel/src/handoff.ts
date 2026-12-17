@@ -5,6 +5,7 @@ import { customerConfirmation } from "./confirmations.ts";
 import type { ExecutionQueries, ExecutionTx } from "./db/database.ts";
 import { handoffs } from "./db/schema.ts";
 import { type Lease, releaseLeases } from "./lease.ts";
+import type { ModelIdentity } from "./model.ts";
 import { listUserVisibleMessages } from "./tasks.ts";
 import { recordTimelineEventAtTaskTurn } from "./timeline.ts";
 import { inconclusive } from "./verification.ts";
@@ -17,6 +18,8 @@ export const writeOutcomeUnknown = "WRITE_OUTCOME_UNKNOWN";
 export const retriesExhausted = "RETRIES_EXHAUSTED";
 export const externalWaitExceeded = "EXTERNAL_WAIT_EXCEEDED";
 export const recheckHandoff = "RECHECK_HANDOFF";
+export const modelOutputTruncated = "MODEL_OUTPUT_TRUNCATED";
+export const modelOutputUnusable = "MODEL_OUTPUT_UNUSABLE";
 
 const reasonTexts: Record<string, string> = {
   [modelCallBudgetExceeded]: "本轮模型调用次数超出预算",
@@ -25,6 +28,8 @@ const reasonTexts: Record<string, string> = {
   [retriesExhausted]: "业务服务持续不可用，重试已用尽",
   [externalWaitExceeded]: "等待外部服务恢复超过最长等待时间",
   [recheckHandoff]: "恢复时复查发现业务条件已变化，无法干净停止",
+  [modelOutputTruncated]: "模型输出达到长度上限被截断",
+  [modelOutputUnusable]: "模型输出不可用：结束原因异常或响应模型与请求不符",
   [inconclusive.code]: "核验无法判断写入是否生效",
   IDEMPOTENCY_KEY_PARAMETER_MISMATCH: "操作标识已被另一组参数的写入占用",
 };
@@ -50,8 +55,14 @@ export type NextStepHook = (situation: HandoffSituation) => string;
 export const checkWritesFirst: NextStepHook = () =>
   "先在业务系统中逐一核对上列写入意图是否已生效，再接着处理顾客的诉求";
 
+export interface ModelOutputFacts {
+  finishReason: string;
+  model?: ModelIdentity;
+}
+
 export interface HandoffInfo extends HandoffSituation {
   trigger: string | null;
+  modelOutput?: ModelOutputFacts;
   customerRequest: {
     messages: string[];
     confirmed: { tool: string; parameters: unknown } | null;
@@ -73,12 +84,17 @@ export interface HandoffContext {
   suggestNextStep: NextStepHook;
 }
 
+export interface HandoffFacts {
+  detail?: ToolError;
+  modelOutput?: ModelOutputFacts;
+}
+
 export async function handOff(
   tx: ExecutionTx,
   { lease, suggestNextStep }: HandoffContext,
   reason: string,
   trigger: string | null,
-  detail?: ToolError,
+  { detail, modelOutput }: HandoffFacts = {},
 ): Promise<void> {
   const { taskId } = lease;
   const messages = await listUserVisibleMessages(tx, taskId);
@@ -93,6 +109,7 @@ export async function handOff(
     ...situation,
     writeIntents,
     trigger,
+    ...(modelOutput === undefined ? {} : { modelOutput }),
     customerRequest: {
       messages: messages.filter((m) => m.role === "customer").map((m) => m.content),
       confirmed:
@@ -132,6 +149,14 @@ const verificationTexts = {
   inconclusive: "核验结论：无法判断",
 };
 
+function modelOutputLine({ finishReason, model }: ModelOutputFacts): string {
+  const served =
+    model === undefined || model.served === model.requested
+      ? ""
+      : `，请求的模型 ${model.requested}，响应的模型 ${model.served}`;
+  return `模型输出：结束原因 ${finishReason}${served}`;
+}
+
 function handoffSummary(info: HandoffInfo): string {
   const { customerRequest, writeIntents } = info;
   const lines = [
@@ -140,6 +165,7 @@ function handoffSummary(info: HandoffInfo): string {
       ? []
       : [`转人工说明：${info.detail.code}：${info.detail.message}`]),
     ...(info.trigger === null ? [] : [`故障触发：${withText(info.trigger)}`]),
+    ...(info.modelOutput === undefined ? [] : [modelOutputLine(info.modelOutput)]),
     `顾客诉求：${customerRequest.messages.join(" / ") || "（顾客还没有说话）"}`,
   ];
   if (customerRequest.confirmed !== null) {

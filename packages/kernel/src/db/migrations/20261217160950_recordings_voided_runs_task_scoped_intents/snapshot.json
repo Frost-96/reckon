@@ -1,0 +1,324 @@
+{
+  "type": "diff",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "4f3dbf92-c7e3-4fd5-8ef4-6a9ab92deaba",
+  "prevIds": ["5c7701af-51ee-41ed-bef6-13f7b99a860a"],
+  "footprints": [
+    {
+      "statementType": "create_table",
+      "statementTarget": ["table", "public", "model_recordings"],
+      "writes": [
+        "s|tbl|public.model_recordings",
+        "n|tbl|public.model_recordings",
+        "e|tbl|public.model_recordings",
+        "n|rel|public.model_recordings",
+        "n|type|public.model_recordings",
+        "n|rel|public.model_recordings_pkey"
+      ],
+      "reads": ["n|sch|public"]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": ["column", "public", "runs", "voided_at"],
+      "writes": [
+        "s|col|public.runs.voided_at",
+        "n|col|public.runs.voided_at",
+        "e|col|public.runs.voided_at"
+      ],
+      "reads": ["n|tbl|public.runs", "n|sch|public"]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": ["column", "public", "runs", "divergence"],
+      "writes": [
+        "s|col|public.runs.divergence",
+        "n|col|public.runs.divergence",
+        "e|col|public.runs.divergence"
+      ],
+      "reads": ["n|tbl|public.runs", "n|sch|public"]
+    },
+    {
+      "statementType": "alter_pk",
+      "statementTarget": ["table", "public", "write_intents"],
+      "writes": ["s|pk|public.write_intents"],
+      "reads": [
+        "n|tbl|public.write_intents",
+        "n|sch|public",
+        "n|col|public.write_intents.task_id",
+        "n|col|public.write_intents.operation_id"
+      ],
+      "sharedWrites": ["e|uniqueness|public.write_intents.operation_id"],
+      "sqlHash": "44f0d0c3e4f868bb"
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": ["table", "public", "model_recordings"],
+      "writes": [
+        "s|fk|public.model_recordings.model_recordings_run_id_runs_id_fkey",
+        "n|fk|public.model_recordings.model_recordings_run_id_runs_id_fkey",
+        "e|fk|public.model_recordings.model_recordings_run_id_runs_id_fkey",
+        "n|con|public.model_recordings.model_recordings_run_id_runs_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.model_recordings",
+        "n|sch|public",
+        "n|tbl|public.runs",
+        "n|sch|public",
+        "n|col|public.model_recordings.run_id",
+        "n|col|public.runs.id",
+        "e|uniqueness|public.runs.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": ["table", "public", "model_recordings"],
+      "writes": [
+        "s|fk|public.model_recordings.model_recordings_task_id_tasks_id_fkey",
+        "n|fk|public.model_recordings.model_recordings_task_id_tasks_id_fkey",
+        "e|fk|public.model_recordings.model_recordings_task_id_tasks_id_fkey",
+        "n|con|public.model_recordings.model_recordings_task_id_tasks_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.model_recordings",
+        "n|sch|public",
+        "n|tbl|public.tasks",
+        "n|sch|public",
+        "n|col|public.model_recordings.task_id",
+        "n|col|public.tasks.id",
+        "e|uniqueness|public.tasks.id"
+      ]
+    },
+    {
+      "statementType": "add_check",
+      "statementTarget": ["table", "public", "runs"],
+      "writes": [
+        "s|ck|public.runs.runs_divergence_iff_voided",
+        "n|ck|public.runs.runs_divergence_iff_voided",
+        "e|ck|public.runs.runs_divergence_iff_voided",
+        "n|con|public.runs.runs_divergence_iff_voided"
+      ],
+      "reads": [
+        "n|tbl|public.runs",
+        "n|sch|public",
+        "n|col|public.runs.voided_at",
+        "n|col|public.runs.divergence"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "model_recordings",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "model_recordings",
+        "name": "run_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "model_recordings",
+        "name": "task_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "model_recordings",
+        "name": "request_hash",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "model_recordings",
+        "name": "attempt",
+        "type": "integer",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "model_recordings",
+        "name": "request",
+        "type": "jsonb",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "model_recordings",
+        "name": "chunks",
+        "type": "jsonb",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "'[]'",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "model_recordings",
+        "name": "created_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "runs",
+        "name": "voided_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "runs",
+        "name": "divergence",
+        "type": "jsonb",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "model_recordings",
+        "name": "model_recordings_run_id_runs_id_fkey",
+        "nameExplicit": false,
+        "columns": ["run_id"],
+        "schemaTo": "public",
+        "tableTo": "runs",
+        "columnsTo": ["id"],
+        "onUpdate": "NO ACTION",
+        "onDelete": "NO ACTION",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "model_recordings",
+        "name": "model_recordings_task_id_tasks_id_fkey",
+        "nameExplicit": false,
+        "columns": ["task_id"],
+        "schemaTo": "public",
+        "tableTo": "tasks",
+        "columnsTo": ["id"],
+        "onUpdate": "NO ACTION",
+        "onDelete": "NO ACTION",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "model_recordings",
+        "name": "model_recordings_pkey",
+        "columns": ["run_id", "request_hash", "task_id", "attempt"],
+        "nameExplicit": false,
+        "entityType": "pks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "runs",
+        "name": "runs_divergence_iff_voided",
+        "value": "(\"voided_at\" IS NULL) = (\"divergence\" IS NULL)",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "alter",
+      "key": "pks\u0000[\"public\",\"write_intents\",\"write_intents_pkey\"]",
+      "set": {
+        "columns": ["task_id", "operation_id"]
+      }
+    }
+  ]
+}

@@ -142,6 +142,9 @@ services:
       PORT: "3000"
       EXECUTION_DATABASE_URL: postgres://execution:${EXECUTION_DB_PASSWORD:-execution}@postgres:5432/execution
       BUSINESS_SERVICE_URL: http://experiment-business-mock:3000
+      # Real model runs (`pnpm scenario --real-model`): the key comes from the host's environment
+      # or its .env, which neither git nor the image build sees.
+      DASHSCOPE_API_KEY: ${DASHSCOPE_API_KEY:-}
 
   experiment-business-mock:
     <<: *business-mock

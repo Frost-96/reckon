@@ -44,9 +44,22 @@ export {
   verifyFreezeBeforeRun,
 } from "./freeze.ts";
 export { type ModelUsageReport, reportModelUsage } from "./model-usage.ts";
+export {
+  ConflictingRecordingError,
+  exportRecording,
+  InvalidRecordingError,
+  loadRecordingFile,
+  MissingRecordingError,
+  NotARealModelRunError,
+  type RecordingFile,
+  recordingFileSchema,
+  writeRecordingFile,
+} from "./recording-file.ts";
 export { type FaultReport, type RecoveryTimings, reportFaults } from "./recovery-timings.ts";
 export {
   type RecheckReport,
+  RecordingOfAnotherScenarioError,
+  type RunModel,
   type RunOptions,
   runScenario,
   type ScenarioEnvironment,

@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { hostname } from "node:os";
 import { createAftersalesPackage } from "@reckon/aftersales";
 import {
+  apiKeyVariable,
   connectExecutionDb,
   createExecutor,
   faultPlanOfRun,
@@ -31,7 +32,7 @@ const executor = createExecutor({
   businessPackage: createAftersalesPackage({
     businessServiceUrl: requireEnv("BUSINESS_SERVICE_URL"),
   }),
-  model: modelOfRun(db),
+  model: modelOfRun(db, { apiKey: process.env[apiKeyVariable] }),
   onFaultPoint: faultPlanOfRun({
     db,
     owner,
@@ -42,7 +43,8 @@ const executor = createExecutor({
 
 server.listen(Number(requireEnv("PORT")), "0.0.0.0");
 executor.start();
-console.log(`Executor ${owner} started`);
+const realModel = process.env[apiKeyVariable] ? "can" : `cannot (no ${apiKeyVariable})`;
+console.log(`Executor ${owner} started; it ${realModel} serve real model runs`);
 
 async function shutdown(): Promise<void> {
   await executor.stop();

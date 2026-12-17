@@ -61,7 +61,10 @@ export {
   type Handoff,
   type HandoffInfo,
   leaseExpired,
+  type ModelOutputFacts,
   modelCallBudgetExceeded,
+  modelOutputTruncated,
+  modelOutputUnusable,
   recheckHandoff,
   retriesExhausted,
   writeOutcomeUnknown,
@@ -76,6 +79,7 @@ export {
 export type {
   ModelCallOptions,
   ModelClient,
+  ModelIdentity,
   ModelMessage,
   ModelRequest,
   ModelResponse,
@@ -84,10 +88,32 @@ export type {
   ModelUsage,
 } from "./model.ts";
 export {
+  apiKeyVariable,
+  bailianBaseUrl,
+  chatRequestBody,
+  createOpenAiModel,
+  MissingApiKeyError,
+  type ModelCallRecorder,
+  type OpenAiModelOptions,
+  pinnedModel,
+  type RecordedModelCall,
+  requestHashOf,
+} from "./openai-model.ts";
+export {
   listRechecks,
   type Recheck,
   type RecheckedRead,
 } from "./recheck.ts";
+export { listModelRecordings, type ModelCallRecording } from "./recordings.ts";
+export {
+  createReplayModel,
+  type ModelRecording,
+  modelRecordingSchema,
+  type RecordedCall,
+  ReplayDivergenceError,
+  recordedCallSchema,
+  replayFetch,
+} from "./replay.ts";
 export {
   defaultExternalWait,
   defaultRetryPolicy,
@@ -108,14 +134,19 @@ export {
   executionBudgetSchema,
   FaultAlreadyPlannedError,
   getRun,
+  type ModelConfig,
   markDemoRun,
   modelOfRun,
   planDemoFault,
+  type RealModelAccess,
+  type ReplayDivergence,
   type Run,
   type RunConfig,
   type RunConfigInput,
   RunNotFoundError,
   runConfigSchema,
+  scriptedTurnsSchema,
+  voidRun,
 } from "./runs.ts";
 export {
   closeIdleTasks,

@@ -1,6 +1,7 @@
 import { defineReadTool, type ToolDeclaration } from "@reckon/kernel";
 import { z } from "zod";
 import { type BusinessService, mapValue, pathOf } from "./business-service.ts";
+import { shownAftersales } from "./documents.ts";
 
 export function customerAftersalesPath(
   customerId: string,
@@ -25,7 +26,9 @@ export function queryAftersalesTool(business: BusinessService): ToolDeclaration 
     volatility: "volatile",
     async run({ orderId }, { customerId, signal }) {
       const listed = await business.get(customerAftersalesPath(customerId, { orderId }), signal);
-      return mapValue(listed, (aftersales) => ({ aftersales }));
+      return mapValue(listed, (aftersales) => ({
+        aftersales: Array.isArray(aftersales) ? aftersales.map(shownAftersales) : aftersales,
+      }));
     },
   });
 }

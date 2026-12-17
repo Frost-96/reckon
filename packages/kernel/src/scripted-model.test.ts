@@ -68,3 +68,13 @@ test("the scripted model reports token usage, one token per four characters of t
   expect(prompted.usage?.inputTokens).toBeGreaterThanOrEqual(14 + 100);
   expect(prompted.usage?.outputTokens).toBe(8);
 });
+
+test("the scripted model ends a reply with stop and a reply carrying tool calls with tool_calls", async () => {
+  const model = createScriptedModel([
+    { content: "您好" },
+    { content: "我查一下", toolCalls: [{ name: "query_order", arguments: {} }] },
+  ]);
+
+  expect(await model.complete(request)).toMatchObject({ finishReason: "stop" });
+  expect(await model.complete(request)).toMatchObject({ finishReason: "tool_calls" });
+});
