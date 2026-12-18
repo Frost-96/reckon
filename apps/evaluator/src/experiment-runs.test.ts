@@ -85,6 +85,7 @@ test("a small matrix runs across two environments, each serially, and lands in o
     model: "replay",
     voided: null,
     triggered: true,
+    unplannedTakeovers: 0,
     shouldComplete: true,
     businessCorrect: true,
     outcome: { expected: "auto_completed", actual: "auto_completed" },
@@ -121,7 +122,9 @@ test("a small matrix runs across two environments, each serially, and lands in o
   expect(recordOf(records, "call_checkpoint", "no_fault")).toMatchObject({
     recoveries: [],
     triggered: true,
+    unplannedTakeovers: 0,
   });
+  expect(records.map((record) => record.unplannedTakeovers)).toEqual([0, 0, 0, 0, 0, 0]);
 
   expect(exported?.cells).toHaveLength(6);
   expect(exported?.failures).toEqual([]);
@@ -199,4 +202,28 @@ test("a crash planned where the scenario never writes does not fire, and the run
   ]);
   expect(exported?.cells).toMatchObject([{ runs: 0, notTriggered: 1, businessCorrect: null }]);
   expect(exported?.failures).toMatchObject([{ categories: ["fault_not_triggered"] }]);
+});
+
+test("a model call that throws once under no fault leaves the lease to expire, and the run is set apart as an unplanned takeover", async () => {
+  const flaky = await startStackUnderTest({ modelCallsThatThrow: 1 });
+  try {
+    const plan = planExperiment(scenarios, {
+      model: "scripted",
+      conditions: ["no_fault"],
+      arms: ["call_checkpoint"],
+      scenarios: [oneLine],
+    });
+
+    const { records, exported } = await experimentOf(plan, [flaky]);
+
+    expect(records).toMatchObject([
+      { runError: null, triggered: true, recoveries: [], unplannedTakeovers: 1 },
+    ]);
+    expect(exported?.cells).toMatchObject([
+      { runs: 0, unplannedTakeovers: 1, notTriggered: 0, businessCorrect: null },
+    ]);
+    expect(exported?.failures).toMatchObject([{ categories: ["unplanned_takeover"] }]);
+  } finally {
+    await flaky.close();
+  }
 });

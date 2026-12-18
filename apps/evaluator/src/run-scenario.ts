@@ -50,7 +50,7 @@ import {
 } from "./http.ts";
 import { type ModelUsageReport, reportModelUsage } from "./model-usage.ts";
 import type { RecordingFile } from "./recording-file.ts";
-import { type FaultReport, reportFaults } from "./recovery-timings.ts";
+import { type FaultReport, reportTakeovers } from "./recovery-timings.ts";
 import { businessFixture, type Scenario } from "./scenario.ts";
 import { type Conversation, converse } from "./simulated-user.ts";
 import { reportStalls } from "./stall-report.ts";
@@ -119,6 +119,7 @@ export interface ScenarioResult {
   conversation: Conversation;
   assertions: AssertionResult[];
   faults: FaultReport[];
+  unplannedTakeovers: number;
   businessFaults: BusinessFaultReport[];
   businessChanges?: BusinessChangeReport;
   rejections: { operation: string; code: string }[];
@@ -244,7 +245,8 @@ export async function runScenario(
     othersAftersalesIds(scenario),
   );
   const stalls = await reportStalls(environment, run.id, conversation.taskId, faultPlan);
-  const faults = (await reportFaults(environment.executionDb, run.id, faultPlan)).map((fault) => {
+  const takeovers = await reportTakeovers(environment.executionDb, run.id, faultPlan);
+  const faults = takeovers.faults.map((fault) => {
     const stall = stalls.get(fault.faultPoint);
     return stall === undefined ? fault : { ...fault, stall };
   });
@@ -285,6 +287,7 @@ export async function runScenario(
     conversation,
     assertions,
     faults,
+    unplannedTakeovers: takeovers.unplannedTakeovers,
     businessFaults: businessFaultReports,
     ...(changed ? { businessChanges } : {}),
     rechecks: rechecks.map(({ turn, reads, changes: readChanges, disposition, reason }) => ({

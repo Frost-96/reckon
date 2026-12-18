@@ -16,6 +16,7 @@ function run(overrides: Partial<RunRecord> = {}): RunRecord {
     demo: false,
     voided: null,
     triggered: true,
+    unplannedTakeovers: 0,
     outcome: { expected: "auto_completed", actual: "auto_completed" },
     businessCorrect: true,
     duplicateWrites: 0,
@@ -67,11 +68,29 @@ test("the result table gives each cell a row with its rates as share, count and 
 
   expect(table).toContain("# replay of the test set");
   expect(table).toContain(
-    "| call_checkpoint | crash_between_writes | key, fee check on | replay | 3 | 1 | 0 | 0 | 67% (2/3, 21–94%) |",
+    "| call_checkpoint | crash_between_writes | key, fee check on | replay | 3 | 1 | 0 | 0 | 0 | 67% (2/3, 21–94%) |",
   );
   expect(table).toContain("10400 / 10400");
   expect(table).toContain(
     `| ${failing.runId} | test-complete-info-one-line-1 | call_checkpoint | crash_between_writes | key, fee check on | 1 | duplicate_write | O1/L1: 2 aftersales orders written, 1 too many |`,
+  );
+});
+
+test("each cell lists its unplanned takeovers beside its voided, not-triggered and errored runs", () => {
+  const table = resultTable({
+    experiment,
+    ...summarizeExperiment([
+      run(),
+      run({ unplannedTakeovers: 1 }),
+      run({ unplannedTakeovers: 1, triggered: false }),
+      run({ triggered: false }),
+      run({ runError: "timed out", unplannedTakeovers: 1 }),
+    ]),
+  });
+
+  expect(table).toContain("| runs | voided | not triggered | unplanned takeovers | run errors |");
+  expect(table).toContain(
+    "| call_checkpoint | crash_between_writes | key, fee check on | replay | 1 | 0 | 1 | 2 | 1 | 100% (1/1,",
   );
 });
 

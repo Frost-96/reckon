@@ -61,6 +61,7 @@ export const runRecordSchema = z
     demo: z.boolean(),
     voided: z.object({ turn: z.int(), modelCall: z.int() }).strict().nullable(),
     triggered: z.boolean(),
+    unplannedTakeovers: count,
     outcome: z
       .object({
         expected: z.enum(outcomeCategories),

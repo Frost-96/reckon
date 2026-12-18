@@ -1,8 +1,21 @@
-import { type ExecutionDb, faultPointLabel, type PlannedFault } from "@reckon/kernel";
-import { executorStarts, faultFirings, handoffs, leaseEvents, steps } from "@reckon/kernel/schema";
-import { and, type Column, eq, gt, gte, lte, type SQL, sql } from "drizzle-orm";
+import {
+  type ExecutionDb,
+  faultPointLabel,
+  type LeaseEventKind,
+  type PlannedFault,
+} from "@reckon/kernel";
+import {
+  executorStarts,
+  faultFirings,
+  handoffs,
+  leaseEvents,
+  steps,
+  tasks,
+} from "@reckon/kernel/schema";
+import { and, type Column, eq, gt, lte, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import type { StallReport } from "./stall-report.ts";
+import { pairTakeovers } from "./takeover-pairing.ts";
 
 export interface RecoveryTimings {
   detectionMs: number | null;
@@ -20,40 +33,71 @@ export interface FaultReport {
   stall?: StallReport;
 }
 
-const expired = alias(leaseEvents, "expired");
-const claimed = alias(leaseEvents, "claimed");
-const rebuilt = alias(leaseEvents, "rebuilt");
-const resumed = alias(leaseEvents, "resumed");
+export interface TakeoverReport {
+  faults: FaultReport[];
+  unplannedTakeovers: number;
+}
+
+interface LeaseEvent {
+  taskId: string;
+  version: number;
+  kind: LeaseEventKind;
+  at: number;
+}
+
 const dead = alias(executorStarts, "dead");
 const restarted = alias(executorStarts, "restarted");
 
-function msBetween(from: Column, to: Column | SQL) {
-  return sql<number | null>`(extract(epoch from ${to} - ${from}) * 1000)::float8`;
+function microseconds(column: Column) {
+  return sql<number>`(extract(epoch from ${column}) * 1000000)::float8`;
 }
 
-function eventOfTakeover(
-  event: { taskId: Column; kind: Column; version: Column },
-  kind: "claimed" | "rebuilt" | "resumed",
-) {
-  return and(
-    eq(event.taskId, expired.taskId),
-    eq(event.kind, kind),
-    eq(event.version, sql`${expired.version} + 1`),
-  );
+function msFrom(from: number | undefined, to: number | undefined): number | null {
+  return from === undefined || to === undefined ? null : (to - from) / 1000;
 }
 
-export async function reportFaults(
+function recoveryAfter(
+  expiry: LeaseEvent,
+  firedAt: number,
+  events: readonly LeaseEvent[],
+  handoffTimes: readonly { taskId: string; at: number }[],
+): RecoveryTimings {
+  const ofTakeover = (kind: LeaseEventKind) =>
+    events.find(
+      (event) =>
+        event.taskId === expiry.taskId &&
+        event.kind === kind &&
+        event.version === expiry.version + 1,
+    )?.at;
+  const claimed = ofTakeover("claimed");
+  const rebuilt = ofTakeover("rebuilt");
+  const handedOff =
+    rebuilt === undefined
+      ? undefined
+      : handoffTimes
+          .filter((handoff) => handoff.taskId === expiry.taskId && handoff.at >= rebuilt)
+          .reduce<number | undefined>(
+            (earliest, { at }) => Math.min(earliest ?? at, at),
+            undefined,
+          );
+  return {
+    detectionMs: msFrom(firedAt, expiry.at),
+    claimMs: msFrom(expiry.at, claimed),
+    rebuildMs: msFrom(claimed, rebuilt),
+    resumeMs: msFrom(rebuilt, ofTakeover("resumed") ?? handedOff),
+  };
+}
+
+export async function reportTakeovers(
   db: ExecutionDb,
   runId: string,
   faultPlan: readonly PlannedFault[],
-): Promise<FaultReport[]> {
-  const recoveries = await db
+): Promise<TakeoverReport> {
+  const firings = await db
     .select({
       faultPoint: faultFirings.faultPoint,
-      detectionMs: msBetween(faultFirings.firedAt, expired.at),
-      claimMs: msBetween(expired.at, claimed.at),
-      rebuildMs: msBetween(claimed.at, rebuilt.at),
-      resumeMs: msBetween(rebuilt.at, sql`coalesce(${resumed.at}, ${handoffs.createdAt})`),
+      taskId: faultFirings.taskId,
+      at: microseconds(faultFirings.firedAt),
       modelCallsBefore: db.$count(
         steps,
         and(
@@ -64,23 +108,22 @@ export async function reportFaults(
       ),
     })
     .from(faultFirings)
-    .leftJoin(
-      expired,
-      and(
-        eq(expired.taskId, faultFirings.taskId),
-        eq(expired.kind, "expired"),
-        eq(expired.owner, faultFirings.owner),
-        gte(expired.at, faultFirings.firedAt),
-      ),
-    )
-    .leftJoin(claimed, eventOfTakeover(claimed, "claimed"))
-    .leftJoin(rebuilt, eventOfTakeover(rebuilt, "rebuilt"))
-    .leftJoin(resumed, eventOfTakeover(resumed, "resumed"))
-    .leftJoin(
-      handoffs,
-      and(eq(handoffs.taskId, rebuilt.taskId), gte(handoffs.createdAt, rebuilt.at)),
-    )
     .where(eq(faultFirings.runId, runId));
+  const events: LeaseEvent[] = await db
+    .select({
+      taskId: leaseEvents.taskId,
+      version: leaseEvents.version,
+      kind: leaseEvents.kind,
+      at: microseconds(leaseEvents.at),
+    })
+    .from(leaseEvents)
+    .innerJoin(tasks, eq(tasks.id, leaseEvents.taskId))
+    .where(eq(tasks.runId, runId));
+  const handoffTimes = await db
+    .select({ taskId: handoffs.taskId, at: microseconds(handoffs.createdAt) })
+    .from(handoffs)
+    .innerJoin(tasks, eq(tasks.id, handoffs.taskId))
+    .where(eq(tasks.runId, runId));
   const restarts = await db
     .select({
       faultPoint: faultFirings.faultPoint,
@@ -94,10 +137,14 @@ export async function reportFaults(
     )
     .where(eq(faultFirings.runId, runId))
     .groupBy(faultFirings.faultPoint, faultFirings.firedAt);
-  return faultPlan.map((fault) => {
+  const { pairs, unplannedExpiries } = pairTakeovers(
+    firings,
+    events.filter((event) => event.kind === "expired"),
+  );
+  const faults = faultPlan.map((fault): FaultReport => {
     const faultPoint = faultPointLabel(fault);
-    const recovery = recoveries.find((fired) => fired.faultPoint === faultPoint);
-    if (recovery === undefined) {
+    const pair = pairs.find(({ firing }) => firing.faultPoint === faultPoint);
+    if (pair === undefined) {
       return {
         faultPoint,
         fired: false,
@@ -106,14 +153,18 @@ export async function reportFaults(
         modelCallsBefore: null,
       };
     }
-    const { detectionMs, claimMs, rebuildMs, resumeMs, modelCallsBefore } = recovery;
+    const { firing, expiry } = pair;
     const restart = restarts.find((fired) => fired.faultPoint === faultPoint);
     return {
       faultPoint,
       fired: true,
-      recovery: { detectionMs, claimMs, rebuildMs, resumeMs },
+      recovery:
+        expiry === null
+          ? { detectionMs: null, claimMs: null, rebuildMs: null, resumeMs: null }
+          : recoveryAfter(expiry, firing.at, events, handoffTimes),
       containerRestartMs: restart?.containerRestartMs ?? null,
-      modelCallsBefore,
+      modelCallsBefore: firing.modelCallsBefore,
     };
   });
+  return { faults, unplannedTakeovers: unplannedExpiries.length };
 }

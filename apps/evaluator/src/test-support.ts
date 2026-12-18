@@ -12,6 +12,7 @@ import {
   faultPlanOfRun,
   isTakenOver,
   listWriteIntents,
+  type ModelForTask,
   modelOfRun,
   recordExecutorStart,
   type WriteIntentState,
@@ -37,6 +38,23 @@ async function listen(app: FastifyInstance): Promise<string> {
 }
 
 class Dropped extends Error {}
+
+class ModelServiceDown extends Error {}
+
+function throwingFirst(model: ModelForTask, calls: { toThrow: number }): ModelForTask {
+  return async (task) => {
+    const client = await model(task);
+    return {
+      complete(request, options) {
+        if (calls.toThrow > 0) {
+          calls.toThrow -= 1;
+          return Promise.reject(new ModelServiceDown("the model service is down"));
+        }
+        return client.complete(request, options);
+      },
+    };
+  };
+}
 
 export type StalledExecutorWakes = "past_stale_deadline" | "after_resend_answered";
 
@@ -88,6 +106,7 @@ interface ExecutorSetup {
   host: string;
   businessPackage: BusinessPackage;
   stalledExecutorWakes: StalledExecutorWakes;
+  modelCalls: { toThrow: number };
 }
 
 async function startExecutor(
@@ -102,7 +121,7 @@ async function startExecutor(
     db,
     owner,
     businessPackage,
-    model: modelOfRun(db),
+    model: throwingFirst(modelOfRun(db), setup.modelCalls),
     pollIntervalMs: 20,
     leaseSeconds: 0.5,
     heartbeatIntervalMs: 100,
@@ -122,7 +141,7 @@ async function startExecutor(
       },
     }),
     onError(error) {
-      if (!(error instanceof Dropped)) {
+      if (!(error instanceof Dropped || error instanceof ModelServiceDown)) {
         console.error(error);
       }
     },
@@ -132,7 +151,7 @@ async function startExecutor(
 }
 
 export async function startStackUnderTest(
-  options: { stalledExecutorWakes?: StalledExecutorWakes } = {},
+  options: { stalledExecutorWakes?: StalledExecutorWakes; modelCallsThatThrow?: number } = {},
 ): Promise<StackUnderTest> {
   const mock = await startBusinessMock();
   const businessMockUrl = await listen(mock.app);
@@ -141,12 +160,14 @@ export async function startStackUnderTest(
   const businessPackage = createAftersalesPackage({ businessServiceUrl: businessMockUrl });
   const executors: Executor[] = [];
   const stalledExecutorWakes = options.stalledExecutorWakes ?? "past_stale_deadline";
+  const modelCalls = { toThrow: options.modelCallsThatThrow ?? 0 };
   for (const host of ["host-1", "host-2"]) {
     await startExecutor(executors, {
       db: database.db,
       host,
       businessPackage,
       stalledExecutorWakes,
+      modelCalls,
     });
   }
   const business = connectBusinessReader(
