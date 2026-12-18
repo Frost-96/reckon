@@ -1,14 +1,14 @@
-export interface TaskMoment {
+interface TimedTaskEvent {
   taskId: string;
   at: number;
 }
 
-export interface TakeoverPairing<F, E> {
+interface TakeoverPairing<F, E> {
   pairs: { firing: F; expiry: E | null }[];
-  unplanned: E[];
+  unplannedExpiries: E[];
 }
 
-export function pairTakeovers<F extends TaskMoment, E extends TaskMoment>(
+export function pairTakeovers<F extends TimedTaskEvent, E extends TimedTaskEvent>(
   firings: readonly F[],
   expiries: readonly E[],
 ): TakeoverPairing<F, E> {
@@ -26,6 +26,6 @@ export function pairTakeovers<F extends TaskMoment, E extends TaskMoment>(
   }
   return {
     pairs: firings.map((firing) => ({ firing, expiry: expiryOf.get(firing) ?? null })),
-    unplanned: expiries.filter((expiry) => !taken.has(expiry)),
+    unplannedExpiries: expiries.filter((expiry) => !taken.has(expiry)),
   };
 }

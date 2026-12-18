@@ -1,4 +1,9 @@
-import { type ExecutionDb, faultPointLabel, type PlannedFault } from "@reckon/kernel";
+import {
+  type ExecutionDb,
+  faultPointLabel,
+  type LeaseEventKind,
+  type PlannedFault,
+} from "@reckon/kernel";
 import {
   executorStarts,
   faultFirings,
@@ -36,7 +41,7 @@ export interface TakeoverReport {
 interface LeaseEvent {
   taskId: string;
   version: number;
-  kind: string;
+  kind: LeaseEventKind;
   at: number;
 }
 
@@ -57,7 +62,7 @@ function recoveryAfter(
   events: readonly LeaseEvent[],
   handoffTimes: readonly { taskId: string; at: number }[],
 ): RecoveryTimings {
-  const ofTakeover = (kind: string) =>
+  const ofTakeover = (kind: LeaseEventKind) =>
     events.find(
       (event) =>
         event.taskId === expiry.taskId &&
@@ -132,7 +137,7 @@ export async function reportTakeovers(
     )
     .where(eq(faultFirings.runId, runId))
     .groupBy(faultFirings.faultPoint, faultFirings.firedAt);
-  const { pairs, unplanned } = pairTakeovers(
+  const { pairs, unplannedExpiries } = pairTakeovers(
     firings,
     events.filter((event) => event.kind === "expired"),
   );
@@ -161,5 +166,5 @@ export async function reportTakeovers(
       modelCallsBefore: firing.modelCallsBefore,
     };
   });
-  return { faults, unplannedTakeovers: unplanned.length };
+  return { faults, unplannedTakeovers: unplannedExpiries.length };
 }

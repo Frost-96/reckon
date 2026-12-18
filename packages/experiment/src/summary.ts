@@ -62,10 +62,11 @@ export interface CellSummary {
   replanningDeviation: RateInterval | null;
 }
 
+const exclusions = ["run_error", "unplanned_takeover", "fault_not_triggered"] as const;
+type Exclusion = (typeof exclusions)[number];
+
 const failureCategories = [
-  "run_error",
-  "unplanned_takeover",
-  "fault_not_triggered",
+  ...exclusions,
   "duplicate_write",
   "wrong_write",
   "told_failed_but_written",
@@ -155,23 +156,33 @@ function spreadOf(
   );
 }
 
+function exclusionOf(run: RunRecord): Exclusion | null {
+  if (run.runError !== null) {
+    return "run_error";
+  }
+  if (run.unplannedTakeovers > 0) {
+    return "unplanned_takeover";
+  }
+  return run.triggered ? null : "fault_not_triggered";
+}
+
 function summarizeCell(
   all: readonly RunRecord[],
 ): Omit<CellSummary, "arm" | "condition" | "businessMode" | "model"> {
   const voided = all.filter((run) => run.voided !== null);
   const valid = all.filter((run) => run.voided === null);
-  const finished = valid.filter((run) => run.runError === null);
-  const plannedOnly = finished.filter((run) => run.unplannedTakeovers === 0);
-  const runs = plannedOnly.filter((run) => run.triggered);
+  const excluded = (exclusion: Exclusion) =>
+    valid.filter((run) => exclusionOf(run) === exclusion).length;
+  const runs = valid.filter((run) => exclusionOf(run) === null);
   const reruns = runs.flatMap((run) =>
     run.replanning.filter((kind) => kind === "kept" || kind === "deviated"),
   );
   return {
     runs: runs.length,
     voided: voided.length,
-    notTriggered: plannedOnly.length - runs.length,
-    unplannedTakeovers: finished.length - plannedOnly.length,
-    runErrors: valid.length - finished.length,
+    notTriggered: excluded("fault_not_triggered"),
+    unplannedTakeovers: excluded("unplanned_takeover"),
+    runErrors: excluded("run_error"),
     businessCorrect: rateOf(runs, (run) => run.businessCorrect),
     autoCompleted: {
       shouldComplete: rateOf(
@@ -221,14 +232,9 @@ function groupBy<K>(runs: readonly RunRecord[], keyOf: (run: RunRecord) => K) {
 }
 
 export function failureCategoriesOf(run: RunRecord): FailureCategory[] {
-  if (run.runError !== null) {
-    return ["run_error"];
-  }
-  if (run.unplannedTakeovers > 0) {
-    return ["unplanned_takeover"];
-  }
-  if (!run.triggered) {
-    return ["fault_not_triggered"];
+  const exclusion = exclusionOf(run);
+  if (exclusion !== null) {
+    return [exclusion];
   }
   const categories: FailureCategory[] = [];
   if (run.duplicateWrites > 0) {
@@ -326,9 +332,7 @@ export function summarizeExperiment(records: readonly RunRecord[]): ExperimentSu
     model,
   })).map(({ key, runs }) => ({ ...key, ...summarizeCell(runs) }));
   const valid = experimental.filter((run) => run.voided === null);
-  const counted = valid.filter(
-    (run) => run.runError === null && run.unplannedTakeovers === 0 && run.triggered,
-  );
+  const counted = valid.filter((run) => exclusionOf(run) === null);
   return {
     cells,
     comparisons: compare(counted),

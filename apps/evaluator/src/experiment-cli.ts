@@ -93,7 +93,7 @@ const shuffleSeed =
 if (model === "real" && !process.env[apiKeyVariable]) {
   fail(`--model real needs ${apiKeyVariable} in the environment.`);
 }
-function reportedChanges(check: FreezeCheck): boolean {
+function printedFreezeChanges(check: FreezeCheck): boolean {
   if (!check.frozen || check.changes.length === 0) {
     return false;
   }
@@ -106,7 +106,7 @@ function reportedChanges(check: FreezeCheck): boolean {
 let frozenAtStart = false;
 if (set === "test") {
   const check = await verifyFreeze(defaultFreezeOptions());
-  if (reportedChanges(check)) {
+  if (printedFreezeChanges(check)) {
     fail("Refusing to run the frozen test set: freeze again (and re-record) first.");
   }
   frozenAtStart = check.frozen;
@@ -216,7 +216,10 @@ try {
   if (results === undefined) {
     throw new Error("No stack to record results in");
   }
-  if (frozenAtStart && reportedChanges(await verifyFreezeInFreshProcess(defaultFreezeOptions()))) {
+  if (
+    frozenAtStart &&
+    printedFreezeChanges(await verifyFreezeInFreshProcess(defaultFreezeOptions()))
+  ) {
     console.error(
       "Refusing to run the frozen test set: it, the prompt or the tool definitions changed while the stacks were built, so the image may not be what was frozen. Freeze again (and re-record) first.",
     );

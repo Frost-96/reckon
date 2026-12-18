@@ -108,7 +108,7 @@ test.each([
   expect(check).toMatchObject({ frozen: true, changes: expected });
 });
 
-test("checked in a fresh process, the freeze sees the prompt, the tool definitions and the test set as they are now on disk, not as this process loaded them", async () => {
+test("verified in a separate process, the freeze reports nothing frozen, nothing changed, or each change to the prompt, the tool definitions and the test set", async () => {
   const paths = { recordPath: options.recordPath, testSetDirectory: options.testSetDirectory };
   expect(await verifyFreezeInFreshProcess(paths)).toEqual({ frozen: false });
 
