@@ -125,6 +125,7 @@ export function runRecordOf(
         ? null
         : { turn: result.voided.turn, modelCall: result.voided.modelCall },
     triggered: unfired.length === 0 && missed.length === 0 && !changesLate,
+    unplannedTakeovers: result.unplannedTakeovers,
     outcome: { expected: result.outcome.expected, actual: result.outcome.actual },
     businessCorrect: writesClean && (handedOff ? handoff?.consistent === true : asserted),
     duplicateWrites: writes.duplicateWrites,
@@ -159,6 +160,11 @@ export function runRecordOf(
     durationMs,
     replanning: result.turnReruns.map((rerun) => rerun.replanning),
     problems: [
+      ...(result.unplannedTakeovers === 0
+        ? []
+        : [
+            `${result.unplannedTakeovers} lease ${result.unplannedTakeovers === 1 ? "expiry" : "expiries"} that no planned fault accounts for`,
+          ]),
       ...unfired.map((fault) => `${fault.faultPoint} did not fire`),
       ...missed.map((fault) => `the business fault ${fault.mode} was never hit`),
       ...(changesLate ? ["the business changed after the takeover, not during the fault"] : []),
@@ -177,6 +183,7 @@ function failedRun(run: PlannedRun, error: unknown, durationMs: number): RunReco
     demo: false,
     voided: null,
     triggered: false,
+    unplannedTakeovers: 0,
     outcome: { expected: run.scenario.expected.outcome, actual: null },
     businessCorrect: false,
     duplicateWrites: 0,

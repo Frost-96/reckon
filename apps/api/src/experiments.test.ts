@@ -36,6 +36,7 @@ function run(overrides: Partial<RunRecord> = {}): RunRecord {
     demo: false,
     voided: null,
     triggered: true,
+    unplannedTakeovers: 0,
     outcome: { expected: "auto_completed", actual: "auto_completed" },
     businessCorrect: true,
     duplicateWrites: 0,

@@ -52,6 +52,7 @@ function cellRow(cell: CellSummary): (string | number)[] {
     cell.runs,
     cell.voided,
     cell.notTriggered,
+    cell.unplannedTakeovers,
     cell.runErrors,
     rate(cell.businessCorrect),
     rate(cell.autoCompleted.shouldComplete),
@@ -79,7 +80,7 @@ export function resultTable(exported: ExperimentExport): string {
   const { experiment, cells, comparisons, failures } = exported;
   const sections = [
     `# ${experiment.name}`,
-    `Experiment ${experiment.id}, ${experiment.createdAt.toISOString()}. Rates are share (count, Wilson 95% interval); times are median / P90 in ms; counts are mean (total). Voided, not-triggered and errored runs are counted apart and left out of every rate.`,
+    `Experiment ${experiment.id}, ${experiment.createdAt.toISOString()}. Rates are share (count, Wilson 95% interval); times are median / P90 in ms; counts are mean (total). Voided, not-triggered and errored runs, and runs with an unplanned takeover, are counted apart and left out of every rate; a run counts under one of them only.`,
     "## Result table",
     table(
       [
@@ -90,6 +91,7 @@ export function resultTable(exported: ExperimentExport): string {
         "runs",
         "voided",
         "not triggered",
+        "unplanned takeovers",
         "run errors",
         "business result correct",
         "auto-completed (should complete)",

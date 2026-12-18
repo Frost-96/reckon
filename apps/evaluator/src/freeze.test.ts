@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createAftersalesPackage } from "@reckon/aftersales";
-import type { BusinessPackage } from "@reckon/kernel";
+import { type BusinessPackage, pinnedModel } from "@reckon/kernel";
 import { afterEach, beforeEach, expect, test } from "vitest";
 import {
   defaultFreezeOptions,
@@ -13,6 +13,7 @@ import {
   type ScenarioFile,
   verifyFreeze,
   verifyFreezeBeforeRun,
+  verifyFreezeInFreshProcess,
 } from "./index.ts";
 
 const aftersales = createAftersalesPackage({ businessServiceUrl: "http://business.invalid" });
@@ -105,6 +106,31 @@ test.each([
   const check = await verifyFreeze({ ...options, ...change() });
 
   expect(check).toMatchObject({ frozen: true, changes: expected });
+});
+
+test("checked in a fresh process, the freeze sees the prompt, the tool definitions and the test set as they are now on disk, not as this process loaded them", async () => {
+  const paths = { recordPath: options.recordPath, testSetDirectory: options.testSetDirectory };
+  expect(await verifyFreezeInFreshProcess(paths)).toEqual({ frozen: false });
+
+  const record = await freezeTestSet({ ...options, model: pinnedModel });
+  expect(await verifyFreezeInFreshProcess(paths)).toEqual({ frozen: true, record, changes: [] });
+
+  await writeFile(
+    options.recordPath,
+    JSON.stringify({ ...record, systemPrompt: "0".repeat(64), toolDefinitions: "f".repeat(64) }),
+  );
+  await writeFile(
+    join(options.testSetDirectory, `${first.name}.json`),
+    JSON.stringify({ ...first, description: "改过的场景" }),
+  );
+  expect(await verifyFreezeInFreshProcess(paths)).toMatchObject({
+    frozen: true,
+    changes: [
+      { what: "systemPrompt" },
+      { what: "toolDefinitions" },
+      { what: "scenario", name: first.name, change: "changed" },
+    ],
+  });
 });
 
 test("editing, adding or removing a test scenario after the freeze is reported by name; reformatting it is not", async () => {

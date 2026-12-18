@@ -33,6 +33,7 @@ function record(overrides: Partial<RunRecord> = {}): RunRecord {
     demo: false,
     voided: null,
     triggered: true,
+    unplannedTakeovers: 0,
     outcome: { expected: "auto_completed", actual: "auto_completed" },
     businessCorrect: true,
     duplicateWrites: 0,
@@ -356,6 +357,19 @@ describe("hypothesis tests", () => {
     );
   });
 
+  test("a run with an unplanned takeover leaves the test, and its pair goes with it", async () => {
+    const { comparisons } = await exported([
+      real("call_checkpoint", "s1", 1, true),
+      real("turn_rerun", "s1", 1, false),
+      { ...real("call_checkpoint", "s2", 1, true), unplannedTakeovers: 1 },
+      real("turn_rerun", "s2", 1, false),
+    ]);
+
+    expect(comparisons).toContainEqual(
+      expect.objectContaining({ metric: "businessCorrect", pairs: 1, onlyFirst: 1 }),
+    );
+  });
+
   test("replayed runs are never tested", async () => {
     const { comparisons } = await exported([
       record({ scenario: "s1" }),
@@ -387,4 +401,64 @@ test("a run the evaluator could not finish is listed as a run error and left out
 
   expect(cells[0]).toMatchObject({ runs: 1, notTriggered: 0, runErrors: 1 });
   expect(failures).toMatchObject([{ runId: broken.runId, categories: ["run_error"] }]);
+});
+
+describe("unplanned takeovers", () => {
+  test("a run with a lease expiry no planned fault accounts for is counted apart and left out of every rate and timing", async () => {
+    const taken = record({
+      condition: "no_fault",
+      recoveries: [],
+      unplannedTakeovers: 1,
+      businessCorrect: false,
+      durationMs: 60_000,
+    });
+
+    const { cells, failures } = await exported([
+      record({ condition: "no_fault", recoveries: [] }),
+      taken,
+    ]);
+
+    expect(cells[0]).toMatchObject({
+      runs: 1,
+      unplannedTakeovers: 1,
+      notTriggered: 0,
+      runErrors: 0,
+      businessCorrect: { successes: 1, trials: 1 },
+      duration: { count: 1, median: 12_000 },
+    });
+    expect(failures).toEqual([
+      expect.objectContaining({ runId: taken.runId, categories: ["unplanned_takeover"] }),
+    ]);
+  });
+
+  test("a run both taken over unplanned and whose fault never fired falls under the unplanned takeover only, and a run error outranks both", async () => {
+    const both = record({ triggered: false, recoveries: [], unplannedTakeovers: 2 });
+    const broken = record({
+      runError: "the conversation timed out",
+      triggered: false,
+      unplannedTakeovers: 1,
+    });
+
+    const { cells, failures } = await exported([both, broken]);
+
+    expect(cells[0]).toMatchObject({
+      runs: 0,
+      unplannedTakeovers: 1,
+      notTriggered: 0,
+      runErrors: 1,
+    });
+    expect(failures).toEqual([
+      expect.objectContaining({ runId: both.runId, categories: ["unplanned_takeover"] }),
+      expect.objectContaining({ runId: broken.runId, categories: ["run_error"] }),
+    ]);
+  });
+
+  test("a recorded run must say how many unplanned takeovers it had", async () => {
+    const { unplannedTakeovers: _, ...legacy } = record();
+    const { id } = await createExperiment(database.db, { name: "legacy", settings: {} });
+
+    await expect(recordExperimentRun(database.db, id, legacy as RunRecord)).rejects.toThrow(
+      /unplannedTakeovers/,
+    );
+  });
 });

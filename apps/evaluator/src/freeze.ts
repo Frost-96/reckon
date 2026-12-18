@@ -1,5 +1,8 @@
+import { execFile } from "node:child_process";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { promisify } from "node:util";
 import { createAftersalesPackage } from "@reckon/aftersales";
 import { type BusinessPackage, modelToolDefinitions, pinnedModel } from "@reckon/kernel";
 import { canonicalHash } from "@reckon/shared";
@@ -21,13 +24,31 @@ export const freezeRecordSchema = z
 
 export type FreezeRecord = z.output<typeof freezeRecordSchema>;
 
-export type FreezeChange =
-  | { what: (typeof frozenAsAWhole)[number] }
-  | { what: "scenario"; name: string; change: "changed" | "added" | "removed" };
+const freezeChangeSchema = z.union([
+  z.object({ what: z.enum(frozenAsAWhole) }).strict(),
+  z
+    .object({
+      what: z.literal("scenario"),
+      name: z.string(),
+      change: z.enum(["changed", "added", "removed"]),
+    })
+    .strict(),
+]);
 
-export type FreezeCheck =
-  | { frozen: false }
-  | { frozen: true; record: FreezeRecord; changes: FreezeChange[] };
+export type FreezeChange = z.output<typeof freezeChangeSchema>;
+
+const freezeCheckSchema = z.discriminatedUnion("frozen", [
+  z.object({ frozen: z.literal(false) }).strict(),
+  z
+    .object({
+      frozen: z.literal(true),
+      record: freezeRecordSchema,
+      changes: z.array(freezeChangeSchema),
+    })
+    .strict(),
+]);
+
+export type FreezeCheck = z.output<typeof freezeCheckSchema>;
 
 export interface FreezeOptions {
   recordPath: string;
@@ -116,6 +137,24 @@ export async function verifyFreeze(options: FreezeOptions): Promise<FreezeCheck>
     return { frozen: false };
   }
   return { frozen: true, record, changes: compare(record, await currentRecord(options)) };
+}
+
+export type FreezePaths = Pick<FreezeOptions, "recordPath" | "testSetDirectory">;
+
+const checkFromSource = `
+import { defaultFreezeOptions, verifyFreeze } from ${JSON.stringify(pathToFileURL(import.meta.filename).href)};
+const paths = JSON.parse(process.argv[1]);
+process.stdout.write(JSON.stringify(await verifyFreeze({ ...defaultFreezeOptions(), ...paths })));
+`;
+
+export async function verifyFreezeInFreshProcess(paths: FreezePaths): Promise<FreezeCheck> {
+  const { stdout } = await promisify(execFile)(process.execPath, [
+    "--input-type=module",
+    "--eval",
+    checkFromSource,
+    JSON.stringify({ recordPath: paths.recordPath, testSetDirectory: paths.testSetDirectory }),
+  ]);
+  return freezeCheckSchema.parse(JSON.parse(stdout));
 }
 
 export async function verifyFreezeBeforeRun(

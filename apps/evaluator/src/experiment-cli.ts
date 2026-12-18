@@ -20,7 +20,13 @@ import {
   missingRecordings,
   runExperiment,
 } from "./experiment-runner.ts";
-import { defaultFreezeOptions, describeFreezeChange, verifyFreeze } from "./freeze.ts";
+import {
+  defaultFreezeOptions,
+  describeFreezeChange,
+  type FreezeCheck,
+  verifyFreeze,
+  verifyFreezeInFreshProcess,
+} from "./freeze.ts";
 import { resultTable } from "./result-table.ts";
 import { connectToStack, type StackConnection } from "./stack-environment.ts";
 
@@ -87,14 +93,23 @@ const shuffleSeed =
 if (model === "real" && !process.env[apiKeyVariable]) {
   fail(`--model real needs ${apiKeyVariable} in the environment.`);
 }
+function reportedChanges(check: FreezeCheck): boolean {
+  if (!check.frozen || check.changes.length === 0) {
+    return false;
+  }
+  for (const change of check.changes) {
+    console.error(`Changed since the freeze: ${describeFreezeChange(change)}`);
+  }
+  return true;
+}
+
+let frozenAtStart = false;
 if (set === "test") {
   const check = await verifyFreeze(defaultFreezeOptions());
-  if (check.frozen && check.changes.length > 0) {
-    for (const change of check.changes) {
-      console.error(`Changed since the freeze: ${describeFreezeChange(change)}`);
-    }
+  if (reportedChanges(check)) {
     fail("Refusing to run the frozen test set: freeze again (and re-record) first.");
   }
+  frozenAtStart = check.frozen;
 }
 
 const plan = planExperiment(await loadExperimentScenarios(set), {
@@ -156,14 +171,16 @@ async function tearDown(stack: Stack): Promise<void> {
   );
 }
 
-const keptRunning = (stack: Stack) => stack === stacks[0] && !values.down;
+let refused = false;
+const removingEverything = () => values.down || refused;
+const keptRunning = (stack: Stack) => stack === stacks[0] && !removingEverything();
 let tornDown: Promise<void> | undefined;
 function tearDownAll(): Promise<void> {
   tornDown ??= (async () => {
     for (const stack of stacks.filter((candidate) => !keptRunning(candidate))) {
       await tearDown(stack);
     }
-    if (values.down && process.env.APP_IMAGE_TAG === undefined) {
+    if (removingEverything() && process.env.APP_IMAGE_TAG === undefined) {
       await runCommand("docker", ["image", "rm", `reckon-app:${imageTag}`], process.env).catch(
         (error: unknown) => console.error(error),
       );
@@ -199,55 +216,67 @@ try {
   if (results === undefined) {
     throw new Error("No stack to record results in");
   }
-  const { experimentId } = await runExperiment({
-    name,
-    settings: {
-      set,
-      model,
-      repetitions,
-      stacks: stacks.map((stack) => stack.project),
-      conditions: conditions ?? "all",
-      arms: chosenArms ?? "all",
-      scenarios: values.scenario ?? "all",
-      shuffleSeed: shuffleSeed ?? null,
-      imageTag,
-    },
-    plan,
-    environments,
-    resultsDb: results.environment.executionDb,
-    recordingOf: committedRecordingOf,
-    onRun: ({ index, total, environment, run, record }) => {
-      const failures = failureCategoriesOf(record);
-      const verdict =
-        record.voided !== null
-          ? "VOIDED"
-          : failures.length === 0
-            ? "ok"
-            : `FAIL ${failures.join(", ")}${record.runError === null ? "" : `: ${record.runError}`}`;
-      console.log(
-        `[${index + 1}/${total}] ${environment}: ${run.condition} ${run.arm} ${run.businessMode.idempotency}/${run.businessMode.feeCheck ? "fee-on" : "fee-off"} ${run.scenario.name} #${run.repetition} ${verdict} (${(record.durationMs / 1000).toFixed(1)} s)`,
-      );
-    },
-  });
-  const exported = await exportExperiment(results.environment.executionDb, experimentId);
-  if (exported === undefined) {
-    throw new Error(`Experiment ${experimentId} was recorded but cannot be exported`);
-  }
-  const out = resolve(values.out);
-  await mkdir(out, { recursive: true });
-  const table = resultTable(exported);
-  await writeFile(join(out, `${experimentId}.json`), `${JSON.stringify(exported, null, 2)}\n`);
-  await writeFile(join(out, `${experimentId}.md`), table);
-  console.log(`\n${table}`);
-  console.log(`Wrote ${join(out, `${experimentId}.md`)} and ${join(out, `${experimentId}.json`)}`);
-  const [primary] = stacks;
-  if (primary !== undefined && keptRunning(primary)) {
-    console.log(
-      `Results served at http://localhost:${primary.env.API_PORT}/experiments/${experimentId}\n` +
-        `Tear down with: docker compose -p ${primary.project} --profile experiment down -v && docker image rm reckon-app:${imageTag}`,
+  if (frozenAtStart && reportedChanges(await verifyFreezeInFreshProcess(defaultFreezeOptions()))) {
+    console.error(
+      "Refusing to run the frozen test set: it, the prompt or the tool definitions changed while the stacks were built, so the image may not be what was frozen. Freeze again (and re-record) first.",
     );
+    refused = true;
+  } else {
+    const { experimentId } = await runExperiment({
+      name,
+      settings: {
+        set,
+        model,
+        repetitions,
+        stacks: stacks.map((stack) => stack.project),
+        conditions: conditions ?? "all",
+        arms: chosenArms ?? "all",
+        scenarios: values.scenario ?? "all",
+        shuffleSeed: shuffleSeed ?? null,
+        imageTag,
+      },
+      plan,
+      environments,
+      resultsDb: results.environment.executionDb,
+      recordingOf: committedRecordingOf,
+      onRun: ({ index, total, environment, run, record }) => {
+        const failures = failureCategoriesOf(record);
+        const verdict =
+          record.voided !== null
+            ? "VOIDED"
+            : failures.length === 0
+              ? "ok"
+              : `FAIL ${failures.join(", ")}${record.runError === null ? "" : `: ${record.runError}`}`;
+        console.log(
+          `[${index + 1}/${total}] ${environment}: ${run.condition} ${run.arm} ${run.businessMode.idempotency}/${run.businessMode.feeCheck ? "fee-on" : "fee-off"} ${run.scenario.name} #${run.repetition} ${verdict} (${(record.durationMs / 1000).toFixed(1)} s)`,
+        );
+      },
+    });
+    const exported = await exportExperiment(results.environment.executionDb, experimentId);
+    if (exported === undefined) {
+      throw new Error(`Experiment ${experimentId} was recorded but cannot be exported`);
+    }
+    const out = resolve(values.out);
+    await mkdir(out, { recursive: true });
+    const table = resultTable(exported);
+    await writeFile(join(out, `${experimentId}.json`), `${JSON.stringify(exported, null, 2)}\n`);
+    await writeFile(join(out, `${experimentId}.md`), table);
+    console.log(`\n${table}`);
+    console.log(
+      `Wrote ${join(out, `${experimentId}.md`)} and ${join(out, `${experimentId}.json`)}`,
+    );
+    const [primary] = stacks;
+    if (primary !== undefined && keptRunning(primary)) {
+      console.log(
+        `Results served at http://localhost:${primary.env.API_PORT}/experiments/${experimentId}\n` +
+          `Tear down with: docker compose -p ${primary.project} --profile experiment down -v && docker image rm reckon-app:${imageTag}`,
+      );
+    }
   }
 } finally {
   await Promise.all(connections.map((connection) => connection.close()));
   await tearDownAll();
+}
+if (refused) {
+  process.exit(1);
 }

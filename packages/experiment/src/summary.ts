@@ -34,6 +34,7 @@ export interface CellSummary {
   runs: number;
   voided: number;
   notTriggered: number;
+  unplannedTakeovers: number;
   runErrors: number;
   businessCorrect: RateInterval | null;
   autoCompleted: {
@@ -63,6 +64,7 @@ export interface CellSummary {
 
 const failureCategories = [
   "run_error",
+  "unplanned_takeover",
   "fault_not_triggered",
   "duplicate_write",
   "wrong_write",
@@ -159,14 +161,16 @@ function summarizeCell(
   const voided = all.filter((run) => run.voided !== null);
   const valid = all.filter((run) => run.voided === null);
   const finished = valid.filter((run) => run.runError === null);
-  const runs = finished.filter((run) => run.triggered);
+  const plannedOnly = finished.filter((run) => run.unplannedTakeovers === 0);
+  const runs = plannedOnly.filter((run) => run.triggered);
   const reruns = runs.flatMap((run) =>
     run.replanning.filter((kind) => kind === "kept" || kind === "deviated"),
   );
   return {
     runs: runs.length,
     voided: voided.length,
-    notTriggered: finished.length - runs.length,
+    notTriggered: plannedOnly.length - runs.length,
+    unplannedTakeovers: finished.length - plannedOnly.length,
     runErrors: valid.length - finished.length,
     businessCorrect: rateOf(runs, (run) => run.businessCorrect),
     autoCompleted: {
@@ -219,6 +223,9 @@ function groupBy<K>(runs: readonly RunRecord[], keyOf: (run: RunRecord) => K) {
 export function failureCategoriesOf(run: RunRecord): FailureCategory[] {
   if (run.runError !== null) {
     return ["run_error"];
+  }
+  if (run.unplannedTakeovers > 0) {
+    return ["unplanned_takeover"];
   }
   if (!run.triggered) {
     return ["fault_not_triggered"];
@@ -319,7 +326,9 @@ export function summarizeExperiment(records: readonly RunRecord[]): ExperimentSu
     model,
   })).map(({ key, runs }) => ({ ...key, ...summarizeCell(runs) }));
   const valid = experimental.filter((run) => run.voided === null);
-  const counted = valid.filter((run) => run.runError === null && run.triggered);
+  const counted = valid.filter(
+    (run) => run.runError === null && run.unplannedTakeovers === 0 && run.triggered,
+  );
   return {
     cells,
     comparisons: compare(counted),
