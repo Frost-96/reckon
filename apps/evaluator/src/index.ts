@@ -70,8 +70,6 @@ export {
   type BusinessAssertion,
   InvalidScenarioError,
   loadScenario,
-  type OutcomeCategory,
-  outcomeCategories,
   parseScenario,
   type Scenario,
   scenarioSchema,

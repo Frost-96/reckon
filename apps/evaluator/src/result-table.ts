@@ -7,8 +7,12 @@ import type {
   Tally,
 } from "@reckon/experiment";
 
+function hundredths(value: number): number {
+  return Math.round(value * 100);
+}
+
 function percent(value: number): string {
-  return `${Math.round(value * 100)}%`;
+  return `${hundredths(value)}%`;
 }
 
 function rate(interval: RateInterval | null): string {
@@ -16,7 +20,7 @@ function rate(interval: RateInterval | null): string {
     return "–";
   }
   const { rate: share, successes, trials, lower, upper } = interval;
-  return `${percent(share)} (${successes}/${trials}, ${Math.round(lower * 100)}–${percent(upper)})`;
+  return `${percent(share)} (${successes}/${trials}, ${hundredths(lower)}–${percent(upper)})`;
 }
 
 function ms(value: Spread | null): string {

@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { businessChangeSchema } from "@reckon/business-mock/business-changes";
 import { aftersalesStatuses, orderStatuses } from "@reckon/business-mock/schema";
-import { type OutcomeCategory, outcomeCategories } from "@reckon/experiment";
+import { outcomeCategories } from "@reckon/experiment";
 import { scriptedTurnsSchema } from "@reckon/kernel";
 import { z } from "zod";
 
@@ -61,8 +61,6 @@ const simulatedUser = z
     confirmationReply: z.string().min(1).default("确认"),
   })
   .strict();
-
-export { type OutcomeCategory, outcomeCategories };
 
 const aftersalesAssertion = z
   .object({

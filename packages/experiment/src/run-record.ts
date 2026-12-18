@@ -1,3 +1,4 @@
+import { idempotencyModes } from "@reckon/business-mock/schema";
 import { arms, replanningKinds } from "@reckon/kernel";
 import { z } from "zod";
 
@@ -27,21 +28,21 @@ export const runModelKinds = ["scripted", "replay", "real"] as const;
 export type RunModelKind = (typeof runModelKinds)[number];
 
 const count = z.int().nonnegative();
-const ms = z.number().nonnegative().nullable();
+const milliseconds = z.number().nonnegative().nullable();
 
-export const businessModeSchema = z
-  .object({ idempotency: z.string().min(1), feeCheck: z.boolean() })
+const businessModeSchema = z
+  .object({ idempotency: z.enum(idempotencyModes), feeCheck: z.boolean() })
   .strict();
 export type BusinessMode = z.output<typeof businessModeSchema>;
 
-export const recoveryRecordSchema = z
+const recoveryRecordSchema = z
   .object({
     faultPoint: z.string().min(1),
-    detectionMs: ms,
-    claimMs: ms,
-    rebuildMs: ms,
-    resumeMs: ms,
-    containerRestartMs: ms,
+    detectionMs: milliseconds,
+    claimMs: milliseconds,
+    rebuildMs: milliseconds,
+    resumeMs: milliseconds,
+    containerRestartMs: milliseconds,
     modelCallsBefore: count.nullable(),
   })
   .strict();

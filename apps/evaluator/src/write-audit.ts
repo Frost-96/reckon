@@ -87,7 +87,7 @@ function auditLine(
 export async function auditWrites(
   db: NodePgDatabase,
   expected: readonly BusinessAssertion[],
-  othersIds: ReadonlySet<string>,
+  othersAftersalesIds: ReadonlySet<string>,
   intents: readonly WriteIntent[],
 ): Promise<WriteAudit> {
   const records = await aftersalesOf(db);
@@ -100,7 +100,7 @@ export async function auditWrites(
   let duplicateWrites = 0;
   let wrongWrites = 0;
   for (const onLine of lines.values()) {
-    const own = onLine.filter((record) => !othersIds.has(record.id));
+    const own = onLine.filter((record) => !othersAftersalesIds.has(record.id));
     const others = onLine.length - own.length;
     const assertion = expected.find(
       (candidate) =>

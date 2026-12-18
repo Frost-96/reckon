@@ -5,6 +5,7 @@ import { parseArgs } from "node:util";
 import {
   exportExperiment,
   type FaultCondition,
+  failureCategoriesOf,
   faultConditions,
   runModelKinds,
 } from "@reckon/experiment";
@@ -216,16 +217,13 @@ try {
     resultsDb: results.environment.executionDb,
     recordingOf: committedRecordingOf,
     onRun: ({ index, total, environment, run, record }) => {
+      const failures = failureCategoriesOf(record);
       const verdict =
-        record.runError !== null
-          ? `ERROR ${record.runError}`
-          : record.voided !== null
-            ? "VOIDED"
-            : !record.triggered
-              ? "NOT TRIGGERED"
-              : record.businessCorrect && record.outcome.actual === record.outcome.expected
-                ? "ok"
-                : `FAIL ${record.outcome.actual ?? "unfinished"}`;
+        record.voided !== null
+          ? "VOIDED"
+          : failures.length === 0
+            ? "ok"
+            : `FAIL ${failures.join(", ")}${record.runError === null ? "" : `: ${record.runError}`}`;
       console.log(
         `[${index + 1}/${total}] ${environment}: ${run.condition} ${run.arm} ${run.businessMode.idempotency}/${run.businessMode.feeCheck ? "fee-on" : "fee-off"} ${run.scenario.name} #${run.repetition} ${verdict} (${(record.durationMs / 1000).toFixed(1)} s)`,
       );

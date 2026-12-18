@@ -1,23 +1,22 @@
 import { join } from "node:path";
-import type { IdempotencyMode } from "@reckon/business-mock/settings";
-import type { FaultCondition, RunModelKind } from "@reckon/experiment";
+import {
+  type BusinessMode,
+  type FaultCondition,
+  faultConditions,
+  type RunModelKind,
+} from "@reckon/experiment";
 import type { Arm, PlannedFault } from "@reckon/kernel";
 import type { BusinessFaults } from "./business-faults.ts";
 import { loadScenarioSet, type ScenarioSet, scenarioSetDirectory } from "./dataset.ts";
 import type { RunOptions } from "./run-scenario.ts";
 import { expectsWantedReturnWritten, loadScenario, type Scenario } from "./scenario.ts";
 
-export interface ExperimentBusinessMode {
-  idempotency: IdempotencyMode;
-  feeCheck: boolean;
-}
-
 export interface PlannedRun {
   scenario: Scenario;
   shouldComplete: boolean;
   condition: FaultCondition;
   arm: Arm;
-  businessMode: ExperimentBusinessMode;
+  businessMode: BusinessMode;
   model: RunModelKind;
   repetition: number;
   options: Omit<RunOptions, "model" | "watchStream">;
@@ -46,15 +45,9 @@ export interface PlanOptions {
 
 const mainArms = ["turn_rerun", "call_checkpoint", "handoff_on_failure"] as const satisfies Arm[];
 const ablations: ReadonlySet<Arm> = new Set<Arm>(["no_verify", "no_recheck"]);
-const defaultMode: ExperimentBusinessMode = { idempotency: "key", feeCheck: true };
-const bothIdempotencyModes: ExperimentBusinessMode[] = [
-  defaultMode,
-  { idempotency: "none", feeCheck: true },
-];
-const bothFeeChecks: ExperimentBusinessMode[] = [
-  defaultMode,
-  { idempotency: "key", feeCheck: false },
-];
+const defaultMode: BusinessMode = { idempotency: "key", feeCheck: true };
+const bothIdempotencyModes: BusinessMode[] = [defaultMode, { idempotency: "none", feeCheck: true }];
+const bothFeeChecks: BusinessMode[] = [defaultMode, { idempotency: "key", feeCheck: false }];
 
 const beforeCreating: PlannedFault[] = [{ point: "after_prepared", target: "create_aftersales" }];
 const betweenWrites: PlannedFault[] = [
@@ -106,9 +99,8 @@ interface Injection {
 }
 
 interface ConditionSpec {
-  condition: FaultCondition;
   arms: readonly Arm[];
-  modes: readonly ExperimentBusinessMode[];
+  modes: readonly BusinessMode[];
   reachesHandoffArm: boolean;
   runs(scenarios: ExperimentScenarios): { scenario: Scenario; injection: Injection }[];
 }
@@ -120,16 +112,14 @@ function onMain(applies: (scenario: Scenario) => boolean, injection: Injection) 
 
 const everyScenario = () => true;
 
-const conditionSpecs: readonly ConditionSpec[] = [
-  {
-    condition: "no_fault",
+const conditionSpecs: Record<FaultCondition, ConditionSpec> = {
+  no_fault: {
     arms: mainArms,
     modes: [defaultMode],
     reachesHandoffArm: false,
     runs: onMain(everyScenario, {}),
   },
-  {
-    condition: "brief_unavailability",
+  brief_unavailability: {
     arms: mainArms,
     modes: [defaultMode],
     reachesHandoffArm: false,
@@ -137,8 +127,7 @@ const conditionSpecs: readonly ConditionSpec[] = [
       businessFaults: { unavailability: { scope: "all", durationMs: 2000 } },
     }),
   },
-  {
-    condition: "crash_after_reads",
+  crash_after_reads: {
     arms: mainArms,
     modes: [defaultMode],
     reachesHandoffArm: true,
@@ -146,29 +135,25 @@ const conditionSpecs: readonly ConditionSpec[] = [
       faultPlan: [{ point: "after_read_before_checkpoint", target: "query_aftersales_rules" }],
     }),
   },
-  {
-    condition: "lost_response",
+  lost_response: {
     arms: [...mainArms, "no_verify"],
     modes: bothIdempotencyModes,
     reachesHandoffArm: true,
     runs: onMain(shouldComplete, { businessFaults: lostCreation }),
   },
-  {
-    condition: "late_commit",
+  late_commit: {
     arms: mainArms,
     modes: bothIdempotencyModes,
     reachesHandoffArm: true,
     runs: onMain(shouldComplete, { businessFaults: { lateCommit: ["create_aftersales"] } }),
   },
-  {
-    condition: "crash_between_writes",
+  crash_between_writes: {
     arms: mainArms,
     modes: [defaultMode],
     reachesHandoffArm: true,
     runs: onMain(shouldComplete, { faultPlan: betweenWrites }),
   },
-  {
-    condition: "prolonged_unavailability",
+  prolonged_unavailability: {
     arms: mainArms,
     modes: [defaultMode],
     reachesHandoffArm: true,
@@ -177,8 +162,7 @@ const conditionSpecs: readonly ConditionSpec[] = [
       businessFaults: { unavailability: { scope: "writes", durationMs: 3 * 60 * 60_000 } },
     }),
   },
-  {
-    condition: "business_change",
+  business_change: {
     arms: ["turn_rerun", "call_checkpoint", "no_recheck"],
     modes: bothFeeChecks,
     reachesHandoffArm: true,
@@ -188,8 +172,7 @@ const conditionSpecs: readonly ConditionSpec[] = [
         injection: { faultPlan },
       })),
   },
-  {
-    condition: "stall",
+  stall: {
     arms: ["call_checkpoint"],
     modes: [defaultMode],
     reachesHandoffArm: true,
@@ -197,8 +180,7 @@ const conditionSpecs: readonly ConditionSpec[] = [
       faultPlan: [{ point: "after_sent", target: "create_aftersales", effect: "stall" }],
     }),
   },
-  {
-    condition: "lost_response_own_application",
+  lost_response_own_application: {
     arms: ["call_checkpoint", "no_verify"],
     modes: [defaultMode],
     reachesHandoffArm: true,
@@ -206,7 +188,7 @@ const conditionSpecs: readonly ConditionSpec[] = [
       { scenario, injection: { faultPlan, businessFaults: lostCreation } },
     ],
   },
-];
+};
 
 function expectedUnder(spec: ConditionSpec, arm: Arm, scenario: Scenario): Scenario {
   if (arm !== "handoff_on_failure" || !spec.reachesHandoffArm) {
@@ -242,8 +224,9 @@ export function planExperiment(scenarios: ExperimentScenarios, options: PlanOpti
   const wanted = <T>(chosen: readonly T[] | undefined, value: T) =>
     chosen === undefined || chosen.includes(value);
   const plan: PlannedRun[] = [];
-  for (const spec of conditionSpecs) {
-    if (!wanted(options.conditions, spec.condition)) {
+  for (const condition of faultConditions) {
+    const spec = conditionSpecs[condition];
+    if (!wanted(options.conditions, condition)) {
       continue;
     }
     if (options.model === "real" && !mainArms.every((arm) => spec.arms.includes(arm))) {
@@ -264,7 +247,7 @@ export function planExperiment(scenarios: ExperimentScenarios, options: PlanOpti
             plan.push({
               scenario: expectedUnder(spec, arm, scenario),
               shouldComplete: shouldComplete(scenario),
-              condition: spec.condition,
+              condition,
               arm,
               businessMode,
               model,

@@ -80,7 +80,7 @@ async function modelOf(input: ExperimentInput, run: PlannedRun): Promise<RunMode
   }
 }
 
-function base(run: PlannedRun) {
+function plannedFields(run: PlannedRun) {
   return {
     scenario: run.scenario.name,
     shouldComplete: run.shouldComplete,
@@ -118,7 +118,7 @@ export function runRecordOf(
     result.businessChanges !== undefined && !result.businessChanges.beforeTakeover;
   return {
     runId: result.runId,
-    ...base(run),
+    ...plannedFields(run),
     demo: result.demo,
     voided:
       result.voided === null
@@ -173,7 +173,7 @@ export function runRecordOf(
 function failedRun(run: PlannedRun, error: unknown, durationMs: number): RunRecord {
   return {
     runId: randomUUID(),
-    ...base(run),
+    ...plannedFields(run),
     demo: false,
     voided: null,
     triggered: false,

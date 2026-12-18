@@ -6,6 +6,7 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
+    "@reckon/business-mock": "workspace:*",
     "@reckon/kernel": "workspace:*",
     "@reckon/shared": "workspace:*",
     "drizzle-orm": "1.0.0-rc.6",

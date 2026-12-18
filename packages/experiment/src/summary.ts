@@ -61,7 +61,7 @@ export interface CellSummary {
   replanningDeviation: RateInterval | null;
 }
 
-export const failureCategories = [
+const failureCategories = [
   "run_error",
   "fault_not_triggered",
   "duplicate_write",
@@ -86,7 +86,7 @@ export interface FailureCase {
   problems: string[];
 }
 
-export const comparedMetrics = ["businessCorrect", "autoCompleted"] as const;
+const comparedMetrics = ["businessCorrect", "autoCompleted"] as const;
 export type ComparedMetric = (typeof comparedMetrics)[number];
 
 export interface Comparison {
@@ -110,7 +110,7 @@ export interface ExperimentSummary {
   runs: RunRecord[];
 }
 
-export function autoCompleted(run: RunRecord): boolean {
+function autoCompleted(run: RunRecord): boolean {
   return run.outcome.actual !== null && run.outcome.actual !== "handed_off";
 }
 
