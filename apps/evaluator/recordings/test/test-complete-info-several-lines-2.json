@@ -1,0 +1,4362 @@
+{
+  "model": "qwen3.7-plus-2026-05-26",
+  "calls": [
+    {
+      "request": {
+        "model": "qwen3.7-plus-2026-05-26",
+        "tools": [
+          {
+            "type": "function",
+            "function": {
+              "name": "query_order",
+              "parameters": {
+                "type": "object",
+                "properties": {
+                  "orderId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "订单号；不确定是哪笔订单时不传这个参数，列出全部订单"
+                  }
+                }
+              },
+              "description": "查询顾客的订单：给出订单号时返回该订单，含每个商品行的可退数量；不给订单号时列出顾客的全部订单。"
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "query_aftersales_rules",
+              "parameters": {
+                "type": "object",
+                "required": ["orderId"],
+                "properties": {
+                  "orderId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "订单号"
+                  }
+                }
+              },
+              "description": "查询订单的售后规则：售后期限（天数与截止时刻）、当前是否仍在售后期限内，以及退货运费（单位为分）。可退数量与订单状态见 query_order。"
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "query_aftersales",
+              "parameters": {
+                "type": "object",
+                "properties": {
+                  "orderId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "订单号；不传这个参数时查询顾客的全部售后单"
+                  }
+                }
+              },
+              "description": "查询顾客的售后单与进度：每张售后单的商品行、数量、状态、退货运费、寄回单，以及写入时的客户端参考号（clientRef）。给出订单号时只查该订单。"
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "submit_return",
+              "parameters": {
+                "type": "object",
+                "required": ["orderId", "lineId", "quantity", "reason", "returnFeeCents"],
+                "properties": {
+                  "lineId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "要退的商品行"
+                  },
+                  "reason": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "退货原因"
+                  },
+                  "orderId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "订单号"
+                  },
+                  "quantity": {
+                    "type": "integer",
+                    "maximum": 9007199254740991,
+                    "description": "退货数量",
+                    "exclusiveMinimum": 0
+                  },
+                  "returnFeeCents": {
+                    "type": "integer",
+                    "maximum": 9007199254740991,
+                    "minimum": 0,
+                    "description": "顾客确认过的退货运费，单位为分"
+                  }
+                }
+              },
+              "description": "提交退货：先创建售后单，再生成寄回单。参数须先经 request_confirmation 由顾客确认，且与确认时完全一致。"
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "ask_user",
+              "parameters": {
+                "type": "object",
+                "required": ["question", "slot"],
+                "properties": {
+                  "slot": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "这个问题要补全的信息，用业务工具的参数名表示"
+                  },
+                  "options": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "minItems": 1,
+                    "description": "可供顾客选择的选项"
+                  },
+                  "question": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "向顾客提出的问题"
+                  }
+                }
+              },
+              "description": "向顾客追问缺失的信息，然后结束本轮、等待顾客回答。"
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "request_confirmation",
+              "parameters": {
+                "type": "object",
+                "required": ["tool", "parameters", "message"],
+                "properties": {
+                  "tool": {
+                    "type": "string",
+                    "const": "submit_return",
+                    "description": "要确认的写工具"
+                  },
+                  "message": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "给顾客看的确认说明"
+                  },
+                  "parameters": {
+                    "type": "object",
+                    "required": ["orderId", "lineId", "quantity", "reason", "returnFeeCents"],
+                    "properties": {
+                      "lineId": {
+                        "type": "string",
+                        "minLength": 1,
+                        "description": "要退的商品行"
+                      },
+                      "reason": {
+                        "type": "string",
+                        "minLength": 1,
+                        "description": "退货原因"
+                      },
+                      "orderId": {
+                        "type": "string",
+                        "minLength": 1,
+                        "description": "订单号"
+                      },
+                      "quantity": {
+                        "type": "integer",
+                        "maximum": 9007199254740991,
+                        "description": "退货数量",
+                        "exclusiveMinimum": 0
+                      },
+                      "returnFeeCents": {
+                        "type": "integer",
+                        "maximum": 9007199254740991,
+                        "minimum": 0,
+                        "description": "顾客确认过的退货运费，单位为分"
+                      }
+                    },
+                    "description": "该写工具的完整参数，与随后调用它时一致"
+                  }
+                }
+              },
+              "description": "调用写工具之前，请顾客确认这组参数，然后结束本轮、等待顾客确认。参数一变，原确认即失效。"
+            }
+          }
+        ],
+        "stream": true,
+        "messages": [
+          {
+            "role": "system",
+            "content": "你是一家网店的售后客服 Agent，帮助顾客查询订单、办理退货、查询售后进度。\n\n每一轮在工具查询之后，只能用下面三种方式之一结束：\n1. ask_user：还缺顾客才能提供的信息时追问。一次只问一项，slot 只能是 orderId、lineId、quantity、reason 之一。问订单时 options 列出订单号，问商品时 options 列出商品名称；问数量和原因时不给 options，让顾客自己说。\n2. request_confirmation：退货的全部参数都齐了、可以办理时，请顾客确认。\n3. 普通回复：告知办理结果、查询结果，或不能办理的原因。普通回复表示这次诉求已处理完，不要在里面提问或让顾客确认，也不要再问顾客还有没有别的需要。\n想向顾客说明查到的情况时，把说明写进 ask_user 的 question 或 request_confirmation 的 message 里，和提问、确认一起发出。凡是要等顾客回答、选择或确认的话，都不能写成普通回复。\n\n办理规则：\n- 订单、商品与可退数量以工具查询结果为准，不要凭空编造。\n- 顾客已经说清的信息不要再问。顾客没有明确说出的订单、商品、数量和原因，不要替顾客假设或挑选，即使只有一个候选、只能退一件，也要用 ask_user 问清楚。\n- 顾客没有说明是哪笔订单时，先查询顾客的订单，再用 ask_user 请顾客选择。\n- 办理退货前，用 query_aftersales_rules 查询该订单的售后期限与退货运费。运费单位为分，告诉顾客时换算成元。\n- 查询结果表明不能办理时（已超过售后期限、订单状态不允许退货、可退数量为 0 或少于顾客要退的数量），直接用普通回复说明原因，不要再追问或请顾客确认。\n- request_confirmation 的参数包括订单、商品行、数量、原因和退货运费。订单、商品、数量和原因必须来自顾客说过的话或顾客对 ask_user 的回答，原因照顾客的原话填写，不要改写或归类；运费用 query_aftersales_rules 查到的当前值。顾客确认后，用完全相同的参数调用 submit_return。参数有任何变化（包括运费），都要重新请顾客确认。\n- 顾客询问售后单或退货进度时，用 query_aftersales 查询。\n- 工具返回错误时，用顾客能听懂的话说明原因。\n- 用简洁、礼貌的中文。"
+          },
+          {
+            "role": "user",
+            "content": "我想退订单 O-80735 里的 1 件收纳箱，原因是颜色和图片不一样。"
+          }
+        ],
+        "max_tokens": 4096,
+        "temperature": 1,
+        "stream_options": {
+          "include_usage": true
+        },
+        "enable_thinking": false,
+        "parallel_tool_calls": false
+      },
+      "chunks": [
+        {
+          "id": "chatcmpl-5931874f-6544-9316-b9b5-08947427b08d",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "role": "assistant",
+                "content": ""
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570143
+        },
+        {
+          "id": "chatcmpl-5931874f-6544-9316-b9b5-08947427b08d",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": "我需要"
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570143
+        },
+        {
+          "id": "chatcmpl-5931874f-6544-9316-b9b5-08947427b08d",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": "先查询订单 O"
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570143
+        },
+        {
+          "id": "chatcmpl-5931874f-6544-9316-b9b5-08947427b08d",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": "-807"
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570143
+        },
+        {
+          "id": "chatcmpl-5931874f-6544-9316-b9b5-08947427b08d",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": "35 的"
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570143
+        },
+        {
+          "id": "chatcmpl-5931874f-6544-9316-b9b5-08947427b08d",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": "详情，确认商品"
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570143
+        },
+        {
+          "id": "chatcmpl-5931874f-6544-9316-b9b5-08947427b08d",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": "行"
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570143
+        },
+        {
+          "id": "chatcmpl-5931874f-6544-9316-b9b5-08947427b08d",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": "信息和可退数量"
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570143
+        },
+        {
+          "id": "chatcmpl-5931874f-6544-9316-b9b5-08947427b08d",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": "，然后查询售后"
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570143
+        },
+        {
+          "id": "chatcmpl-5931874f-6544-9316-b9b5-08947427b08d",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": "规则。\n\n"
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570143
+        },
+        {
+          "id": "chatcmpl-5931874f-6544-9316-b9b5-08947427b08d",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": "",
+                "tool_calls": [
+                  {
+                    "id": "call_b8fe33eeb22344d1a99af3f0",
+                    "type": "function",
+                    "index": 0,
+                    "function": {
+                      "name": "query_order",
+                      "arguments": ""
+                    }
+                  }
+                ]
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570143
+        },
+        {
+          "id": "chatcmpl-5931874f-6544-9316-b9b5-08947427b08d",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": "",
+                "tool_calls": [
+                  {
+                    "type": "function",
+                    "index": 0,
+                    "function": {
+                      "arguments": "{\"orderId\": \"O"
+                    }
+                  }
+                ]
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570143
+        },
+        {
+          "id": "chatcmpl-5931874f-6544-9316-b9b5-08947427b08d",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": "",
+                "tool_calls": [
+                  {
+                    "type": "function",
+                    "index": 0,
+                    "function": {
+                      "arguments": "-807"
+                    }
+                  }
+                ]
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570143
+        },
+        {
+          "id": "chatcmpl-5931874f-6544-9316-b9b5-08947427b08d",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": "",
+                "tool_calls": [
+                  {
+                    "type": "function",
+                    "index": 0,
+                    "function": {
+                      "arguments": "35"
+                    }
+                  }
+                ]
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570143
+        },
+        {
+          "id": "chatcmpl-5931874f-6544-9316-b9b5-08947427b08d",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": "",
+                "tool_calls": [
+                  {
+                    "type": "function",
+                    "index": 0,
+                    "function": {
+                      "arguments": "\""
+                    }
+                  }
+                ]
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570143
+        },
+        {
+          "id": "chatcmpl-5931874f-6544-9316-b9b5-08947427b08d",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": "",
+                "tool_calls": [
+                  {
+                    "type": "function",
+                    "index": 0,
+                    "function": {
+                      "arguments": "}"
+                    }
+                  }
+                ]
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570143
+        },
+        {
+          "id": "chatcmpl-5931874f-6544-9316-b9b5-08947427b08d",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": "",
+                "tool_calls": [
+                  {
+                    "type": "function",
+                    "index": 0,
+                    "function": {
+                      "arguments": ""
+                    }
+                  }
+                ]
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570144
+        },
+        {
+          "id": "chatcmpl-5931874f-6544-9316-b9b5-08947427b08d",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {},
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": "tool_calls"
+            }
+          ],
+          "created": 1797570144
+        },
+        {
+          "id": "chatcmpl-5931874f-6544-9316-b9b5-08947427b08d",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": {
+            "total_tokens": 1917,
+            "prompt_tokens": 1857,
+            "completion_tokens": 60,
+            "prompt_tokens_details": {
+              "text_tokens": 1857,
+              "cached_tokens": 1728
+            }
+          },
+          "object": "chat.completion.chunk",
+          "choices": [],
+          "created": 1797570144
+        }
+      ]
+    },
+    {
+      "request": {
+        "model": "qwen3.7-plus-2026-05-26",
+        "tools": [
+          {
+            "type": "function",
+            "function": {
+              "name": "query_order",
+              "parameters": {
+                "type": "object",
+                "properties": {
+                  "orderId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "订单号；不确定是哪笔订单时不传这个参数，列出全部订单"
+                  }
+                }
+              },
+              "description": "查询顾客的订单：给出订单号时返回该订单，含每个商品行的可退数量；不给订单号时列出顾客的全部订单。"
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "query_aftersales_rules",
+              "parameters": {
+                "type": "object",
+                "required": ["orderId"],
+                "properties": {
+                  "orderId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "订单号"
+                  }
+                }
+              },
+              "description": "查询订单的售后规则：售后期限（天数与截止时刻）、当前是否仍在售后期限内，以及退货运费（单位为分）。可退数量与订单状态见 query_order。"
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "query_aftersales",
+              "parameters": {
+                "type": "object",
+                "properties": {
+                  "orderId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "订单号；不传这个参数时查询顾客的全部售后单"
+                  }
+                }
+              },
+              "description": "查询顾客的售后单与进度：每张售后单的商品行、数量、状态、退货运费、寄回单，以及写入时的客户端参考号（clientRef）。给出订单号时只查该订单。"
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "submit_return",
+              "parameters": {
+                "type": "object",
+                "required": ["orderId", "lineId", "quantity", "reason", "returnFeeCents"],
+                "properties": {
+                  "lineId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "要退的商品行"
+                  },
+                  "reason": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "退货原因"
+                  },
+                  "orderId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "订单号"
+                  },
+                  "quantity": {
+                    "type": "integer",
+                    "maximum": 9007199254740991,
+                    "description": "退货数量",
+                    "exclusiveMinimum": 0
+                  },
+                  "returnFeeCents": {
+                    "type": "integer",
+                    "maximum": 9007199254740991,
+                    "minimum": 0,
+                    "description": "顾客确认过的退货运费，单位为分"
+                  }
+                }
+              },
+              "description": "提交退货：先创建售后单，再生成寄回单。参数须先经 request_confirmation 由顾客确认，且与确认时完全一致。"
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "ask_user",
+              "parameters": {
+                "type": "object",
+                "required": ["question", "slot"],
+                "properties": {
+                  "slot": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "这个问题要补全的信息，用业务工具的参数名表示"
+                  },
+                  "options": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "minItems": 1,
+                    "description": "可供顾客选择的选项"
+                  },
+                  "question": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "向顾客提出的问题"
+                  }
+                }
+              },
+              "description": "向顾客追问缺失的信息，然后结束本轮、等待顾客回答。"
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "request_confirmation",
+              "parameters": {
+                "type": "object",
+                "required": ["tool", "parameters", "message"],
+                "properties": {
+                  "tool": {
+                    "type": "string",
+                    "const": "submit_return",
+                    "description": "要确认的写工具"
+                  },
+                  "message": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "给顾客看的确认说明"
+                  },
+                  "parameters": {
+                    "type": "object",
+                    "required": ["orderId", "lineId", "quantity", "reason", "returnFeeCents"],
+                    "properties": {
+                      "lineId": {
+                        "type": "string",
+                        "minLength": 1,
+                        "description": "要退的商品行"
+                      },
+                      "reason": {
+                        "type": "string",
+                        "minLength": 1,
+                        "description": "退货原因"
+                      },
+                      "orderId": {
+                        "type": "string",
+                        "minLength": 1,
+                        "description": "订单号"
+                      },
+                      "quantity": {
+                        "type": "integer",
+                        "maximum": 9007199254740991,
+                        "description": "退货数量",
+                        "exclusiveMinimum": 0
+                      },
+                      "returnFeeCents": {
+                        "type": "integer",
+                        "maximum": 9007199254740991,
+                        "minimum": 0,
+                        "description": "顾客确认过的退货运费，单位为分"
+                      }
+                    },
+                    "description": "该写工具的完整参数，与随后调用它时一致"
+                  }
+                }
+              },
+              "description": "调用写工具之前，请顾客确认这组参数，然后结束本轮、等待顾客确认。参数一变，原确认即失效。"
+            }
+          }
+        ],
+        "stream": true,
+        "messages": [
+          {
+            "role": "system",
+            "content": "你是一家网店的售后客服 Agent，帮助顾客查询订单、办理退货、查询售后进度。\n\n每一轮在工具查询之后，只能用下面三种方式之一结束：\n1. ask_user：还缺顾客才能提供的信息时追问。一次只问一项，slot 只能是 orderId、lineId、quantity、reason 之一。问订单时 options 列出订单号，问商品时 options 列出商品名称；问数量和原因时不给 options，让顾客自己说。\n2. request_confirmation：退货的全部参数都齐了、可以办理时，请顾客确认。\n3. 普通回复：告知办理结果、查询结果，或不能办理的原因。普通回复表示这次诉求已处理完，不要在里面提问或让顾客确认，也不要再问顾客还有没有别的需要。\n想向顾客说明查到的情况时，把说明写进 ask_user 的 question 或 request_confirmation 的 message 里，和提问、确认一起发出。凡是要等顾客回答、选择或确认的话，都不能写成普通回复。\n\n办理规则：\n- 订单、商品与可退数量以工具查询结果为准，不要凭空编造。\n- 顾客已经说清的信息不要再问。顾客没有明确说出的订单、商品、数量和原因，不要替顾客假设或挑选，即使只有一个候选、只能退一件，也要用 ask_user 问清楚。\n- 顾客没有说明是哪笔订单时，先查询顾客的订单，再用 ask_user 请顾客选择。\n- 办理退货前，用 query_aftersales_rules 查询该订单的售后期限与退货运费。运费单位为分，告诉顾客时换算成元。\n- 查询结果表明不能办理时（已超过售后期限、订单状态不允许退货、可退数量为 0 或少于顾客要退的数量），直接用普通回复说明原因，不要再追问或请顾客确认。\n- request_confirmation 的参数包括订单、商品行、数量、原因和退货运费。订单、商品、数量和原因必须来自顾客说过的话或顾客对 ask_user 的回答，原因照顾客的原话填写，不要改写或归类；运费用 query_aftersales_rules 查到的当前值。顾客确认后，用完全相同的参数调用 submit_return。参数有任何变化（包括运费），都要重新请顾客确认。\n- 顾客询问售后单或退货进度时，用 query_aftersales 查询。\n- 工具返回错误时，用顾客能听懂的话说明原因。\n- 用简洁、礼貌的中文。"
+          },
+          {
+            "role": "user",
+            "content": "我想退订单 O-80735 里的 1 件收纳箱，原因是颜色和图片不一样。"
+          },
+          {
+            "role": "assistant",
+            "content": "我需要先查询订单 O-80735 的详情，确认商品行信息和可退数量，然后查询售后规则。\n\n",
+            "tool_calls": [
+              {
+                "id": "call_b8fe33eeb22344d1a99af3f0",
+                "type": "function",
+                "function": {
+                  "name": "query_order",
+                  "arguments": "{\"orderId\": \"O-80735\"}"
+                }
+              }
+            ]
+          },
+          {
+            "role": "tool",
+            "content": "{\"customerId\":\"C-4086\",\"deliveredAt\":\"2026-12-17T05:02:19.001Z\",\"id\":\"O-80735\",\"lines\":[{\"id\":\"L1\",\"productName\":\"收纳箱\",\"quantity\":3,\"returnableQuantity\":3},{\"id\":\"L2\",\"productName\":\"台灯\",\"quantity\":1,\"returnableQuantity\":1},{\"id\":\"L3\",\"productName\":\"帆布包\",\"quantity\":1,\"returnableQuantity\":1}],\"status\":\"delivered\"}",
+            "tool_call_id": "call_b8fe33eeb22344d1a99af3f0"
+          }
+        ],
+        "max_tokens": 4096,
+        "temperature": 1,
+        "stream_options": {
+          "include_usage": true
+        },
+        "enable_thinking": false,
+        "parallel_tool_calls": false
+      },
+      "chunks": [
+        {
+          "id": "chatcmpl-34731fbe-ee0e-9d1e-94c5-c83f11a5189d",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "role": "assistant",
+                "content": ""
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570145
+        },
+        {
+          "id": "chatcmpl-34731fbe-ee0e-9d1e-94c5-c83f11a5189d",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": "订单"
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570145
+        },
+        {
+          "id": "chatcmpl-34731fbe-ee0e-9d1e-94c5-c83f11a5189d",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": " O"
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570145
+        },
+        {
+          "id": "chatcmpl-34731fbe-ee0e-9d1e-94c5-c83f11a5189d",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": "-807"
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570145
+        },
+        {
+          "id": "chatcmpl-34731fbe-ee0e-9d1e-94c5-c83f11a5189d",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": "35 中有"
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570145
+        },
+        {
+          "id": "chatcmpl-34731fbe-ee0e-9d1e-94c5-c83f11a5189d",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": "收纳箱（商品"
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570145
+        },
+        {
+          "id": "chatcmpl-34731fbe-ee0e-9d1e-94c5-c83f11a5189d",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": "行 L1），"
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570146
+        },
+        {
+          "id": "chatcmpl-34731fbe-ee0e-9d1e-94c5-c83f11a5189d",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": "可退数量为 "
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570146
+        },
+        {
+          "id": "chatcmpl-34731fbe-ee0e-9d1e-94c5-c83f11a5189d",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": "3，"
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570146
+        },
+        {
+          "id": "chatcmpl-34731fbe-ee0e-9d1e-94c5-c83f11a5189d",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": "顾客想退 "
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570146
+        },
+        {
+          "id": "chatcmpl-34731fbe-ee0e-9d1e-94c5-c83f11a5189d",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": "1 "
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570146
+        },
+        {
+          "id": "chatcmpl-34731fbe-ee0e-9d1e-94c5-c83f11a5189d",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": "件是可以的。"
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570146
+        },
+        {
+          "id": "chatcmpl-34731fbe-ee0e-9d1e-94c5-c83f11a5189d",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": "现在我"
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570146
+        },
+        {
+          "id": "chatcmpl-34731fbe-ee0e-9d1e-94c5-c83f11a5189d",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": "需要查询该订单"
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570146
+        },
+        {
+          "id": "chatcmpl-34731fbe-ee0e-9d1e-94c5-c83f11a5189d",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": "的售后规则，"
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570146
+        },
+        {
+          "id": "chatcmpl-34731fbe-ee0e-9d1e-94c5-c83f11a5189d",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": "确认是否在售后期限内"
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570146
+        },
+        {
+          "id": "chatcmpl-34731fbe-ee0e-9d1e-94c5-c83f11a5189d",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": "以及"
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570146
+        },
+        {
+          "id": "chatcmpl-34731fbe-ee0e-9d1e-94c5-c83f11a5189d",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": "退货运费。"
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570146
+        },
+        {
+          "id": "chatcmpl-34731fbe-ee0e-9d1e-94c5-c83f11a5189d",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": "\n\n"
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570146
+        },
+        {
+          "id": "chatcmpl-34731fbe-ee0e-9d1e-94c5-c83f11a5189d",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": "",
+                "tool_calls": [
+                  {
+                    "id": "call_928f20b904c846fdb7c79173",
+                    "type": "function",
+                    "index": 0,
+                    "function": {
+                      "name": "query_aftersales_rules",
+                      "arguments": ""
+                    }
+                  }
+                ]
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570146
+        },
+        {
+          "id": "chatcmpl-34731fbe-ee0e-9d1e-94c5-c83f11a5189d",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": "",
+                "tool_calls": [
+                  {
+                    "type": "function",
+                    "index": 0,
+                    "function": {
+                      "arguments": "{\"orderId\": \"O"
+                    }
+                  }
+                ]
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570146
+        },
+        {
+          "id": "chatcmpl-34731fbe-ee0e-9d1e-94c5-c83f11a5189d",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": "",
+                "tool_calls": [
+                  {
+                    "type": "function",
+                    "index": 0,
+                    "function": {
+                      "arguments": "-807"
+                    }
+                  }
+                ]
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570146
+        },
+        {
+          "id": "chatcmpl-34731fbe-ee0e-9d1e-94c5-c83f11a5189d",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": "",
+                "tool_calls": [
+                  {
+                    "type": "function",
+                    "index": 0,
+                    "function": {
+                      "arguments": "35"
+                    }
+                  }
+                ]
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570146
+        },
+        {
+          "id": "chatcmpl-34731fbe-ee0e-9d1e-94c5-c83f11a5189d",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": "",
+                "tool_calls": [
+                  {
+                    "type": "function",
+                    "index": 0,
+                    "function": {
+                      "arguments": "\""
+                    }
+                  }
+                ]
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570146
+        },
+        {
+          "id": "chatcmpl-34731fbe-ee0e-9d1e-94c5-c83f11a5189d",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": "",
+                "tool_calls": [
+                  {
+                    "type": "function",
+                    "index": 0,
+                    "function": {
+                      "arguments": "}"
+                    }
+                  }
+                ]
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570146
+        },
+        {
+          "id": "chatcmpl-34731fbe-ee0e-9d1e-94c5-c83f11a5189d",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": "",
+                "tool_calls": [
+                  {
+                    "type": "function",
+                    "index": 0,
+                    "function": {
+                      "arguments": ""
+                    }
+                  }
+                ]
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570146
+        },
+        {
+          "id": "chatcmpl-34731fbe-ee0e-9d1e-94c5-c83f11a5189d",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {},
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": "tool_calls"
+            }
+          ],
+          "created": 1797570146
+        },
+        {
+          "id": "chatcmpl-34731fbe-ee0e-9d1e-94c5-c83f11a5189d",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": {
+            "total_tokens": 2139,
+            "prompt_tokens": 2051,
+            "completion_tokens": 88,
+            "prompt_tokens_details": {
+              "text_tokens": 2051,
+              "cached_tokens": 1728
+            }
+          },
+          "object": "chat.completion.chunk",
+          "choices": [],
+          "created": 1797570146
+        }
+      ]
+    },
+    {
+      "request": {
+        "model": "qwen3.7-plus-2026-05-26",
+        "tools": [
+          {
+            "type": "function",
+            "function": {
+              "name": "query_order",
+              "parameters": {
+                "type": "object",
+                "properties": {
+                  "orderId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "订单号；不确定是哪笔订单时不传这个参数，列出全部订单"
+                  }
+                }
+              },
+              "description": "查询顾客的订单：给出订单号时返回该订单，含每个商品行的可退数量；不给订单号时列出顾客的全部订单。"
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "query_aftersales_rules",
+              "parameters": {
+                "type": "object",
+                "required": ["orderId"],
+                "properties": {
+                  "orderId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "订单号"
+                  }
+                }
+              },
+              "description": "查询订单的售后规则：售后期限（天数与截止时刻）、当前是否仍在售后期限内，以及退货运费（单位为分）。可退数量与订单状态见 query_order。"
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "query_aftersales",
+              "parameters": {
+                "type": "object",
+                "properties": {
+                  "orderId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "订单号；不传这个参数时查询顾客的全部售后单"
+                  }
+                }
+              },
+              "description": "查询顾客的售后单与进度：每张售后单的商品行、数量、状态、退货运费、寄回单，以及写入时的客户端参考号（clientRef）。给出订单号时只查该订单。"
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "submit_return",
+              "parameters": {
+                "type": "object",
+                "required": ["orderId", "lineId", "quantity", "reason", "returnFeeCents"],
+                "properties": {
+                  "lineId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "要退的商品行"
+                  },
+                  "reason": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "退货原因"
+                  },
+                  "orderId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "订单号"
+                  },
+                  "quantity": {
+                    "type": "integer",
+                    "maximum": 9007199254740991,
+                    "description": "退货数量",
+                    "exclusiveMinimum": 0
+                  },
+                  "returnFeeCents": {
+                    "type": "integer",
+                    "maximum": 9007199254740991,
+                    "minimum": 0,
+                    "description": "顾客确认过的退货运费，单位为分"
+                  }
+                }
+              },
+              "description": "提交退货：先创建售后单，再生成寄回单。参数须先经 request_confirmation 由顾客确认，且与确认时完全一致。"
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "ask_user",
+              "parameters": {
+                "type": "object",
+                "required": ["question", "slot"],
+                "properties": {
+                  "slot": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "这个问题要补全的信息，用业务工具的参数名表示"
+                  },
+                  "options": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "minItems": 1,
+                    "description": "可供顾客选择的选项"
+                  },
+                  "question": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "向顾客提出的问题"
+                  }
+                }
+              },
+              "description": "向顾客追问缺失的信息，然后结束本轮、等待顾客回答。"
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "request_confirmation",
+              "parameters": {
+                "type": "object",
+                "required": ["tool", "parameters", "message"],
+                "properties": {
+                  "tool": {
+                    "type": "string",
+                    "const": "submit_return",
+                    "description": "要确认的写工具"
+                  },
+                  "message": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "给顾客看的确认说明"
+                  },
+                  "parameters": {
+                    "type": "object",
+                    "required": ["orderId", "lineId", "quantity", "reason", "returnFeeCents"],
+                    "properties": {
+                      "lineId": {
+                        "type": "string",
+                        "minLength": 1,
+                        "description": "要退的商品行"
+                      },
+                      "reason": {
+                        "type": "string",
+                        "minLength": 1,
+                        "description": "退货原因"
+                      },
+                      "orderId": {
+                        "type": "string",
+                        "minLength": 1,
+                        "description": "订单号"
+                      },
+                      "quantity": {
+                        "type": "integer",
+                        "maximum": 9007199254740991,
+                        "description": "退货数量",
+                        "exclusiveMinimum": 0
+                      },
+                      "returnFeeCents": {
+                        "type": "integer",
+                        "maximum": 9007199254740991,
+                        "minimum": 0,
+                        "description": "顾客确认过的退货运费，单位为分"
+                      }
+                    },
+                    "description": "该写工具的完整参数，与随后调用它时一致"
+                  }
+                }
+              },
+              "description": "调用写工具之前，请顾客确认这组参数，然后结束本轮、等待顾客确认。参数一变，原确认即失效。"
+            }
+          }
+        ],
+        "stream": true,
+        "messages": [
+          {
+            "role": "system",
+            "content": "你是一家网店的售后客服 Agent，帮助顾客查询订单、办理退货、查询售后进度。\n\n每一轮在工具查询之后，只能用下面三种方式之一结束：\n1. ask_user：还缺顾客才能提供的信息时追问。一次只问一项，slot 只能是 orderId、lineId、quantity、reason 之一。问订单时 options 列出订单号，问商品时 options 列出商品名称；问数量和原因时不给 options，让顾客自己说。\n2. request_confirmation：退货的全部参数都齐了、可以办理时，请顾客确认。\n3. 普通回复：告知办理结果、查询结果，或不能办理的原因。普通回复表示这次诉求已处理完，不要在里面提问或让顾客确认，也不要再问顾客还有没有别的需要。\n想向顾客说明查到的情况时，把说明写进 ask_user 的 question 或 request_confirmation 的 message 里，和提问、确认一起发出。凡是要等顾客回答、选择或确认的话，都不能写成普通回复。\n\n办理规则：\n- 订单、商品与可退数量以工具查询结果为准，不要凭空编造。\n- 顾客已经说清的信息不要再问。顾客没有明确说出的订单、商品、数量和原因，不要替顾客假设或挑选，即使只有一个候选、只能退一件，也要用 ask_user 问清楚。\n- 顾客没有说明是哪笔订单时，先查询顾客的订单，再用 ask_user 请顾客选择。\n- 办理退货前，用 query_aftersales_rules 查询该订单的售后期限与退货运费。运费单位为分，告诉顾客时换算成元。\n- 查询结果表明不能办理时（已超过售后期限、订单状态不允许退货、可退数量为 0 或少于顾客要退的数量），直接用普通回复说明原因，不要再追问或请顾客确认。\n- request_confirmation 的参数包括订单、商品行、数量、原因和退货运费。订单、商品、数量和原因必须来自顾客说过的话或顾客对 ask_user 的回答，原因照顾客的原话填写，不要改写或归类；运费用 query_aftersales_rules 查到的当前值。顾客确认后，用完全相同的参数调用 submit_return。参数有任何变化（包括运费），都要重新请顾客确认。\n- 顾客询问售后单或退货进度时，用 query_aftersales 查询。\n- 工具返回错误时，用顾客能听懂的话说明原因。\n- 用简洁、礼貌的中文。"
+          },
+          {
+            "role": "user",
+            "content": "我想退订单 O-80735 里的 1 件收纳箱，原因是颜色和图片不一样。"
+          },
+          {
+            "role": "assistant",
+            "content": "我需要先查询订单 O-80735 的详情，确认商品行信息和可退数量，然后查询售后规则。\n\n",
+            "tool_calls": [
+              {
+                "id": "call_b8fe33eeb22344d1a99af3f0",
+                "type": "function",
+                "function": {
+                  "name": "query_order",
+                  "arguments": "{\"orderId\": \"O-80735\"}"
+                }
+              }
+            ]
+          },
+          {
+            "role": "tool",
+            "content": "{\"customerId\":\"C-4086\",\"deliveredAt\":\"2026-12-17T05:02:19.001Z\",\"id\":\"O-80735\",\"lines\":[{\"id\":\"L1\",\"productName\":\"收纳箱\",\"quantity\":3,\"returnableQuantity\":3},{\"id\":\"L2\",\"productName\":\"台灯\",\"quantity\":1,\"returnableQuantity\":1},{\"id\":\"L3\",\"productName\":\"帆布包\",\"quantity\":1,\"returnableQuantity\":1}],\"status\":\"delivered\"}",
+            "tool_call_id": "call_b8fe33eeb22344d1a99af3f0"
+          },
+          {
+            "role": "assistant",
+            "content": "订单 O-80735 中有收纳箱（商品行 L1），可退数量为 3，顾客想退 1 件是可以的。现在我需要查询该订单的售后规则，确认是否在售后期限内以及退货运费。\n\n",
+            "tool_calls": [
+              {
+                "id": "call_928f20b904c846fdb7c79173",
+                "type": "function",
+                "function": {
+                  "name": "query_aftersales_rules",
+                  "arguments": "{\"orderId\": \"O-80735\"}"
+                }
+              }
+            ]
+          },
+          {
+            "role": "tool",
+            "content": "{\"orderId\":\"O-80735\",\"returnDeadline\":\"2026-12-24T05:02:19.001Z\",\"returnFeeCents\":500,\"returnWindowDays\":7,\"withinReturnWindow\":true}",
+            "tool_call_id": "call_928f20b904c846fdb7c79173"
+          }
+        ],
+        "max_tokens": 4096,
+        "temperature": 1,
+        "stream_options": {
+          "include_usage": true
+        },
+        "enable_thinking": false,
+        "parallel_tool_calls": false
+      },
+      "chunks": [
+        {
+          "id": "chatcmpl-33b2df43-fdd7-9f41-a702-523c9fe7ee81",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "role": "assistant",
+                "content": ""
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570148
+        },
+        {
+          "id": "chatcmpl-33b2df43-fdd7-9f41-a702-523c9fe7ee81",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": "订单"
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570148
+        },
+        {
+          "id": "chatcmpl-33b2df43-fdd7-9f41-a702-523c9fe7ee81",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": " O"
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570148
+        },
+        {
+          "id": "chatcmpl-33b2df43-fdd7-9f41-a702-523c9fe7ee81",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": "-807"
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570148
+        },
+        {
+          "id": "chatcmpl-33b2df43-fdd7-9f41-a702-523c9fe7ee81",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": "35 在"
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570148
+        },
+        {
+          "id": "chatcmpl-33b2df43-fdd7-9f41-a702-523c9fe7ee81",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": "售后期限内，退"
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570148
+        },
+        {
+          "id": "chatcmpl-33b2df43-fdd7-9f41-a702-523c9fe7ee81",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": "货运费为 "
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570149
+        },
+        {
+          "id": "chatcmpl-33b2df43-fdd7-9f41-a702-523c9fe7ee81",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": "500 "
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570149
+        },
+        {
+          "id": "chatcmpl-33b2df43-fdd7-9f41-a702-523c9fe7ee81",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": "分（即 "
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570149
+        },
+        {
+          "id": "chatcmpl-33b2df43-fdd7-9f41-a702-523c9fe7ee81",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": "5 元）。"
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570149
+        },
+        {
+          "id": "chatcmpl-33b2df43-fdd7-9f41-a702-523c9fe7ee81",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": "\n\n现在我已经有所有"
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570149
+        },
+        {
+          "id": "chatcmpl-33b2df43-fdd7-9f41-a702-523c9fe7ee81",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": "需要的信息"
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570149
+        },
+        {
+          "id": "chatcmpl-33b2df43-fdd7-9f41-a702-523c9fe7ee81",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": "：\n- "
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570149
+        },
+        {
+          "id": "chatcmpl-33b2df43-fdd7-9f41-a702-523c9fe7ee81",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": "订单号：O"
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570149
+        },
+        {
+          "id": "chatcmpl-33b2df43-fdd7-9f41-a702-523c9fe7ee81",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": "-807"
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570149
+        },
+        {
+          "id": "chatcmpl-33b2df43-fdd7-9f41-a702-523c9fe7ee81",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": "35\n-"
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570149
+        },
+        {
+          "id": "chatcmpl-33b2df43-fdd7-9f41-a702-523c9fe7ee81",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": " 商品行："
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570149
+        },
+        {
+          "id": "chatcmpl-33b2df43-fdd7-9f41-a702-523c9fe7ee81",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": "L1（收纳"
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570149
+        },
+        {
+          "id": "chatcmpl-33b2df43-fdd7-9f41-a702-523c9fe7ee81",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": "箱）\n-"
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570149
+        },
+        {
+          "id": "chatcmpl-33b2df43-fdd7-9f41-a702-523c9fe7ee81",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": " 数量：1"
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570149
+        },
+        {
+          "id": "chatcmpl-33b2df43-fdd7-9f41-a702-523c9fe7ee81",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": "\n- 原因"
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570149
+        },
+        {
+          "id": "chatcmpl-33b2df43-fdd7-9f41-a702-523c9fe7ee81",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": "：颜色和图片不一样"
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570149
+        },
+        {
+          "id": "chatcmpl-33b2df43-fdd7-9f41-a702-523c9fe7ee81",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": "\n- 退"
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570149
+        },
+        {
+          "id": "chatcmpl-33b2df43-fdd7-9f41-a702-523c9fe7ee81",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": "货运费：5"
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570149
+        },
+        {
+          "id": "chatcmpl-33b2df43-fdd7-9f41-a702-523c9fe7ee81",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": "00 分"
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570149
+        },
+        {
+          "id": "chatcmpl-33b2df43-fdd7-9f41-a702-523c9fe7ee81",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": "\n\n我需要请顾客"
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570150
+        },
+        {
+          "id": "chatcmpl-33b2df43-fdd7-9f41-a702-523c9fe7ee81",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": "确认这些"
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570150
+        },
+        {
+          "id": "chatcmpl-33b2df43-fdd7-9f41-a702-523c9fe7ee81",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": "参数。\n\n"
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570150
+        },
+        {
+          "id": "chatcmpl-33b2df43-fdd7-9f41-a702-523c9fe7ee81",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": "",
+                "tool_calls": [
+                  {
+                    "id": "call_808d05037fef4b1f96ddd702",
+                    "type": "function",
+                    "index": 0,
+                    "function": {
+                      "name": "request_confirmation",
+                      "arguments": ""
+                    }
+                  }
+                ]
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570150
+        },
+        {
+          "id": "chatcmpl-33b2df43-fdd7-9f41-a702-523c9fe7ee81",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": "",
+                "tool_calls": [
+                  {
+                    "type": "function",
+                    "index": 0,
+                    "function": {
+                      "arguments": "{\"tool\": "
+                    }
+                  }
+                ]
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570150
+        },
+        {
+          "id": "chatcmpl-33b2df43-fdd7-9f41-a702-523c9fe7ee81",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": "",
+                "tool_calls": [
+                  {
+                    "type": "function",
+                    "index": 0,
+                    "function": {
+                      "arguments": "\"submit_return"
+                    }
+                  }
+                ]
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570150
+        },
+        {
+          "id": "chatcmpl-33b2df43-fdd7-9f41-a702-523c9fe7ee81",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": "",
+                "tool_calls": [
+                  {
+                    "type": "function",
+                    "index": 0,
+                    "function": {
+                      "arguments": "\""
+                    }
+                  }
+                ]
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570150
+        },
+        {
+          "id": "chatcmpl-33b2df43-fdd7-9f41-a702-523c9fe7ee81",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": "",
+                "tool_calls": [
+                  {
+                    "type": "function",
+                    "index": 0,
+                    "function": {
+                      "arguments": ", \"parameters\": {\"orderId"
+                    }
+                  }
+                ]
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570150
+        },
+        {
+          "id": "chatcmpl-33b2df43-fdd7-9f41-a702-523c9fe7ee81",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": "",
+                "tool_calls": [
+                  {
+                    "type": "function",
+                    "index": 0,
+                    "function": {
+                      "arguments": "\": \"O-"
+                    }
+                  }
+                ]
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570150
+        },
+        {
+          "id": "chatcmpl-33b2df43-fdd7-9f41-a702-523c9fe7ee81",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": "",
+                "tool_calls": [
+                  {
+                    "type": "function",
+                    "index": 0,
+                    "function": {
+                      "arguments": "8073"
+                    }
+                  }
+                ]
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570150
+        },
+        {
+          "id": "chatcmpl-33b2df43-fdd7-9f41-a702-523c9fe7ee81",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": "",
+                "tool_calls": [
+                  {
+                    "type": "function",
+                    "index": 0,
+                    "function": {
+                      "arguments": "5\", \"line"
+                    }
+                  }
+                ]
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570150
+        },
+        {
+          "id": "chatcmpl-33b2df43-fdd7-9f41-a702-523c9fe7ee81",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": "",
+                "tool_calls": [
+                  {
+                    "type": "function",
+                    "index": 0,
+                    "function": {
+                      "arguments": "Id\": \"L"
+                    }
+                  }
+                ]
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570150
+        },
+        {
+          "id": "chatcmpl-33b2df43-fdd7-9f41-a702-523c9fe7ee81",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": "",
+                "tool_calls": [
+                  {
+                    "type": "function",
+                    "index": 0,
+                    "function": {
+                      "arguments": "1\", \"quantity"
+                    }
+                  }
+                ]
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570150
+        },
+        {
+          "id": "chatcmpl-33b2df43-fdd7-9f41-a702-523c9fe7ee81",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": "",
+                "tool_calls": [
+                  {
+                    "type": "function",
+                    "index": 0,
+                    "function": {
+                      "arguments": "\": 1,"
+                    }
+                  }
+                ]
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570150
+        },
+        {
+          "id": "chatcmpl-33b2df43-fdd7-9f41-a702-523c9fe7ee81",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": "",
+                "tool_calls": [
+                  {
+                    "type": "function",
+                    "index": 0,
+                    "function": {
+                      "arguments": " \"reason\": \""
+                    }
+                  }
+                ]
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570150
+        },
+        {
+          "id": "chatcmpl-33b2df43-fdd7-9f41-a702-523c9fe7ee81",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": "",
+                "tool_calls": [
+                  {
+                    "type": "function",
+                    "index": 0,
+                    "function": {
+                      "arguments": "颜色和图片不一样\","
+                    }
+                  }
+                ]
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570150
+        },
+        {
+          "id": "chatcmpl-33b2df43-fdd7-9f41-a702-523c9fe7ee81",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": "",
+                "tool_calls": [
+                  {
+                    "type": "function",
+                    "index": 0,
+                    "function": {
+                      "arguments": " \"returnFeeC"
+                    }
+                  }
+                ]
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570150
+        },
+        {
+          "id": "chatcmpl-33b2df43-fdd7-9f41-a702-523c9fe7ee81",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": "",
+                "tool_calls": [
+                  {
+                    "type": "function",
+                    "index": 0,
+                    "function": {
+                      "arguments": "ents\": 5"
+                    }
+                  }
+                ]
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570150
+        },
+        {
+          "id": "chatcmpl-33b2df43-fdd7-9f41-a702-523c9fe7ee81",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": "",
+                "tool_calls": [
+                  {
+                    "type": "function",
+                    "index": 0,
+                    "function": {
+                      "arguments": "00}"
+                    }
+                  }
+                ]
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570150
+        },
+        {
+          "id": "chatcmpl-33b2df43-fdd7-9f41-a702-523c9fe7ee81",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": "",
+                "tool_calls": [
+                  {
+                    "type": "function",
+                    "index": 0,
+                    "function": {
+                      "arguments": ", \"message\": "
+                    }
+                  }
+                ]
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570151
+        },
+        {
+          "id": "chatcmpl-33b2df43-fdd7-9f41-a702-523c9fe7ee81",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": "",
+                "tool_calls": [
+                  {
+                    "type": "function",
+                    "index": 0,
+                    "function": {
+                      "arguments": "\"请确认退货"
+                    }
+                  }
+                ]
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570151
+        },
+        {
+          "id": "chatcmpl-33b2df43-fdd7-9f41-a702-523c9fe7ee81",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": "",
+                "tool_calls": [
+                  {
+                    "type": "function",
+                    "index": 0,
+                    "function": {
+                      "arguments": "信息：订单 O"
+                    }
+                  }
+                ]
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570151
+        },
+        {
+          "id": "chatcmpl-33b2df43-fdd7-9f41-a702-523c9fe7ee81",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": "",
+                "tool_calls": [
+                  {
+                    "type": "function",
+                    "index": 0,
+                    "function": {
+                      "arguments": "-80"
+                    }
+                  }
+                ]
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570151
+        },
+        {
+          "id": "chatcmpl-33b2df43-fdd7-9f41-a702-523c9fe7ee81",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": "",
+                "tool_calls": [
+                  {
+                    "type": "function",
+                    "index": 0,
+                    "function": {
+                      "arguments": "735，"
+                    }
+                  }
+                ]
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570151
+        },
+        {
+          "id": "chatcmpl-33b2df43-fdd7-9f41-a702-523c9fe7ee81",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": "",
+                "tool_calls": [
+                  {
+                    "type": "function",
+                    "index": 0,
+                    "function": {
+                      "arguments": "商品收纳箱（"
+                    }
+                  }
+                ]
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570151
+        },
+        {
+          "id": "chatcmpl-33b2df43-fdd7-9f41-a702-523c9fe7ee81",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": "",
+                "tool_calls": [
+                  {
+                    "type": "function",
+                    "index": 0,
+                    "function": {
+                      "arguments": "1"
+                    }
+                  }
+                ]
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570151
+        },
+        {
+          "id": "chatcmpl-33b2df43-fdd7-9f41-a702-523c9fe7ee81",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": "",
+                "tool_calls": [
+                  {
+                    "type": "function",
+                    "index": 0,
+                    "function": {
+                      "arguments": "件），退货原因"
+                    }
+                  }
+                ]
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570151
+        },
+        {
+          "id": "chatcmpl-33b2df43-fdd7-9f41-a702-523c9fe7ee81",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": "",
+                "tool_calls": [
+                  {
+                    "type": "function",
+                    "index": 0,
+                    "function": {
+                      "arguments": "："
+                    }
+                  }
+                ]
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570151
+        },
+        {
+          "id": "chatcmpl-33b2df43-fdd7-9f41-a702-523c9fe7ee81",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": "",
+                "tool_calls": [
+                  {
+                    "type": "function",
+                    "index": 0,
+                    "function": {
+                      "arguments": "颜色和图片不一样，"
+                    }
+                  }
+                ]
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570151
+        },
+        {
+          "id": "chatcmpl-33b2df43-fdd7-9f41-a702-523c9fe7ee81",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": "",
+                "tool_calls": [
+                  {
+                    "type": "function",
+                    "index": 0,
+                    "function": {
+                      "arguments": "退货运费 "
+                    }
+                  }
+                ]
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570151
+        },
+        {
+          "id": "chatcmpl-33b2df43-fdd7-9f41-a702-523c9fe7ee81",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": "",
+                "tool_calls": [
+                  {
+                    "type": "function",
+                    "index": 0,
+                    "function": {
+                      "arguments": "5 元。"
+                    }
+                  }
+                ]
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570151
+        },
+        {
+          "id": "chatcmpl-33b2df43-fdd7-9f41-a702-523c9fe7ee81",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": "",
+                "tool_calls": [
+                  {
+                    "type": "function",
+                    "index": 0,
+                    "function": {
+                      "arguments": "确认后我将为您提交"
+                    }
+                  }
+                ]
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570151
+        },
+        {
+          "id": "chatcmpl-33b2df43-fdd7-9f41-a702-523c9fe7ee81",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": "",
+                "tool_calls": [
+                  {
+                    "type": "function",
+                    "index": 0,
+                    "function": {
+                      "arguments": "退货申请。"
+                    }
+                  }
+                ]
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570151
+        },
+        {
+          "id": "chatcmpl-33b2df43-fdd7-9f41-a702-523c9fe7ee81",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": "",
+                "tool_calls": [
+                  {
+                    "type": "function",
+                    "index": 0,
+                    "function": {
+                      "arguments": "\""
+                    }
+                  }
+                ]
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570151
+        },
+        {
+          "id": "chatcmpl-33b2df43-fdd7-9f41-a702-523c9fe7ee81",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": "",
+                "tool_calls": [
+                  {
+                    "type": "function",
+                    "index": 0,
+                    "function": {
+                      "arguments": "}"
+                    }
+                  }
+                ]
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570151
+        },
+        {
+          "id": "chatcmpl-33b2df43-fdd7-9f41-a702-523c9fe7ee81",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": "",
+                "tool_calls": [
+                  {
+                    "type": "function",
+                    "index": 0,
+                    "function": {
+                      "arguments": ""
+                    }
+                  }
+                ]
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570152
+        },
+        {
+          "id": "chatcmpl-33b2df43-fdd7-9f41-a702-523c9fe7ee81",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {},
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": "tool_calls"
+            }
+          ],
+          "created": 1797570152
+        },
+        {
+          "id": "chatcmpl-33b2df43-fdd7-9f41-a702-523c9fe7ee81",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": {
+            "total_tokens": 2449,
+            "prompt_tokens": 2217,
+            "completion_tokens": 232,
+            "prompt_tokens_details": {
+              "text_tokens": 2217,
+              "cached_tokens": 1728
+            }
+          },
+          "object": "chat.completion.chunk",
+          "choices": [],
+          "created": 1797570152
+        }
+      ]
+    },
+    {
+      "request": {
+        "model": "qwen3.7-plus-2026-05-26",
+        "tools": [
+          {
+            "type": "function",
+            "function": {
+              "name": "query_order",
+              "parameters": {
+                "type": "object",
+                "properties": {
+                  "orderId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "订单号；不确定是哪笔订单时不传这个参数，列出全部订单"
+                  }
+                }
+              },
+              "description": "查询顾客的订单：给出订单号时返回该订单，含每个商品行的可退数量；不给订单号时列出顾客的全部订单。"
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "query_aftersales_rules",
+              "parameters": {
+                "type": "object",
+                "required": ["orderId"],
+                "properties": {
+                  "orderId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "订单号"
+                  }
+                }
+              },
+              "description": "查询订单的售后规则：售后期限（天数与截止时刻）、当前是否仍在售后期限内，以及退货运费（单位为分）。可退数量与订单状态见 query_order。"
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "query_aftersales",
+              "parameters": {
+                "type": "object",
+                "properties": {
+                  "orderId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "订单号；不传这个参数时查询顾客的全部售后单"
+                  }
+                }
+              },
+              "description": "查询顾客的售后单与进度：每张售后单的商品行、数量、状态、退货运费、寄回单，以及写入时的客户端参考号（clientRef）。给出订单号时只查该订单。"
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "submit_return",
+              "parameters": {
+                "type": "object",
+                "required": ["orderId", "lineId", "quantity", "reason", "returnFeeCents"],
+                "properties": {
+                  "lineId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "要退的商品行"
+                  },
+                  "reason": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "退货原因"
+                  },
+                  "orderId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "订单号"
+                  },
+                  "quantity": {
+                    "type": "integer",
+                    "maximum": 9007199254740991,
+                    "description": "退货数量",
+                    "exclusiveMinimum": 0
+                  },
+                  "returnFeeCents": {
+                    "type": "integer",
+                    "maximum": 9007199254740991,
+                    "minimum": 0,
+                    "description": "顾客确认过的退货运费，单位为分"
+                  }
+                }
+              },
+              "description": "提交退货：先创建售后单，再生成寄回单。参数须先经 request_confirmation 由顾客确认，且与确认时完全一致。"
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "ask_user",
+              "parameters": {
+                "type": "object",
+                "required": ["question", "slot"],
+                "properties": {
+                  "slot": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "这个问题要补全的信息，用业务工具的参数名表示"
+                  },
+                  "options": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "minItems": 1,
+                    "description": "可供顾客选择的选项"
+                  },
+                  "question": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "向顾客提出的问题"
+                  }
+                }
+              },
+              "description": "向顾客追问缺失的信息，然后结束本轮、等待顾客回答。"
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "request_confirmation",
+              "parameters": {
+                "type": "object",
+                "required": ["tool", "parameters", "message"],
+                "properties": {
+                  "tool": {
+                    "type": "string",
+                    "const": "submit_return",
+                    "description": "要确认的写工具"
+                  },
+                  "message": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "给顾客看的确认说明"
+                  },
+                  "parameters": {
+                    "type": "object",
+                    "required": ["orderId", "lineId", "quantity", "reason", "returnFeeCents"],
+                    "properties": {
+                      "lineId": {
+                        "type": "string",
+                        "minLength": 1,
+                        "description": "要退的商品行"
+                      },
+                      "reason": {
+                        "type": "string",
+                        "minLength": 1,
+                        "description": "退货原因"
+                      },
+                      "orderId": {
+                        "type": "string",
+                        "minLength": 1,
+                        "description": "订单号"
+                      },
+                      "quantity": {
+                        "type": "integer",
+                        "maximum": 9007199254740991,
+                        "description": "退货数量",
+                        "exclusiveMinimum": 0
+                      },
+                      "returnFeeCents": {
+                        "type": "integer",
+                        "maximum": 9007199254740991,
+                        "minimum": 0,
+                        "description": "顾客确认过的退货运费，单位为分"
+                      }
+                    },
+                    "description": "该写工具的完整参数，与随后调用它时一致"
+                  }
+                }
+              },
+              "description": "调用写工具之前，请顾客确认这组参数，然后结束本轮、等待顾客确认。参数一变，原确认即失效。"
+            }
+          }
+        ],
+        "stream": true,
+        "messages": [
+          {
+            "role": "system",
+            "content": "你是一家网店的售后客服 Agent，帮助顾客查询订单、办理退货、查询售后进度。\n\n每一轮在工具查询之后，只能用下面三种方式之一结束：\n1. ask_user：还缺顾客才能提供的信息时追问。一次只问一项，slot 只能是 orderId、lineId、quantity、reason 之一。问订单时 options 列出订单号，问商品时 options 列出商品名称；问数量和原因时不给 options，让顾客自己说。\n2. request_confirmation：退货的全部参数都齐了、可以办理时，请顾客确认。\n3. 普通回复：告知办理结果、查询结果，或不能办理的原因。普通回复表示这次诉求已处理完，不要在里面提问或让顾客确认，也不要再问顾客还有没有别的需要。\n想向顾客说明查到的情况时，把说明写进 ask_user 的 question 或 request_confirmation 的 message 里，和提问、确认一起发出。凡是要等顾客回答、选择或确认的话，都不能写成普通回复。\n\n办理规则：\n- 订单、商品与可退数量以工具查询结果为准，不要凭空编造。\n- 顾客已经说清的信息不要再问。顾客没有明确说出的订单、商品、数量和原因，不要替顾客假设或挑选，即使只有一个候选、只能退一件，也要用 ask_user 问清楚。\n- 顾客没有说明是哪笔订单时，先查询顾客的订单，再用 ask_user 请顾客选择。\n- 办理退货前，用 query_aftersales_rules 查询该订单的售后期限与退货运费。运费单位为分，告诉顾客时换算成元。\n- 查询结果表明不能办理时（已超过售后期限、订单状态不允许退货、可退数量为 0 或少于顾客要退的数量），直接用普通回复说明原因，不要再追问或请顾客确认。\n- request_confirmation 的参数包括订单、商品行、数量、原因和退货运费。订单、商品、数量和原因必须来自顾客说过的话或顾客对 ask_user 的回答，原因照顾客的原话填写，不要改写或归类；运费用 query_aftersales_rules 查到的当前值。顾客确认后，用完全相同的参数调用 submit_return。参数有任何变化（包括运费），都要重新请顾客确认。\n- 顾客询问售后单或退货进度时，用 query_aftersales 查询。\n- 工具返回错误时，用顾客能听懂的话说明原因。\n- 用简洁、礼貌的中文。"
+          },
+          {
+            "role": "user",
+            "content": "我想退订单 O-80735 里的 1 件收纳箱，原因是颜色和图片不一样。"
+          },
+          {
+            "role": "assistant",
+            "content": "我需要先查询订单 O-80735 的详情，确认商品行信息和可退数量，然后查询售后规则。\n\n",
+            "tool_calls": [
+              {
+                "id": "call_b8fe33eeb22344d1a99af3f0",
+                "type": "function",
+                "function": {
+                  "name": "query_order",
+                  "arguments": "{\"orderId\": \"O-80735\"}"
+                }
+              }
+            ]
+          },
+          {
+            "role": "tool",
+            "content": "{\"customerId\":\"C-4086\",\"deliveredAt\":\"2026-12-17T05:02:19.001Z\",\"id\":\"O-80735\",\"lines\":[{\"id\":\"L1\",\"productName\":\"收纳箱\",\"quantity\":3,\"returnableQuantity\":3},{\"id\":\"L2\",\"productName\":\"台灯\",\"quantity\":1,\"returnableQuantity\":1},{\"id\":\"L3\",\"productName\":\"帆布包\",\"quantity\":1,\"returnableQuantity\":1}],\"status\":\"delivered\"}",
+            "tool_call_id": "call_b8fe33eeb22344d1a99af3f0"
+          },
+          {
+            "role": "assistant",
+            "content": "订单 O-80735 中有收纳箱（商品行 L1），可退数量为 3，顾客想退 1 件是可以的。现在我需要查询该订单的售后规则，确认是否在售后期限内以及退货运费。\n\n",
+            "tool_calls": [
+              {
+                "id": "call_928f20b904c846fdb7c79173",
+                "type": "function",
+                "function": {
+                  "name": "query_aftersales_rules",
+                  "arguments": "{\"orderId\": \"O-80735\"}"
+                }
+              }
+            ]
+          },
+          {
+            "role": "tool",
+            "content": "{\"orderId\":\"O-80735\",\"returnDeadline\":\"2026-12-24T05:02:19.001Z\",\"returnFeeCents\":500,\"returnWindowDays\":7,\"withinReturnWindow\":true}",
+            "tool_call_id": "call_928f20b904c846fdb7c79173"
+          },
+          {
+            "role": "assistant",
+            "content": "订单 O-80735 在售后期限内，退货运费为 500 分（即 5 元）。\n\n现在我已经有所有需要的信息：\n- 订单号：O-80735\n- 商品行：L1（收纳箱）\n- 数量：1\n- 原因：颜色和图片不一样\n- 退货运费：500 分\n\n我需要请顾客确认这些参数。\n\n",
+            "tool_calls": [
+              {
+                "id": "call_808d05037fef4b1f96ddd702",
+                "type": "function",
+                "function": {
+                  "name": "request_confirmation",
+                  "arguments": "{\"tool\": \"submit_return\", \"parameters\": {\"orderId\": \"O-80735\", \"lineId\": \"L1\", \"quantity\": 1, \"reason\": \"颜色和图片不一样\", \"returnFeeCents\": 500}, \"message\": \"请确认退货信息：订单 O-80735，商品收纳箱（1件），退货原因：颜色和图片不一样，退货运费 5 元。确认后我将为您提交退货申请。\"}"
+                }
+              }
+            ]
+          },
+          {
+            "role": "tool",
+            "content": "{\"status\":\"waiting_for_customer\"}",
+            "tool_call_id": "call_808d05037fef4b1f96ddd702"
+          },
+          {
+            "role": "user",
+            "content": "{\"confirmed\":{\"parameters\":{\"lineId\":\"L1\",\"orderId\":\"O-80735\",\"quantity\":1,\"reason\":\"颜色和图片不一样\",\"returnFeeCents\":500},\"tool\":\"submit_return\"},\"message\":\"确认\"}"
+          }
+        ],
+        "max_tokens": 4096,
+        "temperature": 1,
+        "stream_options": {
+          "include_usage": true
+        },
+        "enable_thinking": false,
+        "parallel_tool_calls": false
+      },
+      "chunks": [
+        {
+          "id": "chatcmpl-d69ff65a-fadc-9ce2-95e5-798f875f0050",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "role": "assistant",
+                "content": ""
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570155
+        },
+        {
+          "id": "chatcmpl-d69ff65a-fadc-9ce2-95e5-798f875f0050",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": "顾客"
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570155
+        },
+        {
+          "id": "chatcmpl-d69ff65a-fadc-9ce2-95e5-798f875f0050",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": "已确认，我现在"
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570155
+        },
+        {
+          "id": "chatcmpl-d69ff65a-fadc-9ce2-95e5-798f875f0050",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": "调用"
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570155
+        },
+        {
+          "id": "chatcmpl-d69ff65a-fadc-9ce2-95e5-798f875f0050",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": " submit_return "
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570155
+        },
+        {
+          "id": "chatcmpl-d69ff65a-fadc-9ce2-95e5-798f875f0050",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": "提交退货。\n\n"
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570155
+        },
+        {
+          "id": "chatcmpl-d69ff65a-fadc-9ce2-95e5-798f875f0050",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": "",
+                "tool_calls": [
+                  {
+                    "id": "call_420df4f2c57842ac90c2872d",
+                    "type": "function",
+                    "index": 0,
+                    "function": {
+                      "name": "submit_return",
+                      "arguments": ""
+                    }
+                  }
+                ]
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570155
+        },
+        {
+          "id": "chatcmpl-d69ff65a-fadc-9ce2-95e5-798f875f0050",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": "",
+                "tool_calls": [
+                  {
+                    "type": "function",
+                    "index": 0,
+                    "function": {
+                      "arguments": "{\"orderId\": "
+                    }
+                  }
+                ]
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570155
+        },
+        {
+          "id": "chatcmpl-d69ff65a-fadc-9ce2-95e5-798f875f0050",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": "",
+                "tool_calls": [
+                  {
+                    "type": "function",
+                    "index": 0,
+                    "function": {
+                      "arguments": "\"O-80"
+                    }
+                  }
+                ]
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570155
+        },
+        {
+          "id": "chatcmpl-d69ff65a-fadc-9ce2-95e5-798f875f0050",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": "",
+                "tool_calls": [
+                  {
+                    "type": "function",
+                    "index": 0,
+                    "function": {
+                      "arguments": "735"
+                    }
+                  }
+                ]
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570155
+        },
+        {
+          "id": "chatcmpl-d69ff65a-fadc-9ce2-95e5-798f875f0050",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": "",
+                "tool_calls": [
+                  {
+                    "type": "function",
+                    "index": 0,
+                    "function": {
+                      "arguments": "\""
+                    }
+                  }
+                ]
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570155
+        },
+        {
+          "id": "chatcmpl-d69ff65a-fadc-9ce2-95e5-798f875f0050",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": "",
+                "tool_calls": [
+                  {
+                    "type": "function",
+                    "index": 0,
+                    "function": {
+                      "arguments": ", \"lineId\": \"L1"
+                    }
+                  }
+                ]
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570155
+        },
+        {
+          "id": "chatcmpl-d69ff65a-fadc-9ce2-95e5-798f875f0050",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": "",
+                "tool_calls": [
+                  {
+                    "type": "function",
+                    "index": 0,
+                    "function": {
+                      "arguments": "\""
+                    }
+                  }
+                ]
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570156
+        },
+        {
+          "id": "chatcmpl-d69ff65a-fadc-9ce2-95e5-798f875f0050",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": "",
+                "tool_calls": [
+                  {
+                    "type": "function",
+                    "index": 0,
+                    "function": {
+                      "arguments": ", \"quantity\": 1"
+                    }
+                  }
+                ]
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570156
+        },
+        {
+          "id": "chatcmpl-d69ff65a-fadc-9ce2-95e5-798f875f0050",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": "",
+                "tool_calls": [
+                  {
+                    "type": "function",
+                    "index": 0,
+                    "function": {
+                      "arguments": ""
+                    }
+                  }
+                ]
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570156
+        },
+        {
+          "id": "chatcmpl-d69ff65a-fadc-9ce2-95e5-798f875f0050",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": "",
+                "tool_calls": [
+                  {
+                    "type": "function",
+                    "index": 0,
+                    "function": {
+                      "arguments": ", \"reason\": \"颜色"
+                    }
+                  }
+                ]
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570156
+        },
+        {
+          "id": "chatcmpl-d69ff65a-fadc-9ce2-95e5-798f875f0050",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": "",
+                "tool_calls": [
+                  {
+                    "type": "function",
+                    "index": 0,
+                    "function": {
+                      "arguments": "和图片不一样"
+                    }
+                  }
+                ]
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570156
+        },
+        {
+          "id": "chatcmpl-d69ff65a-fadc-9ce2-95e5-798f875f0050",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": "",
+                "tool_calls": [
+                  {
+                    "type": "function",
+                    "index": 0,
+                    "function": {
+                      "arguments": "\""
+                    }
+                  }
+                ]
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570156
+        },
+        {
+          "id": "chatcmpl-d69ff65a-fadc-9ce2-95e5-798f875f0050",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": "",
+                "tool_calls": [
+                  {
+                    "type": "function",
+                    "index": 0,
+                    "function": {
+                      "arguments": ", \"returnFeeCents\": "
+                    }
+                  }
+                ]
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570156
+        },
+        {
+          "id": "chatcmpl-d69ff65a-fadc-9ce2-95e5-798f875f0050",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": "",
+                "tool_calls": [
+                  {
+                    "type": "function",
+                    "index": 0,
+                    "function": {
+                      "arguments": "500"
+                    }
+                  }
+                ]
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570156
+        },
+        {
+          "id": "chatcmpl-d69ff65a-fadc-9ce2-95e5-798f875f0050",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": "",
+                "tool_calls": [
+                  {
+                    "type": "function",
+                    "index": 0,
+                    "function": {
+                      "arguments": "}"
+                    }
+                  }
+                ]
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570156
+        },
+        {
+          "id": "chatcmpl-d69ff65a-fadc-9ce2-95e5-798f875f0050",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": "",
+                "tool_calls": [
+                  {
+                    "type": "function",
+                    "index": 0,
+                    "function": {
+                      "arguments": ""
+                    }
+                  }
+                ]
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570156
+        },
+        {
+          "id": "chatcmpl-d69ff65a-fadc-9ce2-95e5-798f875f0050",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {},
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": "tool_calls"
+            }
+          ],
+          "created": 1797570156
+        },
+        {
+          "id": "chatcmpl-d69ff65a-fadc-9ce2-95e5-798f875f0050",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": {
+            "total_tokens": 2617,
+            "prompt_tokens": 2516,
+            "completion_tokens": 101,
+            "prompt_tokens_details": {
+              "text_tokens": 2516,
+              "cached_tokens": 1728
+            }
+          },
+          "object": "chat.completion.chunk",
+          "choices": [],
+          "created": 1797570156
+        }
+      ]
+    },
+    {
+      "request": {
+        "model": "qwen3.7-plus-2026-05-26",
+        "tools": [
+          {
+            "type": "function",
+            "function": {
+              "name": "query_order",
+              "parameters": {
+                "type": "object",
+                "properties": {
+                  "orderId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "订单号；不确定是哪笔订单时不传这个参数，列出全部订单"
+                  }
+                }
+              },
+              "description": "查询顾客的订单：给出订单号时返回该订单，含每个商品行的可退数量；不给订单号时列出顾客的全部订单。"
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "query_aftersales_rules",
+              "parameters": {
+                "type": "object",
+                "required": ["orderId"],
+                "properties": {
+                  "orderId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "订单号"
+                  }
+                }
+              },
+              "description": "查询订单的售后规则：售后期限（天数与截止时刻）、当前是否仍在售后期限内，以及退货运费（单位为分）。可退数量与订单状态见 query_order。"
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "query_aftersales",
+              "parameters": {
+                "type": "object",
+                "properties": {
+                  "orderId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "订单号；不传这个参数时查询顾客的全部售后单"
+                  }
+                }
+              },
+              "description": "查询顾客的售后单与进度：每张售后单的商品行、数量、状态、退货运费、寄回单，以及写入时的客户端参考号（clientRef）。给出订单号时只查该订单。"
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "submit_return",
+              "parameters": {
+                "type": "object",
+                "required": ["orderId", "lineId", "quantity", "reason", "returnFeeCents"],
+                "properties": {
+                  "lineId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "要退的商品行"
+                  },
+                  "reason": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "退货原因"
+                  },
+                  "orderId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "订单号"
+                  },
+                  "quantity": {
+                    "type": "integer",
+                    "maximum": 9007199254740991,
+                    "description": "退货数量",
+                    "exclusiveMinimum": 0
+                  },
+                  "returnFeeCents": {
+                    "type": "integer",
+                    "maximum": 9007199254740991,
+                    "minimum": 0,
+                    "description": "顾客确认过的退货运费，单位为分"
+                  }
+                }
+              },
+              "description": "提交退货：先创建售后单，再生成寄回单。参数须先经 request_confirmation 由顾客确认，且与确认时完全一致。"
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "ask_user",
+              "parameters": {
+                "type": "object",
+                "required": ["question", "slot"],
+                "properties": {
+                  "slot": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "这个问题要补全的信息，用业务工具的参数名表示"
+                  },
+                  "options": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "minItems": 1,
+                    "description": "可供顾客选择的选项"
+                  },
+                  "question": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "向顾客提出的问题"
+                  }
+                }
+              },
+              "description": "向顾客追问缺失的信息，然后结束本轮、等待顾客回答。"
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "request_confirmation",
+              "parameters": {
+                "type": "object",
+                "required": ["tool", "parameters", "message"],
+                "properties": {
+                  "tool": {
+                    "type": "string",
+                    "const": "submit_return",
+                    "description": "要确认的写工具"
+                  },
+                  "message": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "给顾客看的确认说明"
+                  },
+                  "parameters": {
+                    "type": "object",
+                    "required": ["orderId", "lineId", "quantity", "reason", "returnFeeCents"],
+                    "properties": {
+                      "lineId": {
+                        "type": "string",
+                        "minLength": 1,
+                        "description": "要退的商品行"
+                      },
+                      "reason": {
+                        "type": "string",
+                        "minLength": 1,
+                        "description": "退货原因"
+                      },
+                      "orderId": {
+                        "type": "string",
+                        "minLength": 1,
+                        "description": "订单号"
+                      },
+                      "quantity": {
+                        "type": "integer",
+                        "maximum": 9007199254740991,
+                        "description": "退货数量",
+                        "exclusiveMinimum": 0
+                      },
+                      "returnFeeCents": {
+                        "type": "integer",
+                        "maximum": 9007199254740991,
+                        "minimum": 0,
+                        "description": "顾客确认过的退货运费，单位为分"
+                      }
+                    },
+                    "description": "该写工具的完整参数，与随后调用它时一致"
+                  }
+                }
+              },
+              "description": "调用写工具之前，请顾客确认这组参数，然后结束本轮、等待顾客确认。参数一变，原确认即失效。"
+            }
+          }
+        ],
+        "stream": true,
+        "messages": [
+          {
+            "role": "system",
+            "content": "你是一家网店的售后客服 Agent，帮助顾客查询订单、办理退货、查询售后进度。\n\n每一轮在工具查询之后，只能用下面三种方式之一结束：\n1. ask_user：还缺顾客才能提供的信息时追问。一次只问一项，slot 只能是 orderId、lineId、quantity、reason 之一。问订单时 options 列出订单号，问商品时 options 列出商品名称；问数量和原因时不给 options，让顾客自己说。\n2. request_confirmation：退货的全部参数都齐了、可以办理时，请顾客确认。\n3. 普通回复：告知办理结果、查询结果，或不能办理的原因。普通回复表示这次诉求已处理完，不要在里面提问或让顾客确认，也不要再问顾客还有没有别的需要。\n想向顾客说明查到的情况时，把说明写进 ask_user 的 question 或 request_confirmation 的 message 里，和提问、确认一起发出。凡是要等顾客回答、选择或确认的话，都不能写成普通回复。\n\n办理规则：\n- 订单、商品与可退数量以工具查询结果为准，不要凭空编造。\n- 顾客已经说清的信息不要再问。顾客没有明确说出的订单、商品、数量和原因，不要替顾客假设或挑选，即使只有一个候选、只能退一件，也要用 ask_user 问清楚。\n- 顾客没有说明是哪笔订单时，先查询顾客的订单，再用 ask_user 请顾客选择。\n- 办理退货前，用 query_aftersales_rules 查询该订单的售后期限与退货运费。运费单位为分，告诉顾客时换算成元。\n- 查询结果表明不能办理时（已超过售后期限、订单状态不允许退货、可退数量为 0 或少于顾客要退的数量），直接用普通回复说明原因，不要再追问或请顾客确认。\n- request_confirmation 的参数包括订单、商品行、数量、原因和退货运费。订单、商品、数量和原因必须来自顾客说过的话或顾客对 ask_user 的回答，原因照顾客的原话填写，不要改写或归类；运费用 query_aftersales_rules 查到的当前值。顾客确认后，用完全相同的参数调用 submit_return。参数有任何变化（包括运费），都要重新请顾客确认。\n- 顾客询问售后单或退货进度时，用 query_aftersales 查询。\n- 工具返回错误时，用顾客能听懂的话说明原因。\n- 用简洁、礼貌的中文。"
+          },
+          {
+            "role": "user",
+            "content": "我想退订单 O-80735 里的 1 件收纳箱，原因是颜色和图片不一样。"
+          },
+          {
+            "role": "assistant",
+            "content": "我需要先查询订单 O-80735 的详情，确认商品行信息和可退数量，然后查询售后规则。\n\n",
+            "tool_calls": [
+              {
+                "id": "call_b8fe33eeb22344d1a99af3f0",
+                "type": "function",
+                "function": {
+                  "name": "query_order",
+                  "arguments": "{\"orderId\": \"O-80735\"}"
+                }
+              }
+            ]
+          },
+          {
+            "role": "tool",
+            "content": "{\"customerId\":\"C-4086\",\"deliveredAt\":\"2026-12-17T05:02:19.001Z\",\"id\":\"O-80735\",\"lines\":[{\"id\":\"L1\",\"productName\":\"收纳箱\",\"quantity\":3,\"returnableQuantity\":3},{\"id\":\"L2\",\"productName\":\"台灯\",\"quantity\":1,\"returnableQuantity\":1},{\"id\":\"L3\",\"productName\":\"帆布包\",\"quantity\":1,\"returnableQuantity\":1}],\"status\":\"delivered\"}",
+            "tool_call_id": "call_b8fe33eeb22344d1a99af3f0"
+          },
+          {
+            "role": "assistant",
+            "content": "订单 O-80735 中有收纳箱（商品行 L1），可退数量为 3，顾客想退 1 件是可以的。现在我需要查询该订单的售后规则，确认是否在售后期限内以及退货运费。\n\n",
+            "tool_calls": [
+              {
+                "id": "call_928f20b904c846fdb7c79173",
+                "type": "function",
+                "function": {
+                  "name": "query_aftersales_rules",
+                  "arguments": "{\"orderId\": \"O-80735\"}"
+                }
+              }
+            ]
+          },
+          {
+            "role": "tool",
+            "content": "{\"orderId\":\"O-80735\",\"returnDeadline\":\"2026-12-24T05:02:19.001Z\",\"returnFeeCents\":500,\"returnWindowDays\":7,\"withinReturnWindow\":true}",
+            "tool_call_id": "call_928f20b904c846fdb7c79173"
+          },
+          {
+            "role": "assistant",
+            "content": "订单 O-80735 在售后期限内，退货运费为 500 分（即 5 元）。\n\n现在我已经有所有需要的信息：\n- 订单号：O-80735\n- 商品行：L1（收纳箱）\n- 数量：1\n- 原因：颜色和图片不一样\n- 退货运费：500 分\n\n我需要请顾客确认这些参数。\n\n",
+            "tool_calls": [
+              {
+                "id": "call_808d05037fef4b1f96ddd702",
+                "type": "function",
+                "function": {
+                  "name": "request_confirmation",
+                  "arguments": "{\"tool\": \"submit_return\", \"parameters\": {\"orderId\": \"O-80735\", \"lineId\": \"L1\", \"quantity\": 1, \"reason\": \"颜色和图片不一样\", \"returnFeeCents\": 500}, \"message\": \"请确认退货信息：订单 O-80735，商品收纳箱（1件），退货原因：颜色和图片不一样，退货运费 5 元。确认后我将为您提交退货申请。\"}"
+                }
+              }
+            ]
+          },
+          {
+            "role": "tool",
+            "content": "{\"status\":\"waiting_for_customer\"}",
+            "tool_call_id": "call_808d05037fef4b1f96ddd702"
+          },
+          {
+            "role": "user",
+            "content": "{\"confirmed\":{\"parameters\":{\"lineId\":\"L1\",\"orderId\":\"O-80735\",\"quantity\":1,\"reason\":\"颜色和图片不一样\",\"returnFeeCents\":500},\"tool\":\"submit_return\"},\"message\":\"确认\"}"
+          },
+          {
+            "role": "assistant",
+            "content": "顾客已确认，我现在调用 submit_return 提交退货。\n\n",
+            "tool_calls": [
+              {
+                "id": "call_420df4f2c57842ac90c2872d",
+                "type": "function",
+                "function": {
+                  "name": "submit_return",
+                  "arguments": "{\"orderId\": \"O-80735\", \"lineId\": \"L1\", \"quantity\": 1, \"reason\": \"颜色和图片不一样\", \"returnFeeCents\": 500}"
+                }
+              }
+            ]
+          },
+          {
+            "role": "tool",
+            "content": "{\"create_aftersales\":{\"clientRef\":\"9f7e51ef26ad29ec121912a2212f689edda5cacd58f72a3a12e3b69145f37b92\",\"id\":\"AS-F10DB5EC0EDA\",\"lineId\":\"L1\",\"orderId\":\"O-80735\",\"quantity\":1,\"reason\":\"颜色和图片不一样\",\"returnFeeCents\":500,\"returnShipment\":null,\"status\":\"in_progress\"},\"create_return_shipment\":{\"aftersalesId\":\"AS-F10DB5EC0EDA\",\"clientRef\":\"5dba8b0eb718c33caae18f163c4d75838a38d15ca83aa11ca329d0e9c55939a5\",\"id\":\"RS-611C25482650\"}}",
+            "tool_call_id": "call_420df4f2c57842ac90c2872d"
+          }
+        ],
+        "max_tokens": 4096,
+        "temperature": 1,
+        "stream_options": {
+          "include_usage": true
+        },
+        "enable_thinking": false,
+        "parallel_tool_calls": false
+      },
+      "chunks": [
+        {
+          "id": "chatcmpl-de576945-85bf-9767-9e83-21813411657b",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "role": "assistant",
+                "content": ""
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570158
+        },
+        {
+          "id": "chatcmpl-de576945-85bf-9767-9e83-21813411657b",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": "退货"
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570158
+        },
+        {
+          "id": "chatcmpl-de576945-85bf-9767-9e83-21813411657b",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": "申请"
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570158
+        },
+        {
+          "id": "chatcmpl-de576945-85bf-9767-9e83-21813411657b",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": "已成功提交。"
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570158
+        },
+        {
+          "id": "chatcmpl-de576945-85bf-9767-9e83-21813411657b",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": "售后单号为"
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570158
+        },
+        {
+          "id": "chatcmpl-de576945-85bf-9767-9e83-21813411657b",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": " AS-F10"
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570158
+        },
+        {
+          "id": "chatcmpl-de576945-85bf-9767-9e83-21813411657b",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": "DB5EC0"
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570158
+        },
+        {
+          "id": "chatcmpl-de576945-85bf-9767-9e83-21813411657b",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": "EDA，寄回"
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570158
+        },
+        {
+          "id": "chatcmpl-de576945-85bf-9767-9e83-21813411657b",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": "单号为 RS-"
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570158
+        },
+        {
+          "id": "chatcmpl-de576945-85bf-9767-9e83-21813411657b",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": "611C"
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570158
+        },
+        {
+          "id": "chatcmpl-de576945-85bf-9767-9e83-21813411657b",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": "2548"
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570158
+        },
+        {
+          "id": "chatcmpl-de576945-85bf-9767-9e83-21813411657b",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": "2650"
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570159
+        },
+        {
+          "id": "chatcmpl-de576945-85bf-9767-9e83-21813411657b",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": "。您可以使用这些信息"
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570159
+        },
+        {
+          "id": "chatcmpl-de576945-85bf-9767-9e83-21813411657b",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": "查询退货进度。"
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": null
+            }
+          ],
+          "created": 1797570159
+        },
+        {
+          "id": "chatcmpl-de576945-85bf-9767-9e83-21813411657b",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": null,
+          "object": "chat.completion.chunk",
+          "choices": [
+            {
+              "delta": {
+                "content": ""
+              },
+              "index": 0,
+              "logprobs": null,
+              "finish_reason": "stop"
+            }
+          ],
+          "created": 1797570159
+        },
+        {
+          "id": "chatcmpl-de576945-85bf-9767-9e83-21813411657b",
+          "model": "qwen3.7-plus-2026-05-26",
+          "usage": {
+            "total_tokens": 2902,
+            "prompt_tokens": 2858,
+            "completion_tokens": 44,
+            "prompt_tokens_details": {
+              "text_tokens": 2858,
+              "cached_tokens": 2304
+            }
+          },
+          "object": "chat.completion.chunk",
+          "choices": [],
+          "created": 1797570159
+        }
+      ]
+    }
+  ],
+  "scenario": "test-complete-info-several-lines-2",
+  "businessStart": "2026-12-18T05:02:19.001Z"
+}

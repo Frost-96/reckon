@@ -15,7 +15,7 @@ import type {
 } from "./model.ts";
 
 export const bailianBaseUrl = "https://dashscope.aliyuncs.com/compatible-mode/v1";
-export const pinnedModel = "qwen3.7-flash-2026-07-15";
+export const pinnedModel = "qwen3.7-plus-2026-05-26";
 export const apiKeyVariable = "DASHSCOPE_API_KEY";
 
 export interface ModelCallRecorder {

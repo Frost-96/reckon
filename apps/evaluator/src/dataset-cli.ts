@@ -36,7 +36,7 @@ switch (command) {
     const options = defaultFreezeOptions();
     const record = await freezeTestSet(options);
     console.log(
-      `Froze ${Object.keys(record.testSet).length} test scenarios, the prompt and the tool definitions in ${options.recordPath}.`,
+      `Froze ${Object.keys(record.testSet).length} test scenarios, the prompt, the tool definitions and the model in ${options.recordPath}.`,
     );
     break;
   }
@@ -52,7 +52,7 @@ switch (command) {
     if (check.changes.length > 0) {
       process.exit(1);
     }
-    console.log("The test set, the prompt and the tool definitions are as frozen.");
+    console.log("The test set, the prompt, the tool definitions and the model are as frozen.");
     break;
   }
   default:
