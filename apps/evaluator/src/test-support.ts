@@ -68,14 +68,26 @@ async function listen(app: FastifyInstance): Promise<string> {
 
 class Dropped extends Error {}
 
-async function stallInProcess(db: ExecutionDb, point: FaultPoint, owner: string): Promise<void> {
+export type StalledExecutorWakes = "past_stale_deadline" | "after_resend_answered";
+
+const answeredStates = new Set(["CONFIRMED", "REJECTED", "HANDOFF"]);
+
+async function writeIntentOf(db: ExecutionDb, taskId: string, operationId: string) {
+  return (await listWriteIntents(db, taskId)).find((intent) => intent.operationId === operationId);
+}
+
+async function stallInProcess(
+  db: ExecutionDb,
+  point: FaultPoint,
+  owner: string,
+  wakes: StalledExecutorWakes,
+): Promise<void> {
   const { taskId } = point;
+  const operationId = "operationId" in point ? point.operationId : undefined;
   const builtRequestDeadline =
-    "operationId" in point
-      ? (await listWriteIntents(db, taskId)).find(
-          (intent) => intent.operationId === point.operationId,
-        )?.deadline
-      : undefined;
+    operationId === undefined
+      ? undefined
+      : (await writeIntentOf(db, taskId, operationId))?.deadline;
   await db
     .update(tasks)
     .set({ leaseUntil: sql`now()` })
@@ -83,18 +95,30 @@ async function stallInProcess(db: ExecutionDb, point: FaultPoint, owner: string)
   while (!(await isTakenOver(db, { taskId, owner }))) {
     await sleep(20);
   }
+  if (wakes === "after_resend_answered" && operationId !== undefined) {
+    while (!answeredStates.has((await writeIntentOf(db, taskId, operationId))?.state ?? "")) {
+      await sleep(20);
+    }
+    return;
+  }
   if (builtRequestDeadline != null) {
     await sleep(Math.max(0, builtRequestDeadline.getTime() - Date.now() + 1));
   }
 }
 
+interface ExecutorSetup {
+  db: ExecutionDb;
+  host: string;
+  businessPackage: BusinessPackage;
+  stalledExecutorWakes: StalledExecutorWakes;
+}
+
 async function startExecutor(
   executors: Executor[],
-  db: ExecutionDb,
-  host: string,
-  businessPackage: BusinessPackage,
+  setup: ExecutorSetup,
   generation = 1,
 ): Promise<void> {
+  const { db, host, businessPackage } = setup;
   const owner = `${host}-executor-${generation}`;
   await recordExecutorStart(db, { owner, host });
   const executor: Executor = createExecutor({
@@ -112,11 +136,11 @@ async function startExecutor(
       owner,
       async fire(point, fault) {
         if (fault.effect === "stall") {
-          await stallInProcess(db, point, owner);
+          await stallInProcess(db, point, owner, setup.stalledExecutorWakes);
           return;
         }
         void executor.stop();
-        void startExecutor(executors, db, host, businessPackage, generation + 1);
+        void startExecutor(executors, setup, generation + 1);
         throw new Dropped(`${owner} dropped itself`);
       },
     }),
@@ -130,15 +154,24 @@ async function startExecutor(
   executors.push(executor);
 }
 
-export async function startStackUnderTest(): Promise<StackUnderTest> {
+export async function startStackUnderTest(
+  options: { stalledExecutorWakes?: StalledExecutorWakes } = {},
+): Promise<StackUnderTest> {
   const mock = await startBusinessMock();
   const businessMockUrl = await listen(mock.app);
   const database = await startExecutionTestDatabase();
   const api = buildApp(database.pool, { watchdogScanIntervalMs: 50, schedulerScanIntervalMs: 20 });
   const businessPackage = createAftersalesPackage({ businessServiceUrl: businessMockUrl });
   const executors: Executor[] = [];
-  await startExecutor(executors, database.db, "host-1", businessPackage);
-  await startExecutor(executors, database.db, "host-2", businessPackage);
+  const stalledExecutorWakes = options.stalledExecutorWakes ?? "past_stale_deadline";
+  for (const host of ["host-1", "host-2"]) {
+    await startExecutor(executors, {
+      db: database.db,
+      host,
+      businessPackage,
+      stalledExecutorWakes,
+    });
+  }
   const business = connectBusinessReader(
     await grantReadAccess(mock.databaseUrl, requireEnv("BUSINESS_READER_DATABASE_URL")),
   );

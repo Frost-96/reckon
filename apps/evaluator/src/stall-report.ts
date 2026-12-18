@@ -11,15 +11,43 @@ import {
 import { z } from "zod";
 import { readWriteRequests } from "./http.ts";
 
+export type Defense = "deadline" | "idempotent_replay" | "business_rule" | "not_stopped";
+
 export interface StallReport {
   fenced: boolean;
   staleRequest: string | null;
+  requests: { deadline: string; fate: string }[];
+  stoppedBy: Defense | null;
   contained: boolean;
 }
 
 const writeRequestsSchema = z.array(
   z.object({ clientRef: z.string(), deadline: z.iso.datetime(), fate: z.string() }),
 );
+
+function defenseAgainst(fate: string): Defense {
+  switch (fate) {
+    case "committed":
+      return "not_stopped";
+    case "DEADLINE_EXCEEDED":
+      return "deadline";
+    case "replayed":
+    case "IDEMPOTENCY_CONCURRENT_REQUEST":
+      return "idempotent_replay";
+    default:
+      return "business_rule";
+  }
+}
+
+function excessOf<Request extends { fate: string }>(requests: readonly Request[]): Request[] {
+  const firstCommit = requests.findIndex((request) => request.fate === "committed");
+  return requests.filter((_, index) => index !== firstCommit);
+}
+
+function stoppedBy(requests: readonly { fate: string }[]): Defense | null {
+  const defenses = excessOf(requests).map((request) => defenseAgainst(request.fate));
+  return defenses.includes("not_stopped") ? "not_stopped" : (defenses[0] ?? null);
+}
 
 export async function reportStalls(
   environment: { executionDb: ExecutionDb; businessMockUrl: string },
@@ -51,16 +79,19 @@ export async function reportStalls(
     const requestBuilt = fault.point === "after_sent";
     const operation = fault.target ?? intents[0]?.operation;
     const intent = intents.find((candidate) => candidate.operation === operation);
+    const requests = writeRequests
+      .filter((request) => request.clientRef === intent?.operationId)
+      .map(({ deadline, fate }) => ({ deadline, fate }));
     const [stale] = requestBuilt
-      ? writeRequests
-          .filter((request) => request.clientRef === intent?.operationId)
-          .sort((a, b) => Date.parse(a.deadline) - Date.parse(b.deadline))
+      ? requests.toSorted((a, b) => Date.parse(a.deadline) - Date.parse(b.deadline))
       : [];
-    const staleRequest = stale?.fate ?? null;
+    const commits = requests.filter((request) => request.fate === "committed").length;
     reports.set(label, {
       fenced,
-      staleRequest,
-      contained: fenced && (requestBuilt ? staleRequest !== null : staleRequest === null),
+      staleRequest: stale?.fate ?? null,
+      requests,
+      stoppedBy: stoppedBy(requests),
+      contained: fenced && commits <= 1,
     });
   }
   return reports;

@@ -41,7 +41,7 @@ test.each([
         {
           faultPoint: `after_sent:${operation}`,
           fired: true,
-          stall: { fenced: true, staleRequest: "DEADLINE_EXCEEDED" },
+          stall: { fenced: true, staleRequest: "DEADLINE_EXCEEDED", stoppedBy: "deadline" },
         },
       ],
       outcome: { expected: "auto_completed", actual: "auto_completed", achieved: true },
@@ -68,7 +68,12 @@ test("a stall before anything was sent leaves no request behind, and the woken e
 
   expect(result).toMatchObject({
     passed: true,
-    faults: [{ fired: true, stall: { fenced: true, staleRequest: null } }],
+    faults: [
+      {
+        fired: true,
+        stall: { fenced: true, staleRequest: null, stoppedBy: null, contained: true },
+      },
+    ],
   });
   expect(result.writeIntents).toEqual([
     { operation: "create_aftersales", state: "CONFIRMED" },
