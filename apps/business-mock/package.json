@@ -4,6 +4,7 @@
   "type": "module",
   "exports": {
     "./business-changes": "./src/business-changes.ts",
+    "./business-rules": "./src/business-rules.ts",
     "./schema": "./src/db/schema.ts",
     "./settings": "./src/settings.ts",
     "./test-support": "./src/test-support.ts"

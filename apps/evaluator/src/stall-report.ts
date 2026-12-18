@@ -1,4 +1,5 @@
 import { setTimeout as sleep } from "node:timers/promises";
+import { isBusinessRuleCode } from "@reckon/business-mock/business-rules";
 import {
   type ExecutionDb,
   type FaultFiring,
@@ -11,7 +12,12 @@ import {
 import { z } from "zod";
 import { readWriteRequests } from "./http.ts";
 
-export type Defense = "deadline" | "idempotent_replay" | "business_rule" | "not_stopped";
+export type Defense =
+  | "deadline"
+  | "idempotency_key"
+  | "business_rule"
+  | "unclassified"
+  | "not_stopped";
 
 export interface StallReport {
   fenced: boolean;
@@ -25,7 +31,7 @@ const writeRequestsSchema = z.array(
   z.object({ clientRef: z.string(), deadline: z.iso.datetime(), fate: z.string() }),
 );
 
-function defenseAgainst(fate: string): Defense {
+export function defenseAgainst(fate: string): Defense {
   switch (fate) {
     case "committed":
       return "not_stopped";
@@ -33,9 +39,10 @@ function defenseAgainst(fate: string): Defense {
       return "deadline";
     case "replayed":
     case "IDEMPOTENCY_CONCURRENT_REQUEST":
-      return "idempotent_replay";
+    case "IDEMPOTENCY_KEY_PARAMETER_MISMATCH":
+      return "idempotency_key";
     default:
-      return "business_rule";
+      return isBusinessRuleCode(fate) ? "business_rule" : "unclassified";
   }
 }
 

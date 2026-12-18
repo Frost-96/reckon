@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { BusinessRuleCode } from "./business-rules.ts";
 
 export class Rejection extends Error {
   readonly statusCode: number;
@@ -11,7 +12,7 @@ export class Rejection extends Error {
   }
 }
 
-export function businessRejection(code: string, message: string): Rejection {
+export function businessRejection(code: BusinessRuleCode, message: string): Rejection {
   return new Rejection(422, code, message);
 }
 
