@@ -21,11 +21,15 @@ export const unloggedWriteRequests: WriteRequestLog = {
   clear() {},
 };
 
+interface Arrival {
+  record?: WriteRequestRecord;
+}
+
 export function writeRequestLog(): WriteRequestLog {
-  let arrivals: { record?: WriteRequestRecord }[] = [];
+  let arrivals: Arrival[] = [];
   return {
     async logged(request, write) {
-      const arrival: { record?: WriteRequestRecord } = {};
+      const arrival: Arrival = {};
       arrivals.push(arrival);
       const settle = (fate: string) => {
         const { endpoint, clientRef, deadline } = request;

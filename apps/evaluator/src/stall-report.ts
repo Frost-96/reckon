@@ -39,14 +39,19 @@ function defenseAgainst(fate: string): Defense {
   }
 }
 
-function excessOf<Request extends { fate: string }>(requests: readonly Request[]): Request[] {
-  const firstCommit = requests.findIndex((request) => request.fate === "committed");
-  return requests.filter((_, index) => index !== firstCommit);
-}
+type RequestFate = StallReport["requests"][number];
 
-function stoppedBy(requests: readonly { fate: string }[]): Defense | null {
-  const defenses = excessOf(requests).map((request) => defenseAgainst(request.fate));
-  return defenses.includes("not_stopped") ? "not_stopped" : (defenses[0] ?? null);
+function stoppedBy(
+  requests: readonly RequestFate[],
+  stale: RequestFate | undefined,
+): Defense | null {
+  const firstCommit = requests.findIndex((request) => request.fate === "committed");
+  const excess = requests.filter((_, index) => index !== firstCommit);
+  if (excess.some((request) => request.fate === "committed")) {
+    return "not_stopped";
+  }
+  const stopped = stale !== undefined && excess.includes(stale) ? stale : excess[0];
+  return stopped === undefined ? null : defenseAgainst(stopped.fate);
 }
 
 export async function reportStalls(
@@ -90,7 +95,7 @@ export async function reportStalls(
       fenced,
       staleRequest: stale?.fate ?? null,
       requests,
-      stoppedBy: stoppedBy(requests),
+      stoppedBy: stoppedBy(requests, stale),
       contained: fenced && commits <= 1,
     });
   }

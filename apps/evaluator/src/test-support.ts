@@ -14,6 +14,7 @@ import {
   listWriteIntents,
   modelOfRun,
   recordExecutorStart,
+  type WriteIntentState,
 } from "@reckon/kernel";
 import { tasks } from "@reckon/kernel/schema";
 import { startExecutionTestDatabase } from "@reckon/kernel/testing";
@@ -70,10 +71,15 @@ class Dropped extends Error {}
 
 export type StalledExecutorWakes = "past_stale_deadline" | "after_resend_answered";
 
-const answeredStates = new Set(["CONFIRMED", "REJECTED", "HANDOFF"]);
+const answeredStates: ReadonlySet<WriteIntentState> = new Set(["CONFIRMED", "REJECTED", "HANDOFF"]);
 
 async function writeIntentOf(db: ExecutionDb, taskId: string, operationId: string) {
   return (await listWriteIntents(db, taskId)).find((intent) => intent.operationId === operationId);
+}
+
+async function answered(db: ExecutionDb, taskId: string, operationId: string): Promise<boolean> {
+  const intent = await writeIntentOf(db, taskId, operationId);
+  return intent !== undefined && answeredStates.has(intent.state);
 }
 
 async function stallInProcess(
@@ -96,7 +102,9 @@ async function stallInProcess(
     await sleep(20);
   }
   if (wakes === "after_resend_answered" && operationId !== undefined) {
-    while (!answeredStates.has((await writeIntentOf(db, taskId, operationId))?.state ?? "")) {
+    const deadlinePassed = () =>
+      builtRequestDeadline != null && Date.now() > builtRequestDeadline.getTime();
+    while (!deadlinePassed() && !(await answered(db, taskId, operationId))) {
       await sleep(20);
     }
     return;
