@@ -1,5 +1,6 @@
 import { requireEnv } from "@reckon/shared";
 import { createTestDatabase } from "@reckon/shared/testing";
+import { APIError } from "openai";
 import pg from "pg";
 import { z } from "zod";
 import {
@@ -279,4 +280,13 @@ export function bookingService({
     ],
   };
   return { sent, verifications, businessPackage };
+}
+
+export function modelApiError(
+  status: number,
+  code?: string,
+  headers: Record<string, string> = {},
+): APIError {
+  const body = code === undefined ? undefined : { error: { code, message: `${code} happened` } };
+  return APIError.generate(status, body, undefined, new Headers(headers));
 }

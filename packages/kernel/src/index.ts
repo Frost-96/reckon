@@ -61,10 +61,13 @@ export {
   type Handoff,
   type HandoffInfo,
   leaseExpired,
+  type ModelApiErrorFacts,
   type ModelOutputFacts,
   modelCallBudgetExceeded,
   modelOutputTruncated,
   modelOutputUnusable,
+  modelRequestRejected,
+  modelServiceUnavailable,
   recheckHandoff,
   retriesExhausted,
   writeOutcomeUnknown,
@@ -87,6 +90,7 @@ export type {
   ModelToolDefinition,
   ModelUsage,
 } from "./model.ts";
+export { classifyModelApiError, type ModelApiErrorClass } from "./model-api-errors.ts";
 export {
   apiKeyVariable,
   bailianBaseUrl,
@@ -120,6 +124,9 @@ export {
   type ExternalWait,
   type ExternalWaitInput,
   externalWaitSchema,
+  type ModelRetryPolicy,
+  type ModelRetryPolicyInput,
+  modelRetryPolicySchema,
   type RetryPolicy,
   type RetryPolicyInput,
   retryPolicySchema,

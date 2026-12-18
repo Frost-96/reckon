@@ -3,7 +3,7 @@ import type { DraftDelta, Message } from "../task-api.ts";
 import { type DraftEvent, type DraftState, foldDraft, noDraft } from "./draft.ts";
 
 function delta(fields: Partial<DraftDelta> & Pick<DraftDelta, "index" | "text">): DraftEvent {
-  return { kind: "draft", delta: { turn: 1, stepSeq: 1, attempt: 1, ...fields } };
+  return { kind: "draft", delta: { turn: 1, stepSeq: 1, attempt: 1, retry: 0, ...fields } };
 }
 
 function persisted(turn: number, seq: number, content: string): DraftEvent {
@@ -70,4 +70,16 @@ test("a message of an earlier step leaves the draft of a later step", () => {
   const state = fold([delta({ stepSeq: 6, index: 0, text: "正在" }), persisted(1, 0, "你好")]);
 
   expect(state.draft).toMatchObject({ stepSeq: 6, text: "正在" });
+});
+
+test("a retried model call's draft replaces the draft of the try whose stream broke, instead of being appended to it", () => {
+  const state = fold([
+    delta({ retry: 0, index: 0, text: "您好，" }),
+    delta({ retry: 0, index: 1, text: "请问" }),
+    delta({ retry: 1, index: 0, text: "您好，请" }),
+    delta({ retry: 1, index: 1, text: "问是哪一笔订单？" }),
+    delta({ retry: 0, index: 2, text: "是" }),
+  ]);
+
+  expect(state.draft).toMatchObject({ retry: 1, text: "您好，请问是哪一笔订单？" });
 });

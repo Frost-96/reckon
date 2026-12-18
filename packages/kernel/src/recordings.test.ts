@@ -6,12 +6,15 @@ import {
   createTask,
   type ExecutionDb,
   type ExecutorOptions,
+  getHandoff,
   listModelRecordings,
+  listUserVisibleMessages,
   type ModelRecording,
   modelOfRun,
   modelToolDefinitions,
   pinnedModel,
   postCustomerMessage,
+  type RunConfigInput,
   readStepLog,
   replayFetch,
   requestHashOf,
@@ -79,19 +82,27 @@ const provider: ModelRecording = {
   calls: [{ request: sentBody, chunks: reply }],
 };
 
-async function realModelTask(): Promise<{ runId: string; taskId: string }> {
-  const run = await createRun(db, { scenario: "stock", config: { model: { kind: "real" } } });
+async function realModelTask(
+  config: Omit<RunConfigInput, "model"> = {},
+): Promise<{ runId: string; taskId: string }> {
+  const run = await createRun(db, {
+    scenario: "stock",
+    config: { model: { kind: "real" }, ...config },
+  });
   const task = await createTask(db, { customerId: "C1", runId: run.id });
   await postCustomerMessage(db, task.id, "SKU-1 还有货吗？");
   return { runId: run.id, taskId: task.id };
 }
 
-function executor(options: Partial<ExecutorOptions> = {}) {
+function executor(
+  options: Partial<ExecutorOptions> = {},
+  fetch: typeof globalThis.fetch = replayFetch(provider).fetch,
+) {
   return createExecutor({
     db,
     owner: "executor-1",
     businessPackage,
-    model: modelOfRun(db, { apiKey: "test-key", fetch: replayFetch(provider).fetch }),
+    model: modelOfRun(db, { apiKey: "test-key", fetch }),
     ...options,
   });
 }
@@ -146,4 +157,83 @@ test("a crash mid-stream keeps what was recorded so far, and the peer's new call
   expect(await readStepLog(db, taskId)).toMatchObject([
     { kind: "model", attempt: 2, output: { requestHash: hash } },
   ]);
+});
+
+function brokenFirst(cutAfter: number): { fetch: typeof globalThis.fetch; sent: number } {
+  const encoder = new TextEncoder();
+  const replay = replayFetch(provider).fetch;
+  const counter = {
+    sent: 0,
+    fetch: async (input: string | URL | Request, init?: RequestInit) => {
+      counter.sent += 1;
+      if (counter.sent > 1) {
+        return replay(input, init);
+      }
+      const pending = reply.slice(0, cutAfter);
+      return new Response(
+        new ReadableStream({
+          pull(controller) {
+            const next = pending.shift();
+            if (next === undefined) {
+              controller.error(new TypeError("terminated"));
+              return;
+            }
+            controller.enqueue(encoder.encode(`data: ${JSON.stringify(next)}\n\n`));
+          },
+        }),
+        { headers: { "content-type": "text/event-stream" } },
+      );
+    },
+  };
+  return counter;
+}
+
+test("a stream that breaks midway is retried in the same attempt, and the call keeps one recording: the chunks of the try that succeeded", async () => {
+  const { runId, taskId } = await realModelTask({ modelRetryPolicy: { initialBackoffMs: 10 } });
+  const provider = brokenFirst(2);
+
+  expect(await executor({}, provider.fetch).runOnce()).toEqual({
+    taskId,
+    result: "waiting_user",
+  });
+
+  expect(provider.sent).toBe(2);
+  expect(await listModelRecordings(db, runId)).toEqual([
+    expect.objectContaining({ requestHash: requestHashOf(sentBody), attempt: 1, chunks: reply }),
+  ]);
+  expect(await listUserVisibleMessages(db, taskId)).toMatchObject([
+    { role: "customer" },
+    { role: "agent", content: "SKU-1 还有 3 件。" },
+  ]);
+});
+
+test("a quota error from the real client hands the task off after one request, with its status and code but none of the request's headers or key", async () => {
+  const { taskId } = await realModelTask();
+  let sent = 0;
+  const quotaExhausted: typeof globalThis.fetch = async () => {
+    sent += 1;
+    return Response.json(
+      {
+        error: {
+          code: "insufficient_quota",
+          type: "insufficient_quota",
+          message: "You exceeded your current quota",
+        },
+      },
+      { status: 429, headers: { "x-request-id": "req-1" } },
+    );
+  };
+
+  expect(await executor({}, quotaExhausted).runOnce()).toEqual({ taskId, result: "handed_off" });
+
+  expect(sent).toBe(1);
+  const handoff = await getHandoff(db, taskId);
+  expect(handoff?.info).toMatchObject({
+    reason: "MODEL_REQUEST_REJECTED",
+    modelApiError: { status: 429, code: "insufficient_quota", attempts: 1 },
+  });
+  const written = JSON.stringify(handoff);
+  for (const secret of ["test-key", "Bearer", "authorization", "req-1"]) {
+    expect(written).not.toContain(secret);
+  }
 });

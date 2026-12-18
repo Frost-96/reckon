@@ -74,6 +74,7 @@ async function stream(
 ): Promise<ModelResponse> {
   for (const fragment of fragments(scripted.content ?? "")) {
     options.signal?.throwIfAborted();
+    options.onChunk?.();
     await options.onTextDelta?.(fragment);
   }
   options.signal?.throwIfAborted();

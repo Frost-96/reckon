@@ -1,5 +1,5 @@
 import { canonicalHash } from "@reckon/shared";
-import OpenAI from "openai";
+import OpenAI, { APIConnectionError, APIError } from "openai";
 import type {
   ChatCompletionCreateParamsStreaming,
   ChatCompletionMessageParam,
@@ -57,12 +57,13 @@ export function createOpenAiModel(options: OpenAiModelOptions): ModelClient {
 async function complete(
   options: OpenAiModelOptions,
   request: ModelRequest,
-  { signal, onTextDelta }: ModelCallOptions,
+  { signal, onTextDelta, onChunk }: ModelCallOptions,
 ): Promise<ModelResponse> {
   let sentBody: unknown;
   const client = new OpenAI({
     apiKey: options.apiKey,
     baseURL: options.baseURL,
+    maxRetries: 0,
     fetch: (url, init) => {
       if (typeof init?.body !== "string") {
         throw new TypeError("The model request body is not JSON text");
@@ -74,8 +75,15 @@ async function complete(
   const stream = client.chat.completions.stream(chatRequestBody(options.model, request), {
     ...(signal === undefined ? {} : { signal }),
   });
+  const chunks = stream[Symbol.asyncIterator]();
   let recorded: RecordedModelCall | undefined;
-  for await (const chunk of stream) {
+  for (;;) {
+    const next = await asApiError(() => chunks.next(), signal);
+    if (next.done === true) {
+      break;
+    }
+    const chunk = next.value;
+    onChunk?.();
     if (options.recorder !== undefined && recorded === undefined) {
       recorded = await options.recorder.begin({
         requestHash: requestHashOf(sentBody),
@@ -88,7 +96,7 @@ async function complete(
       await onTextDelta?.(text);
     }
   }
-  const completion = await stream.finalChatCompletion();
+  const completion = await asApiError(() => stream.finalChatCompletion(), signal);
   const choice = completion.choices[0];
   if (choice === undefined) {
     throw new Error(`Model response ${completion.id} has no choice`);
@@ -109,6 +117,20 @@ async function complete(
     model: { requested: options.model, served: completion.model },
     requestHash: requestHashOf(sentBody),
   };
+}
+
+async function asApiError<T>(read: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+  try {
+    return await read();
+  } catch (error) {
+    if (error instanceof APIError || signal?.aborted) {
+      throw error;
+    }
+    throw new APIConnectionError({
+      message: "The model stream broke",
+      ...(error instanceof Error ? { cause: error } : {}),
+    });
+  }
 }
 
 type ChatRequestBody = ChatCompletionCreateParamsStreaming & { enable_thinking: boolean };

@@ -108,7 +108,7 @@ test("a customer following a task sees the agent's reply stream in as drafts, th
   while (await executor.runOnce()) {}
 
   const messages = await call<unknown[]>("GET", `/tasks/${taskId}/messages`);
-  const draft = { turn: 1, stepSeq: 1, attempt: 1 };
+  const draft = { turn: 1, stepSeq: 1, attempt: 1, retry: 0 };
   await vi.waitFor(() =>
     expect(stream.events.filter((event) => event.event !== "timeline")).toEqual([
       { event: "message", data: messages[0] },

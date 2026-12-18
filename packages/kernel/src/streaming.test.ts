@@ -1,3 +1,4 @@
+import { APIConnectionError } from "openai";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
 import {
   type BusinessPackage,
@@ -66,7 +67,7 @@ test("the agent's reply goes out as draft fragments carrying task, step and atte
 
   await executor([{ content: "您好，请问是哪一笔订单？" }]).runOnce();
 
-  const draft = { kind: "draft", taskId, turn: 1, stepSeq: 1, attempt: 1 };
+  const draft = { kind: "draft", taskId, turn: 1, stepSeq: 1, attempt: 1, retry: 0 };
   await vi.waitFor(() =>
     expect(notificationsOf(taskId)).toEqual([
       { kind: "message", taskId, turn: 1, seq: 0 },
@@ -101,7 +102,16 @@ test("while the reply is still streaming only drafts are out: neither its step n
 
   await vi.waitFor(() =>
     expect(draftsOf(taskId)).toEqual([
-      { kind: "draft", taskId, turn: 1, stepSeq: 1, attempt: 1, index: 0, text: "您好，请" },
+      {
+        kind: "draft",
+        taskId,
+        turn: 1,
+        stepSeq: 1,
+        attempt: 1,
+        retry: 0,
+        index: 0,
+        text: "您好，请",
+      },
     ]),
   );
   expect(await readStepLog(db, taskId)).toEqual([]);
@@ -135,7 +145,7 @@ test("a crash mid-stream leaves only drafts behind; the peer calls the model aga
   const peer = executor([{ content: reply }], { owner: "executor-2" });
   expect(await peer.runOnce()).toEqual({ taskId, result: "waiting_user" });
 
-  const draft = { kind: "draft", taskId, turn: 1, stepSeq: 1 };
+  const draft = { kind: "draft", taskId, turn: 1, stepSeq: 1, retry: 0 };
   await vi.waitFor(() =>
     expect(notificationsOf(taskId)).toEqual([
       { kind: "message", taskId, turn: 1, seq: 0 },
@@ -152,5 +162,32 @@ test("a crash mid-stream leaves only drafts behind; the peer calls the model aga
   expect(await listUserVisibleMessages(db, taskId)).toMatchObject([
     { role: "customer" },
     { role: "agent", seq: 1, content: reply },
+  ]);
+});
+
+test("a try whose stream breaks is retried under the same attempt as the next retry, whose drafts start over from index 0", async () => {
+  const taskId = await taskWithMessage(db, "hi", { modelRetryPolicy: { initialBackoffMs: 10 } });
+  const breaks: ScriptedStep = async (_request, { onTextDelta }) => {
+    await onTextDelta?.("您好，");
+    throw new APIConnectionError({ message: "The model stream broke" });
+  };
+
+  expect(await executor([breaks, { content: "您好，请问是哪一笔订单？" }]).runOnce()).toEqual({
+    taskId,
+    result: "waiting_user",
+  });
+
+  const draft = { kind: "draft", taskId, turn: 1, stepSeq: 1, attempt: 1 };
+  await vi.waitFor(() =>
+    expect(draftsOf(taskId)).toEqual([
+      { ...draft, retry: 0, index: 0, text: "您好，" },
+      { ...draft, retry: 1, index: 0, text: "您好，请" },
+      { ...draft, retry: 1, index: 1, text: "问是哪一" },
+      { ...draft, retry: 1, index: 2, text: "笔订单？" },
+    ]),
+  );
+  expect(await listUserVisibleMessages(db, taskId)).toMatchObject([
+    { role: "customer" },
+    { role: "agent", seq: 1, content: "您好，请问是哪一笔订单？" },
   ]);
 });

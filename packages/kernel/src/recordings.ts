@@ -23,7 +23,15 @@ export function modelCallRecorder(
       await db
         .insert(modelRecordings)
         .values({ ...key, request })
-        .onConflictDoNothing();
+        .onConflictDoUpdate({
+          target: [
+            modelRecordings.runId,
+            modelRecordings.requestHash,
+            modelRecordings.taskId,
+            modelRecordings.attempt,
+          ],
+          set: { request, chunks: [] },
+        });
       return {
         async append(chunk) {
           await db

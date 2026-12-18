@@ -8,7 +8,7 @@ import { faultPointLabel, type PlannedFault, plannedFaultSchema } from "./fault-
 import { bailianBaseUrl, createOpenAiModel, pinnedModel } from "./openai-model.ts";
 import { modelCallRecorder } from "./recordings.ts";
 import { createReplayModel, modelRecordingSchema } from "./replay.ts";
-import { externalWaitSchema, retryPolicySchema } from "./retry.ts";
+import { externalWaitSchema, modelRetryPolicySchema, retryPolicySchema } from "./retry.ts";
 import { createTurnScriptedModel } from "./scripted-model.ts";
 
 const scriptedToolCall = z
@@ -60,6 +60,7 @@ export const runConfigSchema = z
     model: modelSchema,
     faultPlan: z.array(plannedFaultSchema).default([]),
     retryPolicy: retryPolicySchema.prefault({}),
+    modelRetryPolicy: modelRetryPolicySchema.prefault({}),
     externalWait: externalWaitSchema.prefault({}),
     executionBudget: executionBudgetSchema.prefault({}),
     clock: logicalClockSchema.optional(),

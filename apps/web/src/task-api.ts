@@ -128,6 +128,7 @@ export interface DraftDelta {
   turn: number;
   stepSeq: number;
   attempt: number;
+  retry: number;
   index: number;
   text: string;
 }

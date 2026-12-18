@@ -4,6 +4,7 @@ export interface Draft {
   turn: number;
   stepSeq: number;
   attempt: number;
+  retry: number;
   text: string;
   nextIndex: number;
 }
@@ -33,12 +34,12 @@ function stepOf(draft: Pick<Draft, "turn" | "stepSeq">): Position {
 }
 
 function compareStreams(a: DraftDelta | Draft, b: DraftDelta | Draft): number {
-  return a.turn - b.turn || a.attempt - b.attempt || a.stepSeq - b.stepSeq;
+  return a.turn - b.turn || a.attempt - b.attempt || a.stepSeq - b.stepSeq || a.retry - b.retry;
 }
 
 function startedBy(delta: DraftDelta): Draft {
-  const { turn, stepSeq, attempt, index, text } = delta;
-  return { turn, stepSeq, attempt, text, nextIndex: index + 1 };
+  const { turn, stepSeq, attempt, retry, index, text } = delta;
+  return { turn, stepSeq, attempt, retry, text, nextIndex: index + 1 };
 }
 
 function withDelta(state: DraftState, delta: DraftDelta): DraftState {

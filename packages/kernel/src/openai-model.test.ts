@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { APIConnectionError, APIError } from "openai";
 import { expect, test } from "vitest";
 import type { ModelRequest } from "./model.ts";
 import {
@@ -286,4 +287,116 @@ test("one tool call whose name opens the stream and whose arguments come in doze
     message:
       "请确认退货信息：订单号 O-49182，商品行 L1（陶瓷碗），数量 1，原因“不想要了”，退货运费 0 元。确认后我将为您提交退货申请。",
   });
+});
+
+function failingWith(status: number, body: unknown, calls: { n: number }) {
+  return createOpenAiModel({
+    fetch: async () => {
+      calls.n += 1;
+      return Response.json(body, { status });
+    },
+    baseURL: bailianBaseUrl,
+    apiKey: "test-key",
+    model: pinnedModel,
+  });
+}
+
+test.each([
+  [503, { error: { code: "ServiceUnavailable", message: "busy" } }],
+  [429, { error: { code: "limit_requests", message: "slow down" } }],
+  [500, { error: { code: "InternalError", message: "oops" } }],
+])(
+  "a request answered with HTTP %i is sent once: the client leaves retrying to the kernel",
+  async (status, body) => {
+    const calls = { n: 0 };
+
+    const failed = failingWith(status, body, calls).complete(request);
+
+    await expect(failed).rejects.toBeInstanceOf(APIError);
+    await expect(failed).rejects.toMatchObject({ status });
+    expect(calls.n).toBe(1);
+  },
+);
+
+test("a connection that cannot be opened rejects with a connection error after one try", async () => {
+  let calls = 0;
+  const model = createOpenAiModel({
+    fetch: async () => {
+      calls += 1;
+      throw new TypeError("fetch failed");
+    },
+    baseURL: bailianBaseUrl,
+    apiKey: "test-key",
+    model: pinnedModel,
+  });
+
+  await expect(model.complete(request)).rejects.toBeInstanceOf(APIConnectionError);
+  expect(calls).toBe(1);
+});
+
+function breakingAfter(chunks: Record<string, unknown>[]): typeof globalThis.fetch {
+  const encoder = new TextEncoder();
+  const pending = [...chunks];
+  return async () =>
+    new Response(
+      new ReadableStream({
+        pull(controller) {
+          const sent = pending.shift();
+          if (sent === undefined) {
+            controller.error(new TypeError("terminated"));
+            return;
+          }
+          controller.enqueue(encoder.encode(`data: ${JSON.stringify(sent)}\n\n`));
+        },
+      }),
+      { headers: { "content-type": "text/event-stream" } },
+    );
+}
+
+test("a stream that breaks after some chunks rejects with a connection error, after handing over the chunks it got", async () => {
+  const fragments: string[] = [];
+  const model = createOpenAiModel({
+    fetch: breakingAfter([
+      chunk({ role: "assistant", content: "您好，" }),
+      chunk({ content: "请" }),
+    ]),
+    baseURL: bailianBaseUrl,
+    apiKey: "test-key",
+    model: pinnedModel,
+  });
+
+  const failed = model.complete(request, {
+    onTextDelta: (text) => {
+      fragments.push(text);
+    },
+  });
+
+  await expect(failed).rejects.toBeInstanceOf(APIConnectionError);
+  expect(fragments).toEqual(["您好，", "请"]);
+});
+
+test("an error thrown by the caller's own text handler escapes as it is", async () => {
+  const model = modelServing([chunk({ role: "assistant", content: "好" }, "stop"), usageChunk]);
+  const dropped = new Error("executor dropped mid-stream");
+
+  await expect(
+    model.complete(request, {
+      onTextDelta: () => {
+        throw dropped;
+      },
+    }),
+  ).rejects.toBe(dropped);
+});
+
+test("every raw chunk is reported to onChunk as it arrives", async () => {
+  const chunks = [chunk({ role: "assistant", content: "" }), chunk({}, "stop"), usageChunk];
+  let reported = 0;
+
+  await modelServing(chunks).complete(request, {
+    onChunk: () => {
+      reported += 1;
+    },
+  });
+
+  expect(reported).toBe(chunks.length);
 });
