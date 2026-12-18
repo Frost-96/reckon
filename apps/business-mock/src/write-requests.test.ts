@@ -1,3 +1,4 @@
+import { setTimeout as sleep } from "node:timers/promises";
 import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
 import { type BusinessMockUnderTest, startBusinessMock } from "./test-support.ts";
 
@@ -86,6 +87,27 @@ test("each write request is listed with its client ref, its deadline and what be
       clientRef: "op-ship-1",
       deadline: shipment,
       fate: "committed",
+    },
+  ]);
+});
+
+test("requests are listed in the order they arrived, even when a later one is answered first", async () => {
+  await mock.configure({ processingDelayMs: 300 });
+  const first = secondsFromClock(5);
+  const concurrent = secondsFromClock(6);
+
+  const firstAnswered = createAftersales(first);
+  await sleep(50);
+  await createAftersales(concurrent);
+  await firstAnswered;
+
+  expect(await writeRequests()).toEqual([
+    { endpoint: "create_aftersales", clientRef: "op-create-1", deadline: first, fate: "committed" },
+    {
+      endpoint: "create_aftersales",
+      clientRef: "op-create-1",
+      deadline: concurrent,
+      fate: "IDEMPOTENCY_CONCURRENT_REQUEST",
     },
   ]);
 });

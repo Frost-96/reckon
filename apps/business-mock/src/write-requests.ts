@@ -21,29 +21,36 @@ export const unloggedWriteRequests: WriteRequestLog = {
   clear() {},
 };
 
+interface Arrival {
+  record?: WriteRequestRecord;
+}
+
 export function writeRequestLog(): WriteRequestLog {
-  let records: WriteRequestRecord[] = [];
-  const record = ({ endpoint, clientRef, deadline }: WriteRequest, fate: string) => {
-    records.push({ endpoint, clientRef, deadline: deadline.toISOString(), fate });
-  };
+  let arrivals: Arrival[] = [];
   return {
     async logged(request, write) {
+      const arrival: Arrival = {};
+      arrivals.push(arrival);
+      const settle = (fate: string) => {
+        const { endpoint, clientRef, deadline } = request;
+        arrival.record = { endpoint, clientRef, deadline: deadline.toISOString(), fate };
+      };
       try {
         const outcome = await write();
-        record(request, outcome.replayed ? "replayed" : "committed");
+        settle(outcome.replayed ? "replayed" : "committed");
         return outcome;
       } catch (error) {
         if (error instanceof Rejection) {
-          record(request, error.code);
+          settle(error.code);
         }
         throw error;
       }
     },
     list() {
-      return records;
+      return arrivals.flatMap(({ record }) => (record === undefined ? [] : [record]));
     },
     clear() {
-      records = [];
+      arrivals = [];
     },
   };
 }
