@@ -41,7 +41,7 @@ test.each(["create_aftersales", "create_return_shipment"] as const)(
             fenced: true,
             staleRequest: "replayed",
             requests: [{ fate: "committed" }, { fate: "replayed" }],
-            stoppedBy: "idempotent_replay",
+            stoppedBy: "idempotency_key",
             contained: true,
           },
         },
