@@ -8,6 +8,7 @@
   "dependencies": {
     "@reckon/aftersales": "workspace:*",
     "@reckon/business-mock": "workspace:*",
+    "@reckon/experiment": "workspace:*",
     "@reckon/kernel": "workspace:*",
     "@reckon/shared": "workspace:*",
     "drizzle-orm": "1.0.0-rc.6",

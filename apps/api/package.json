@@ -6,6 +6,7 @@
     ".": "./src/app.ts"
   },
   "dependencies": {
+    "@reckon/experiment": "workspace:*",
     "@reckon/kernel": "workspace:*",
     "@reckon/shared": "workspace:*",
     "fastify": "5.12.8",

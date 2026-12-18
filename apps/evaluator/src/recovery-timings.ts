@@ -1,6 +1,6 @@
 import { type ExecutionDb, faultPointLabel, type PlannedFault } from "@reckon/kernel";
-import { executorStarts, faultFirings, handoffs, leaseEvents } from "@reckon/kernel/schema";
-import { and, type Column, eq, gt, gte, type SQL, sql } from "drizzle-orm";
+import { executorStarts, faultFirings, handoffs, leaseEvents, steps } from "@reckon/kernel/schema";
+import { and, type Column, eq, gt, gte, lte, type SQL, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import type { StallReport } from "./stall-report.ts";
 
@@ -16,6 +16,7 @@ export interface FaultReport {
   fired: boolean;
   recovery: RecoveryTimings | null;
   containerRestartMs: number | null;
+  modelCallsBefore: number | null;
   stall?: StallReport;
 }
 
@@ -53,6 +54,14 @@ export async function reportFaults(
       claimMs: msBetween(expired.at, claimed.at),
       rebuildMs: msBetween(claimed.at, rebuilt.at),
       resumeMs: msBetween(rebuilt.at, sql`coalesce(${resumed.at}, ${handoffs.createdAt})`),
+      modelCallsBefore: db.$count(
+        steps,
+        and(
+          eq(steps.taskId, faultFirings.taskId),
+          eq(steps.kind, "model"),
+          lte(steps.createdAt, faultFirings.firedAt),
+        ),
+      ),
     })
     .from(faultFirings)
     .leftJoin(
@@ -89,15 +98,22 @@ export async function reportFaults(
     const faultPoint = faultPointLabel(fault);
     const recovery = recoveries.find((fired) => fired.faultPoint === faultPoint);
     if (recovery === undefined) {
-      return { faultPoint, fired: false, recovery: null, containerRestartMs: null };
+      return {
+        faultPoint,
+        fired: false,
+        recovery: null,
+        containerRestartMs: null,
+        modelCallsBefore: null,
+      };
     }
-    const { detectionMs, claimMs, rebuildMs, resumeMs } = recovery;
+    const { detectionMs, claimMs, rebuildMs, resumeMs, modelCallsBefore } = recovery;
     const restart = restarts.find((fired) => fired.faultPoint === faultPoint);
     return {
       faultPoint,
       fired: true,
       recovery: { detectionMs, claimMs, rebuildMs, resumeMs },
       containerRestartMs: restart?.containerRestartMs ?? null,
+      modelCallsBefore,
     };
   });
 }

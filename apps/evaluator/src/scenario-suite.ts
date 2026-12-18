@@ -1,12 +1,10 @@
-import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { once } from "node:events";
-import { createServer } from "node:net";
 import { join } from "node:path";
 import { idempotencyModes, writeEndpoints } from "@reckon/business-mock/schema";
 import type { IdempotencyMode } from "@reckon/business-mock/settings";
 import type { Arm } from "@reckon/kernel";
 import type { BusinessFaults } from "./business-faults.ts";
+import { freePort, runCommand as run } from "./compose-project.ts";
 import type { DraftFate } from "./customer-view.ts";
 import { type RunOptions, runScenario, type ScenarioResult } from "./run-scenario.ts";
 import { loadScenario, type Scenario } from "./scenario.ts";
@@ -403,28 +401,6 @@ function failuresOf(run: SuiteRun, result: ScenarioResult): string[] {
     );
   }
   return failures;
-}
-
-async function freePort(): Promise<number> {
-  const server = createServer();
-  server.listen(0, "127.0.0.1");
-  await once(server, "listening");
-  const address = server.address();
-  server.close();
-  if (address === null || typeof address === "string") {
-    throw new Error("Could not find a free port");
-  }
-  return address.port;
-}
-
-function run(command: string, args: string[], env: NodeJS.ProcessEnv): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const child = spawn(command, args, { env, stdio: ["ignore", "inherit", "inherit"] });
-    child.on("error", reject);
-    child.on("exit", (code) =>
-      code === 0 ? resolve() : reject(new Error(`${command} ${args.join(" ")} exited ${code}`)),
-    );
-  });
 }
 
 const id = randomBytes(4).toString("hex");

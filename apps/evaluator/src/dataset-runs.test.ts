@@ -2,12 +2,8 @@ import { inMinutes } from "@reckon/business-mock/test-support";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { z } from "zod";
 import { generateDataset, parseScenario, runScenario } from "./index.ts";
-import { businessFixture } from "./scenario.ts";
-import {
-  expectsWantedReturnWritten,
-  type StackUnderTest,
-  startStackUnderTest,
-} from "./test-support.ts";
+import { businessFixture, expectsWantedReturnWritten } from "./scenario.ts";
+import { type StackUnderTest, startStackUnderTest } from "./test-support.ts";
 
 let stack: StackUnderTest;
 

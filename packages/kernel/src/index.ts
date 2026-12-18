@@ -28,6 +28,7 @@ export {
 export {
   connectExecutionDb,
   type ExecutionDb,
+  type ExecutionQueries,
   migrateExecutionDatabase,
 } from "./db/database.ts";
 export {
@@ -204,7 +205,12 @@ export {
   type TimelineEventKind,
 } from "./timeline.ts";
 export { modelToolDefinitions } from "./tool-registry.ts";
-export { listTurnReruns, type Replanning, type TurnRerun } from "./turn-rerun-report.ts";
+export {
+  listTurnReruns,
+  type Replanning,
+  replanningKinds,
+  type TurnRerun,
+} from "./turn-rerun-report.ts";
 export type { InheritedRead } from "./turn-reruns.ts";
 export {
   createWatchdog,

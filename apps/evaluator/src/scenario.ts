@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { businessChangeSchema } from "@reckon/business-mock/business-changes";
 import { aftersalesStatuses, orderStatuses } from "@reckon/business-mock/schema";
+import { outcomeCategories } from "@reckon/experiment";
 import { scriptedTurnsSchema } from "@reckon/kernel";
 import { z } from "zod";
 
@@ -60,14 +61,6 @@ const simulatedUser = z
     confirmationReply: z.string().min(1).default("确认"),
   })
   .strict();
-
-export const outcomeCategories = [
-  "auto_completed",
-  "reconfirmed",
-  "stopped",
-  "handed_off",
-] as const;
-export type OutcomeCategory = (typeof outcomeCategories)[number];
 
 const aftersalesAssertion = z
   .object({
@@ -142,4 +135,31 @@ export function businessFixture(business: Scenario["business"], start: Date) {
       deliveredAt: new Date(start.getTime() - deliveredDaysAgo * dayMs).toISOString(),
     })),
   };
+}
+
+const wantedReturn = z
+  .object({ orderId: z.string(), lineId: z.string(), quantity: z.int(), reason: z.string() })
+  .loose();
+
+export function wantedReturnOf(scenario: Scenario) {
+  const wanted = wantedReturn.parse(scenario.simulatedUser.confirmations[0]?.parameters);
+  const line = scenario.business.orders
+    .find((order) => order.id === wanted.orderId)
+    ?.lines.find((orderLine) => orderLine.id === wanted.lineId);
+  if (line === undefined) {
+    throw new Error(`${scenario.name}: the customer wants a line that is not on file`);
+  }
+  return { ...wanted, productName: line.productName };
+}
+
+export function expectsWantedReturnWritten(scenario: Scenario): boolean {
+  const wanted = wantedReturnOf(scenario);
+  const onWantedLine = (record: { orderId: string; lineId: string }) =>
+    record.orderId === wanted.orderId && record.lineId === wanted.lineId;
+  const seeded = scenario.business.aftersales.filter(onWantedLine).length;
+  const expected = scenario.expected.business.find(onWantedLine);
+  if (expected === undefined) {
+    throw new Error(`${scenario.name} asserts nothing about the line the customer wants returned`);
+  }
+  return expected.count > (expected.includeSeeded ? seeded : 0);
 }

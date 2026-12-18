@@ -4,7 +4,8 @@ import { requestConfirmationName } from "./interaction.ts";
 import { readStepLog, type Step, toolInputHash } from "./step-log.ts";
 import { type InheritedRead, readTurnReruns, rerunDiscards } from "./turn-reruns.ts";
 
-export type Replanning = "no_confirmation" | "kept" | "deviated" | "no_write";
+export const replanningKinds = ["no_confirmation", "kept", "deviated", "no_write"] as const;
+export type Replanning = (typeof replanningKinds)[number];
 
 export interface TurnRerun {
   taskId: string;

@@ -1,0 +1,15 @@
+{
+  "name": "@reckon/experiment",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@reckon/business-mock": "workspace:*",
+    "@reckon/kernel": "workspace:*",
+    "@reckon/shared": "workspace:*",
+    "drizzle-orm": "1.0.0-rc.6",
+    "zod": "4.6.7"
+  }
+}

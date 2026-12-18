@@ -26,6 +26,10 @@ Demo controls (`/demo/...` on the experiment profile's task API) drop write resp
 
 `pnpm test:scenarios` starts and tears down a project of its own on free ports, so it is safe from any checkout. It builds the image and takes minutes, so it stays out of CI.
 
+## Experiments
+
+`pnpm experiment:run` starts compose projects of its own (`reckon-experiment-<id>`, plus `-2`… for `--stacks`), on free ports unless `--project` and the port variables name them, so it is safe from any checkout. It runs the matrix, records every run in the first stack's execution database, writes `experiment-results/<id>.{json,md}` (ignored by git), tears the extra stacks down, and leaves the first running so its task API serves `GET /experiments/<id>`; it prints the command that tears it down. `--down` tears everything down at the end. The full replay matrix is about a thousand runs: narrow it with `--condition`, `--arm` and `--scenario` while developing. `--model real` spends money, so run it only where an issue allows (see below).
+
 ## Real model runs and recordings
 
 `DASHSCOPE_API_KEY` is the only credential: the maintainer keeps it in the repo root's `.env` (ignored by git and by the image build). Compose hands it to the experiment executors; `pnpm scenario --real-model` refuses to start without it in its own environment, so load it into that shell first (`set -a; . ./.env; set +a`). Every real model call costs money against the spend cap (see `GLOSSARY.md`): run only what the issue at hand allows.

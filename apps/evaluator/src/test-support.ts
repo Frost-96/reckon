@@ -22,39 +22,8 @@ import { requireEnv } from "@reckon/shared";
 import { grantReadAccess } from "@reckon/shared/testing";
 import { and, eq, sql } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
-import { z } from "zod";
 import { connectBusinessReader } from "./business-assertions.ts";
 import type { ScenarioEnvironment } from "./run-scenario.ts";
-import type { Scenario } from "./scenario.ts";
-
-const wantedReturn = z
-  .object({ orderId: z.string(), lineId: z.string(), quantity: z.int(), reason: z.string() })
-  .loose();
-
-export function wantedReturnOf(scenario: Scenario) {
-  const wanted = wantedReturn.parse(scenario.simulatedUser.confirmations[0]?.parameters);
-  const line = scenario.business.orders
-    .find((order) => order.id === wanted.orderId)
-    ?.lines.find((orderLine) => orderLine.id === wanted.lineId);
-  if (line === undefined) {
-    throw new Error(`${scenario.name}: the customer wants a line that is not on file`);
-  }
-  return { ...wanted, productName: line.productName };
-}
-
-export function expectsWantedReturnWritten(scenario: Scenario): boolean {
-  const wanted = wantedReturnOf(scenario);
-  const onWantedLine = (record: { orderId: string; lineId: string }) =>
-    record.orderId === wanted.orderId && record.lineId === wanted.lineId;
-  const seeded = scenario.business.aftersales.filter(onWantedLine).length;
-  const expected = scenario.expected.business.find(
-    (assertion) => onWantedLine(assertion) && assertion.includeSeeded,
-  );
-  if (expected === undefined) {
-    throw new Error(`${scenario.name} asserts nothing about the line the customer wants returned`);
-  }
-  return expected.count > seeded;
-}
 
 export interface StackUnderTest {
   environment: ScenarioEnvironment;

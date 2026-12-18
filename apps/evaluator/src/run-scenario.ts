@@ -1,5 +1,6 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import type { IdempotencyMode } from "@reckon/business-mock/settings";
+import type { OutcomeCategory } from "@reckon/experiment";
 import {
   type Arm,
   createRun,
@@ -50,10 +51,11 @@ import {
 import { type ModelUsageReport, reportModelUsage } from "./model-usage.ts";
 import type { RecordingFile } from "./recording-file.ts";
 import { type FaultReport, reportFaults } from "./recovery-timings.ts";
-import { businessFixture, type OutcomeCategory, type Scenario } from "./scenario.ts";
+import { businessFixture, type Scenario } from "./scenario.ts";
 import { type Conversation, converse } from "./simulated-user.ts";
 import { reportStalls } from "./stall-report.ts";
 import { followTask, type TaskStream } from "./task-stream.ts";
+import { auditWrites, type WriteAudit } from "./write-audit.ts";
 
 export interface ScenarioEnvironment {
   taskApiUrl: string;
@@ -124,6 +126,7 @@ export interface ScenarioResult {
   modelUsage: ModelUsageReport;
   turnReruns: TurnRerun[];
   writeIntents: { operation: string; state: WriteIntentState }[];
+  writes: WriteAudit;
   handoff: HandoffReport | null;
   stream?: StreamReport;
 }
@@ -252,6 +255,12 @@ export async function runScenario(
   const handoff = await reportHandoff(environment, conversation);
   const rechecks = await listRechecks(environment.executionDb, conversation.taskId);
   const intents = await listWriteIntents(environment.executionDb, conversation.taskId);
+  const writes = await auditWrites(
+    environment.business.db,
+    scenario.expected.business,
+    othersAftersalesIds(scenario),
+    intents,
+  );
   const finished = await getRun(environment.executionDb, run.id);
   const voided = finished?.divergence ?? null;
   const actual = voided === null ? outcomeOf(conversation, intents) : null;
@@ -288,6 +297,7 @@ export async function runScenario(
     modelUsage: await reportModelUsage(environment.executionDb, run.id),
     turnReruns: await listTurnReruns(environment.executionDb, conversation.taskId),
     writeIntents: intents.map(({ operation, state }) => ({ operation, state })),
+    writes,
     rejections: intents.flatMap(({ operation, state, error }) =>
       state === "REJECTED" && error !== null ? [{ operation, code: error.code }] : [],
     ),
