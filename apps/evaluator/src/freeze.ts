@@ -1,25 +1,28 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createAftersalesPackage } from "@reckon/aftersales";
-import { type BusinessPackage, modelToolDefinitions } from "@reckon/kernel";
+import { type BusinessPackage, modelToolDefinitions, pinnedModel } from "@reckon/kernel";
 import { canonicalHash } from "@reckon/shared";
 import { z } from "zod";
 import { scenarioFileNames, scenarioSetDirectory } from "./dataset.ts";
 
 const hash = z.string().regex(/^[0-9a-f]{64}$/);
 
+const frozenAsAWhole = ["systemPrompt", "toolDefinitions", "model"] as const;
+
 export const freezeRecordSchema = z
   .object({
     testSet: z.record(z.string(), hash),
     systemPrompt: hash,
     toolDefinitions: hash,
+    model: z.string().min(1),
   })
   .strict();
 
 export type FreezeRecord = z.output<typeof freezeRecordSchema>;
 
 export type FreezeChange =
-  | { what: "systemPrompt" | "toolDefinitions" }
+  | { what: (typeof frozenAsAWhole)[number] }
   | { what: "scenario"; name: string; change: "changed" | "added" | "removed" };
 
 export type FreezeCheck =
@@ -30,6 +33,7 @@ export interface FreezeOptions {
   recordPath: string;
   testSetDirectory: string;
   businessPackage: BusinessPackage;
+  model: string;
 }
 
 export function defaultFreezeOptions(): FreezeOptions {
@@ -37,6 +41,7 @@ export function defaultFreezeOptions(): FreezeOptions {
     recordPath: join(import.meta.dirname, "../scenarios/freeze.json"),
     testSetDirectory: scenarioSetDirectory("test"),
     businessPackage: createAftersalesPackage({ businessServiceUrl: "http://business.invalid" }),
+    model: pinnedModel,
   };
 }
 
@@ -57,6 +62,7 @@ async function currentRecord(options: FreezeOptions): Promise<FreezeRecord> {
     testSet,
     systemPrompt: canonicalHash(options.businessPackage.systemPrompt),
     toolDefinitions: canonicalHash(modelToolDefinitions(options.businessPackage)),
+    model: options.model,
   };
 }
 
@@ -81,7 +87,7 @@ async function readRecord(path: string): Promise<FreezeRecord | undefined> {
 
 function compare(frozen: FreezeRecord, current: FreezeRecord): FreezeChange[] {
   const changes: FreezeChange[] = [];
-  for (const what of ["systemPrompt", "toolDefinitions"] as const) {
+  for (const what of frozenAsAWhole) {
     if (frozen[what] !== current[what]) {
       changes.push({ what });
     }
@@ -136,6 +142,8 @@ export function describeFreezeChange(change: FreezeChange): string {
       return "the system prompt changed";
     case "toolDefinitions":
       return "the tool definitions changed";
+    case "model":
+      return "the model changed";
     case "scenario":
       return `test scenario ${change.name} was ${change.change}`;
   }

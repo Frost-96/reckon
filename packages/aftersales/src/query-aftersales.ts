@@ -21,7 +21,7 @@ export function queryAftersalesTool(business: BusinessService): ToolDeclaration 
     description:
       "查询顾客的售后单与进度：每张售后单的商品行、数量、状态、退货运费、寄回单，以及写入时的客户端参考号（clientRef）。给出订单号时只查该订单。",
     parameters: z.object({
-      orderId: z.string().min(1).optional().describe("订单号；留空查询顾客的全部售后单"),
+      orderId: z.string().min(1).optional().describe("订单号；不传这个参数时查询顾客的全部售后单"),
     }),
     volatility: "volatile",
     async run({ orderId }, { customerId, signal }) {
