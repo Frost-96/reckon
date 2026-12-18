@@ -8,6 +8,8 @@ import { scenarioFileNames, scenarioSetDirectory } from "./dataset.ts";
 
 const hash = z.string().regex(/^[0-9a-f]{64}$/);
 
+const frozenAsAWhole = ["systemPrompt", "toolDefinitions", "model"] as const;
+
 export const freezeRecordSchema = z
   .object({
     testSet: z.record(z.string(), hash),
@@ -20,7 +22,7 @@ export const freezeRecordSchema = z
 export type FreezeRecord = z.output<typeof freezeRecordSchema>;
 
 export type FreezeChange =
-  | { what: "systemPrompt" | "toolDefinitions" | "model" }
+  | { what: (typeof frozenAsAWhole)[number] }
   | { what: "scenario"; name: string; change: "changed" | "added" | "removed" };
 
 export type FreezeCheck =
@@ -85,7 +87,7 @@ async function readRecord(path: string): Promise<FreezeRecord | undefined> {
 
 function compare(frozen: FreezeRecord, current: FreezeRecord): FreezeChange[] {
   const changes: FreezeChange[] = [];
-  for (const what of ["systemPrompt", "toolDefinitions", "model"] as const) {
+  for (const what of frozenAsAWhole) {
     if (frozen[what] !== current[what]) {
       changes.push({ what });
     }

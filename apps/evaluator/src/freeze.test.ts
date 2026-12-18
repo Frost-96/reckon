@@ -38,7 +38,7 @@ beforeEach(async () => {
     recordPath: join(directory, "freeze.json"),
     testSetDirectory: join(directory, "test"),
     businessPackage: aftersales,
-    model: "qwen3.7-plus-2026-05-26",
+    model: "model-at-freeze",
   };
   await writeScenarios(options.testSetDirectory, [first, second]);
 });
@@ -67,10 +67,10 @@ test("without a freeze record nothing is frozen", async () => {
   expect(await verifyFreeze(options)).toEqual({ frozen: false });
 });
 
-test("a freeze records a hash of each test scenario, the prompt and the tool definitions, and the model, and verifies as unchanged", async () => {
+test("a freeze records a hash of each test scenario, the prompt, the tool definitions and the model, and verifies as unchanged", async () => {
   const record = await freezeTestSet(options);
 
-  expect(record.model).toBe("qwen3.7-plus-2026-05-26");
+  expect(record.model).toBe("model-at-freeze");
   expect(Object.keys(record.testSet).sort()).toEqual([first.name, second.name].sort());
   expect(record.systemPrompt).toMatch(/^[0-9a-f]{64}$/);
   expect(record.toolDefinitions).toMatch(/^[0-9a-f]{64}$/);
@@ -98,7 +98,7 @@ test.each([
     }),
     [{ what: "toolDefinitions" }],
   ],
-  ["the model", () => ({ model: "qwen3.7-flash-2026-07-15" }), [{ what: "model" }]],
+  ["the model", () => ({ model: "another-model" }), [{ what: "model" }]],
 ])("changing %s after the freeze is reported", async (_what, change, expected) => {
   await freezeTestSet(options);
 
