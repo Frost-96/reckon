@@ -400,3 +400,23 @@ test("every raw chunk is reported to onChunk as it arrives", async () => {
 
   expect(reported).toBe(chunks.length);
 });
+
+test("a chunk the client cannot parse escapes as it is, not as a broken connection", async () => {
+  const model = createOpenAiModel({
+    fetch: async () =>
+      new Response(
+        `data: ${JSON.stringify(chunk({ role: "assistant", content: "好" }))}\n\ndata: {not json\n\n`,
+        {
+          headers: { "content-type": "text/event-stream" },
+        },
+      ),
+    baseURL: bailianBaseUrl,
+    apiKey: "test-key",
+    model: pinnedModel,
+  });
+
+  const failed = model.complete(request);
+
+  await expect(failed).rejects.toThrow("malformed server-sent event JSON");
+  await expect(failed).rejects.not.toBeInstanceOf(APIError);
+});

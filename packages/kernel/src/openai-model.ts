@@ -1,5 +1,5 @@
 import { canonicalHash } from "@reckon/shared";
-import OpenAI, { APIConnectionError, APIError } from "openai";
+import OpenAI, { APIConnectionError } from "openai";
 import type {
   ChatCompletionCreateParamsStreaming,
   ChatCompletionMessageParam,
@@ -64,12 +64,15 @@ async function complete(
     apiKey: options.apiKey,
     baseURL: options.baseURL,
     maxRetries: 0,
-    fetch: (url, init) => {
+    fetch: async (url, init) => {
       if (typeof init?.body !== "string") {
         throw new TypeError("The model request body is not JSON text");
       }
       sentBody = JSON.parse(init.body);
-      return options.fetch(url, init);
+      const response = await options.fetch(url, init);
+      return response.body === null
+        ? response
+        : new Response(markingBreaks(response.body), response);
     },
   });
   const stream = client.chat.completions.stream(chatRequestBody(options.model, request), {
@@ -119,17 +122,50 @@ async function complete(
   };
 }
 
+class ModelStreamBrokeError extends Error {
+  constructor(cause: unknown) {
+    super("The model stream broke", { cause });
+    this.name = "ModelStreamBrokeError";
+  }
+}
+
+function markingBreaks(body: ReadableStream<Uint8Array>): ReadableStream<Uint8Array> {
+  const reader = body.getReader();
+  return new ReadableStream({
+    async pull(controller) {
+      try {
+        const read = await reader.read();
+        if (read.done) {
+          controller.close();
+        } else {
+          controller.enqueue(read.value);
+        }
+      } catch (error) {
+        controller.error(new ModelStreamBrokeError(error));
+      }
+    },
+    cancel: (reason) => reader.cancel(reason),
+  });
+}
+
+function brokenStreamIn(error: unknown): ModelStreamBrokeError | undefined {
+  for (let link = error; link instanceof Error; link = link.cause) {
+    if (link instanceof ModelStreamBrokeError) {
+      return link;
+    }
+  }
+  return undefined;
+}
+
 async function asApiError<T>(read: () => Promise<T>, signal?: AbortSignal): Promise<T> {
   try {
     return await read();
   } catch (error) {
-    if (error instanceof APIError || signal?.aborted) {
+    const broke = signal?.aborted ? undefined : brokenStreamIn(error);
+    if (broke === undefined) {
       throw error;
     }
-    throw new APIConnectionError({
-      message: "The model stream broke",
-      ...(error instanceof Error ? { cause: error } : {}),
-    });
+    throw new APIConnectionError({ message: broke.message, cause: broke });
   }
 }
 
