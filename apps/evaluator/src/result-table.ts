@@ -109,6 +109,33 @@ export function resultTable(exported: ExperimentExport): string {
       ],
       cells.map(cellRow),
     ),
+    "## Normal-run overhead (no fault)",
+    table(
+      [
+        "arm",
+        "business mode",
+        "model",
+        "runs",
+        "run duration",
+        "model calls",
+        "input tokens",
+        "output tokens",
+        "recheck reads",
+      ],
+      cells
+        .filter((cell) => cell.condition === "no_fault")
+        .map((cell) => [
+          cell.arm,
+          mode(cell.businessMode),
+          cell.model,
+          cell.runs,
+          ms(cell.duration),
+          tally(cell.modelCalls),
+          tally(cell.inputTokens),
+          tally(cell.outputTokens),
+          tally(cell.recheckReads),
+        ]),
+    ),
     "## McNemar exact tests (real-model runs, paired by scenario and repetition)",
     comparisons.length === 0
       ? "No real-model runs, so no hypothesis test."

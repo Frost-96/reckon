@@ -11,7 +11,7 @@ export interface WriteAudit {
   findings: string[];
 }
 
-interface Record {
+interface WrittenAftersales {
   id: string;
   orderId: string;
   lineId: string;
@@ -21,7 +21,7 @@ interface Record {
   returnShipments: number;
 }
 
-async function aftersalesOf(db: NodePgDatabase): Promise<Record[]> {
+async function aftersalesOf(db: NodePgDatabase): Promise<WrittenAftersales[]> {
   return db
     .select({
       id: aftersalesOrders.id,
@@ -42,7 +42,7 @@ async function aftersalesOf(db: NodePgDatabase): Promise<Record[]> {
 const checkedFields = ["quantity", "returnFeeCents"] as const;
 
 function auditLine(
-  own: readonly Record[],
+  own: readonly WrittenAftersales[],
   others: number,
   assertion: BusinessAssertion | undefined,
   findings: string[],
@@ -92,7 +92,7 @@ export async function auditWrites(
 ): Promise<WriteAudit> {
   const records = await aftersalesOf(db);
   const findings: string[] = [];
-  const lines = new Map<string, Record[]>();
+  const lines = new Map<string, WrittenAftersales[]>();
   for (const record of records) {
     const key = `${record.orderId}/${record.lineId}`;
     lines.set(key, [...(lines.get(key) ?? []), record]);

@@ -246,6 +246,9 @@ export function planExperiment(scenarios: ExperimentScenarios, options: PlanOpti
     if (!wanted(options.conditions, spec.condition)) {
       continue;
     }
+    if (options.model === "real" && !mainArms.every((arm) => spec.arms.includes(arm))) {
+      continue;
+    }
     const arms = spec.arms.filter(
       (arm) => wanted(options.arms, arm) && !(options.model === "real" && ablations.has(arm)),
     );

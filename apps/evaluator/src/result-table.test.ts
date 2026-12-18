@@ -80,3 +80,26 @@ test("an experiment with no real-model runs says it ran no hypothesis test", () 
 
   expect(table).toContain("No real-model runs, so no hypothesis test.");
 });
+
+test("the no-fault cells are set side by side as the normal-run overhead", () => {
+  const table = resultTable({
+    experiment,
+    ...summarizeExperiment([
+      run({ condition: "no_fault", recoveries: [], durationMs: 9000 }),
+      run({ condition: "no_fault", recoveries: [], arm: "turn_rerun", durationMs: 8000 }),
+      run(),
+    ]),
+  });
+  const overhead = table.slice(
+    table.indexOf("## Normal-run overhead"),
+    table.indexOf("## McNemar"),
+  );
+
+  expect(overhead).toContain(
+    "| call_checkpoint | key, fee check on | replay | 1 | 9000 / 9000 | 5.0 (5) |",
+  );
+  expect(overhead).toContain(
+    "| turn_rerun | key, fee check on | replay | 1 | 8000 / 8000 | 5.0 (5) |",
+  );
+  expect(overhead).not.toContain("crash_between_writes");
+});

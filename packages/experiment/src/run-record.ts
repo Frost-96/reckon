@@ -1,4 +1,4 @@
-import { arms } from "@reckon/kernel";
+import { arms, replanningKinds } from "@reckon/kernel";
 import { z } from "zod";
 
 export const faultConditions = [
@@ -25,8 +25,6 @@ export type OutcomeCategory = (typeof outcomeCategories)[number];
 
 export const runModelKinds = ["scripted", "replay", "real"] as const;
 export type RunModelKind = (typeof runModelKinds)[number];
-
-export const replanningKinds = ["no_confirmation", "kept", "deviated", "no_write"] as const;
 
 const count = z.int().nonnegative();
 const ms = z.number().nonnegative().nullable();

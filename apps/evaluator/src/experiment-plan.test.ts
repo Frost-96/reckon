@@ -212,13 +212,25 @@ test("main scenarios run on the chosen model, the dedicated scenarios scripted, 
   ).toEqual(new Set(["scripted"]));
 });
 
-test("a real-model experiment runs only the three main arms, each cell repeated, and every run says which repetition it is", () => {
+test("a real-model experiment runs only the three main arms, on the frozen test set and the conditions all three take part in, each cell repeated, and every run says which repetition it is", () => {
   const plan = planExperiment(scenarios, { model: "real", repetitions: 3 });
 
   expect(new Set(plan.map((run) => run.arm))).toEqual(
     new Set(["turn_rerun", "call_checkpoint", "handoff_on_failure"]),
   );
   expect(new Set(plan.map((run) => run.model))).toEqual(new Set(["real"]));
+  expect(new Set(plan.map((run) => run.condition))).toEqual(
+    new Set([
+      "no_fault",
+      "brief_unavailability",
+      "crash_after_reads",
+      "lost_response",
+      "late_commit",
+      "crash_between_writes",
+      "prolonged_unavailability",
+    ]),
+  );
+  expect(plan.every((run) => run.scenario.name.startsWith("test-"))).toBe(true);
   const one = plan.filter(
     (run) =>
       run.condition === "crash_between_writes" &&
