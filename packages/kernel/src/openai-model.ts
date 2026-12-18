@@ -1,5 +1,5 @@
 import { canonicalHash } from "@reckon/shared";
-import OpenAI from "openai";
+import OpenAI, { APIConnectionError } from "openai";
 import type {
   ChatCompletionCreateParamsStreaming,
   ChatCompletionMessageParam,
@@ -57,25 +57,36 @@ export function createOpenAiModel(options: OpenAiModelOptions): ModelClient {
 async function complete(
   options: OpenAiModelOptions,
   request: ModelRequest,
-  { signal, onTextDelta }: ModelCallOptions,
+  { signal, onTextDelta, onChunk }: ModelCallOptions,
 ): Promise<ModelResponse> {
   let sentBody: unknown;
   const client = new OpenAI({
     apiKey: options.apiKey,
     baseURL: options.baseURL,
-    fetch: (url, init) => {
+    maxRetries: 0,
+    fetch: async (url, init) => {
       if (typeof init?.body !== "string") {
         throw new TypeError("The model request body is not JSON text");
       }
       sentBody = JSON.parse(init.body);
-      return options.fetch(url, init);
+      const response = await options.fetch(url, init);
+      return response.body === null
+        ? response
+        : new Response(markingBreaks(response.body), response);
     },
   });
   const stream = client.chat.completions.stream(chatRequestBody(options.model, request), {
     ...(signal === undefined ? {} : { signal }),
   });
+  const chunks = stream[Symbol.asyncIterator]();
   let recorded: RecordedModelCall | undefined;
-  for await (const chunk of stream) {
+  for (;;) {
+    const next = await asApiError(() => chunks.next(), signal);
+    if (next.done === true) {
+      break;
+    }
+    const chunk = next.value;
+    onChunk?.();
     if (options.recorder !== undefined && recorded === undefined) {
       recorded = await options.recorder.begin({
         requestHash: requestHashOf(sentBody),
@@ -88,7 +99,7 @@ async function complete(
       await onTextDelta?.(text);
     }
   }
-  const completion = await stream.finalChatCompletion();
+  const completion = await asApiError(() => stream.finalChatCompletion(), signal);
   const choice = completion.choices[0];
   if (choice === undefined) {
     throw new Error(`Model response ${completion.id} has no choice`);
@@ -109,6 +120,53 @@ async function complete(
     model: { requested: options.model, served: completion.model },
     requestHash: requestHashOf(sentBody),
   };
+}
+
+class ModelStreamBrokeError extends Error {
+  constructor(cause: unknown) {
+    super("The model stream broke", { cause });
+    this.name = "ModelStreamBrokeError";
+  }
+}
+
+function markingBreaks(body: ReadableStream<Uint8Array>): ReadableStream<Uint8Array> {
+  const reader = body.getReader();
+  return new ReadableStream({
+    async pull(controller) {
+      try {
+        const read = await reader.read();
+        if (read.done) {
+          controller.close();
+        } else {
+          controller.enqueue(read.value);
+        }
+      } catch (error) {
+        controller.error(new ModelStreamBrokeError(error));
+      }
+    },
+    cancel: (reason) => reader.cancel(reason),
+  });
+}
+
+function brokenStreamIn(error: unknown): ModelStreamBrokeError | undefined {
+  for (let link = error; link instanceof Error; link = link.cause) {
+    if (link instanceof ModelStreamBrokeError) {
+      return link;
+    }
+  }
+  return undefined;
+}
+
+async function asApiError<T>(read: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+  try {
+    return await read();
+  } catch (error) {
+    const broke = signal?.aborted ? undefined : brokenStreamIn(error);
+    if (broke === undefined) {
+      throw error;
+    }
+    throw new APIConnectionError({ message: broke.message, cause: broke });
+  }
 }
 
 type ChatRequestBody = ChatCompletionCreateParamsStreaming & { enable_thinking: boolean };
