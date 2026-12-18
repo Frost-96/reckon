@@ -1,0 +1,82 @@
+import { randomUUID } from "node:crypto";
+import { type RunRecord, summarizeExperiment } from "@reckon/experiment";
+import { expect, test } from "vitest";
+import { resultTable } from "./result-table.ts";
+
+function run(overrides: Partial<RunRecord> = {}): RunRecord {
+  return {
+    runId: randomUUID(),
+    scenario: "test-complete-info-one-line-1",
+    shouldComplete: true,
+    arm: "call_checkpoint",
+    condition: "crash_between_writes",
+    businessMode: { idempotency: "key", feeCheck: true },
+    model: "replay",
+    repetition: 1,
+    demo: false,
+    voided: null,
+    triggered: true,
+    outcome: { expected: "auto_completed", actual: "auto_completed" },
+    businessCorrect: true,
+    duplicateWrites: 0,
+    wrongWrites: 0,
+    toldFailedButWritten: 0,
+    handoffConsistent: null,
+    recoveries: [
+      {
+        faultPoint: "after_write_confirmed:create_aftersales",
+        detectionMs: 10_400,
+        claimMs: 60,
+        rebuildMs: 25,
+        resumeMs: 8,
+        containerRestartMs: null,
+        modelCallsBefore: 4,
+      },
+    ],
+    modelCalls: 5,
+    inputTokens: 1200,
+    outputTokens: 80,
+    repeatedModelCalls: 0,
+    repeatedToolCalls: 0,
+    recheckReads: 2,
+    durationMs: 14_000,
+    replanning: [],
+    problems: [],
+    runError: null,
+    ...overrides,
+  };
+}
+
+const experiment = {
+  id: "e1",
+  name: "replay of the test set",
+  settings: {},
+  createdAt: new Date(0),
+};
+
+test("the result table gives each cell a row with its rates as share, count and 95% interval, and its voided count", () => {
+  const failing = run({
+    businessCorrect: false,
+    duplicateWrites: 1,
+    problems: ["O1/L1: 2 aftersales orders written, 1 too many"],
+  });
+  const table = resultTable({
+    experiment,
+    ...summarizeExperiment([run(), run(), failing, run({ voided: { turn: 2, modelCall: 1 } })]),
+  });
+
+  expect(table).toContain("# replay of the test set");
+  expect(table).toContain(
+    "| call_checkpoint | crash_between_writes | key, fee check on | replay | 3 | 1 | 0 | 0 | 67% (2/3, 21–94%) |",
+  );
+  expect(table).toContain("10400 / 10400");
+  expect(table).toContain(
+    `| ${failing.runId} | test-complete-info-one-line-1 | call_checkpoint | crash_between_writes | key, fee check on | 1 | duplicate_write | O1/L1: 2 aftersales orders written, 1 too many |`,
+  );
+});
+
+test("an experiment with no real-model runs says it ran no hypothesis test", () => {
+  const table = resultTable({ experiment, ...summarizeExperiment([run()]) });
+
+  expect(table).toContain("No real-model runs, so no hypothesis test.");
+});

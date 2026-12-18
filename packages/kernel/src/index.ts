@@ -28,6 +28,7 @@ export {
 export {
   connectExecutionDb,
   type ExecutionDb,
+  type ExecutionQueries,
   migrateExecutionDatabase,
 } from "./db/database.ts";
 export {

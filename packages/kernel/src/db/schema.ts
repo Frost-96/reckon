@@ -302,3 +302,23 @@ export const modelRecordings = pgTable(
   },
   (t) => [primaryKey({ columns: [t.runId, t.requestHash, t.taskId, t.attempt] })],
 );
+
+export const experiments = pgTable("experiments", {
+  id: uuid().primaryKey().defaultRandom(),
+  name: text().notNull(),
+  settings: jsonb().notNull(),
+  createdAt: timestamptz().notNull().defaultNow(),
+});
+
+export const experimentRuns = pgTable(
+  "experiment_runs",
+  {
+    experimentId: uuid()
+      .notNull()
+      .references(() => experiments.id),
+    runId: uuid().notNull(),
+    record: jsonb().notNull(),
+    recordedAt: timestamptz().notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.experimentId, t.runId] })],
+);

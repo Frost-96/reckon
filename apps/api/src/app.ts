@@ -2,6 +2,7 @@ import { connectExecutionDb, createScheduler, createWatchdog } from "@reckon/ker
 import Fastify, { type FastifyInstance } from "fastify";
 import type pg from "pg";
 import { type DemoControlOptions, registerDemoRoutes } from "./demo.ts";
+import { registerExperimentRoutes } from "./experiments.ts";
 import { createTaskEventHub, registerTaskEventRoutes } from "./task-events.ts";
 import { ApiError, registerTaskRoutes } from "./tasks.ts";
 
@@ -34,6 +35,7 @@ export function buildApp(pool: pg.Pool, options: AppOptions = {}): FastifyInstan
   });
 
   registerTaskRoutes(app, db);
+  registerExperimentRoutes(app, db);
   if (options.demoControls !== undefined) {
     registerDemoRoutes(app, db, options.demoControls);
   }

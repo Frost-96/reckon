@@ -184,6 +184,9 @@ importers:
 
   apps/api:
     dependencies:
+      '@reckon/experiment':
+        specifier: workspace:*
+        version: link:../../packages/experiment
       '@reckon/kernel':
         specifier: workspace:*
         version: link:../../packages/kernel
@@ -234,6 +237,9 @@ importers:
       '@reckon/business-mock':
         specifier: workspace:*
         version: link:../business-mock
+      '@reckon/experiment':
+        specifier: workspace:*
+        version: link:../../packages/experiment
       '@reckon/kernel':
         specifier: workspace:*
         version: link:../../packages/kernel
@@ -315,6 +321,21 @@ importers:
       '@reckon/business-mock':
         specifier: workspace:*
         version: link:../../apps/business-mock
+
+  packages/experiment:
+    dependencies:
+      '@reckon/kernel':
+        specifier: workspace:*
+        version: link:../kernel
+      '@reckon/shared':
+        specifier: workspace:*
+        version: link:../shared
+      drizzle-orm:
+        specifier: 1.0.0-rc.6
+        version: 1.0.0-rc.6(@types/pg@8.23.1)(pg@8.23.1)(zod@4.6.7)
+      zod:
+        specifier: 4.6.7
+        version: 4.6.7
 
   packages/kernel:
     dependencies:

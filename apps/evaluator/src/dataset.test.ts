@@ -10,7 +10,7 @@ import {
   scenarioPath,
   scenarioSetDirectory,
 } from "./index.ts";
-import { expectsWantedReturnWritten, wantedReturnOf } from "./test-support.ts";
+import { expectsWantedReturnWritten, wantedReturnOf } from "./scenario.ts";
 
 const dataset = generateDataset();
 const all = [...dataset.dev, ...dataset.test];

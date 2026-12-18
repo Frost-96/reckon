@@ -119,6 +119,7 @@ test("the executor drops itself between the two writes and a peer finishes the r
       fired: true,
       recovery,
       containerRestartMs: expect.any(Number),
+      modelCallsBefore: 4,
     },
   ]);
   for (const segment of Object.values(result.faults[0]?.recovery ?? {})) {
