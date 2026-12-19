@@ -97,7 +97,7 @@ export function EfficiencyChart({ runs }: { runs: readonly RunRecord[] }) {
 
   if (businessMode === undefined) {
     return (
-      <p className="m-0 text-mute">
+      <p className="m-0 text-xs text-mute">
         本次实验没有计入比率、且记下了故障前模型调用数的主实验组运行（轮次级重跑、调用级检查点恢复、故障即转人工），画不出曲线。
       </p>
     );
@@ -182,7 +182,9 @@ export function EfficiencyChart({ runs }: { runs: readonly RunRecord[] }) {
           ]}
         />
       </div>
-      {series.length === 0 && <p className="m-0 text-mute">所选故障条件与模型下没有运行。</p>}
+      {series.length === 0 && (
+        <p className="m-0 text-xs text-mute">所选故障条件与模型下没有运行。</p>
+      )}
       <ul className="m-0 flex list-none flex-wrap gap-3 p-0 text-xs">
         {series.map((one) => (
           <li key={one.arm} className="flex items-center gap-1.5">

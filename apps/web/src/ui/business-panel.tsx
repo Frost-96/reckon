@@ -4,6 +4,7 @@ import type { AftersalesRecord, Consistency, JudgedIntent } from "../demo/demo-a
 import { useBusinessRecords } from "../demo/use-demo.ts";
 import type { TaskState, TimelineEvent } from "../task-api.ts";
 import { Chip, type Tone } from "./chip.tsx";
+import { Panel } from "./panel.tsx";
 
 const verdictLooks: Record<Consistency, { label: string; tone: Tone }> = {
   consistent: { label: "写入意图与业务库一致", tone: "ok" },
@@ -154,12 +155,15 @@ export function BusinessPanel({ taskId, timeline, taskState }: BusinessPanelProp
   const { records, error } = useBusinessRecords(taskId, taskState);
   const fenced = fencedLeaseCount(timeline);
   return (
-    <section className="min-h-0 overflow-auto rounded-2xl border border-line bg-panel px-3.5 py-2.5">
-      <div className="mb-1.5 flex flex-wrap items-center gap-1.5">
-        <h2 className="m-0 mr-1 text-sm font-semibold text-mute">业务库</h2>
-        {records !== undefined && <ConsistencyBadge intents={records.intents} />}
-        {fenced > 0 && <Chip tone="warn">{`已隔离旧持有者 ×${fenced}`}</Chip>}
-      </div>
+    <Panel
+      title="业务库"
+      badges={
+        <>
+          {records !== undefined && <ConsistencyBadge intents={records.intents} />}
+          {fenced > 0 && <Chip tone="warn">{`已隔离旧持有者 ×${fenced}`}</Chip>}
+        </>
+      }
+    >
       {error !== null && (
         <p className="m-0 mb-1.5 text-xs text-mute">{`业务库读取失败：${error.message}`}</p>
       )}
@@ -178,6 +182,6 @@ export function BusinessPanel({ taskId, timeline, taskState }: BusinessPanelProp
           )}
         </>
       )}
-    </section>
+    </Panel>
   );
 }
