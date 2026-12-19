@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { join } from "node:path";
+import { parseArgs } from "node:util";
 import { idempotencyModes, writeEndpoints } from "@reckon/business-mock/schema";
 import type { IdempotencyMode } from "@reckon/business-mock/settings";
 import type { Arm } from "@reckon/kernel";
@@ -9,6 +10,7 @@ import type { DraftFate } from "./customer-view.ts";
 import { type RunOptions, runScenario, type ScenarioResult } from "./run-scenario.ts";
 import { loadScenario, type Scenario } from "./scenario.ts";
 import { connectToStack } from "./stack-environment.ts";
+import { describeArrivals, idempotencyRaceFailures } from "./stall-report.ts";
 
 interface SuiteRun {
   name: string;
@@ -18,9 +20,11 @@ interface SuiteRun {
     | "fee-changed-during-fault"
     | "order-refunded-during-fault"
     | "lost-response-own-application";
+  description?: string;
   expected?: Scenario["expected"];
   options: RunOptions;
   check?: (result: ScenarioResult) => string[];
+  observeOnly?: true;
 }
 
 function intentStates(...expected: string[]) {
@@ -142,6 +146,40 @@ const stalledBeforeSending = (
   },
 });
 
+const leaseShorterThanDeadline =
+  "租约 2 s、心跳 0.5 s、截止时刻 Δ 5 s。假死前最后一次续约至多早 0.5 s，租约在假死后 1.5–2 s 到期；" +
+  "看门狗每 1 s 扫描，至迟 3 s 记过期；对端执行进程每 0.5 s 认领，至迟 3.5 s 接管；" +
+  "唤醒进程每 0.1 s 检查，至迟 ≈3.6 s 发出旧请求，比 5 s 截止时刻早约 1.4 s。" +
+  "接管实例不核验，复查后以同一幂等 key 重发，旧请求与重发谁先到达不可控。";
+
+const stalledAgainstResend = (operation: Operation, idempotencyMode: IdempotencyMode): SuiteRun => {
+  const run = {
+    name: `executor stalled after sending ${operation}, lease shorter than the deadline, idempotency ${idempotencyMode}`,
+    description: leaseShorterThanDeadline,
+    scenario: "return-one-kettle",
+    options: {
+      arm: "no_verify",
+      idempotencyMode,
+      lease: { seconds: 2, heartbeatIntervalMs: 500 },
+      faultPlan: [{ point: "after_sent", target: operation, effect: "stall" }],
+    },
+  } satisfies SuiteRun;
+  if (idempotencyMode === "none") {
+    return { ...run, observeOnly: true };
+  }
+  return {
+    ...run,
+    check: (result) => [
+      ...intentStates("CONFIRMED", "CONFIRMED")(result),
+      ...idempotencyRaceFailures(result.faults[0]?.stall),
+      ...(result.writes.duplicateWrites === 0
+        ? []
+        : [`${result.writes.duplicateWrites} duplicate writes in the business database`]),
+      ...(result.faults[0]?.containerRestartMs == null ? [] : ["the stalled container restarted"]),
+    ],
+  };
+};
+
 const brief = (name: string, businessFaults: BusinessFaults, arm: Arm): SuiteRun => ({
   name,
   scenario: "return-one-kettle",
@@ -259,6 +297,9 @@ const suite: SuiteRun[] = [
   ),
   ...idempotencyModes.flatMap((mode) =>
     writeEndpoints.map((operation) => stalledBeforeSending(operation, mode)),
+  ),
+  ...idempotencyModes.flatMap((mode) =>
+    writeEndpoints.map((operation) => stalledAgainstResend(operation, mode)),
   ),
   {
     name: "crash after a read",
@@ -403,6 +444,59 @@ function failuresOf(run: SuiteRun, result: ScenarioResult): string[] {
   return failures;
 }
 
+function observationsOf(result: ScenarioResult): string[] {
+  const stalls = result.faults.flatMap((fault) =>
+    fault.stall === undefined ? [] : [`${fault.faultPoint}: ${describeArrivals(fault.stall)}`],
+  );
+  if (stalls.length === 0) {
+    return [];
+  }
+  const rejected = new Map(result.rejections.map(({ operation, code }) => [operation, code]));
+  const intents = result.writeIntents
+    .map(({ operation, state }) =>
+      rejected.has(operation) ? `${state} (${rejected.get(operation)})` : state,
+    )
+    .join(", ");
+  const { duplicateWrites, wrongWrites, toldFailedButWritten } = result.writes;
+  return [
+    ...stalls,
+    `write intents ${intents}; duplicate writes ${duplicateWrites}, wrong writes ${wrongWrites}, ` +
+      `told failed but written ${toldFailedButWritten}`,
+  ];
+}
+
+const usage = "Usage: pnpm test:scenarios [--only <text in the run's label>]... [--repeat <n>]";
+const { values: args } = (() => {
+  try {
+    return parseArgs({
+      options: {
+        only: { type: "string", multiple: true, default: [] },
+        repeat: { type: "string", default: "1" },
+      },
+    });
+  } catch (error) {
+    console.error(`${String(error)}\n${usage}`);
+    process.exit(2);
+  }
+})();
+const repeat = Number(args.repeat);
+if (!Number.isInteger(repeat) || repeat < 1) {
+  console.error(`--repeat takes a positive whole number, not ${args.repeat}\n${usage}`);
+  process.exit(2);
+}
+const labelOf = (suiteRun: SuiteRun) =>
+  `${suiteRun.name} [${suiteRun.options.arm ?? "call_checkpoint"}]`;
+const selected = suite
+  .filter(
+    (suiteRun) =>
+      args.only.length === 0 || args.only.some((text) => labelOf(suiteRun).includes(text)),
+  )
+  .flatMap((suiteRun) => Array.from({ length: repeat }, () => suiteRun));
+if (selected.length === 0) {
+  console.error(`No scenario run's label contains ${args.only.join(" or ")}\n${usage}`);
+  process.exit(2);
+}
+
 const id = randomBytes(4).toString("hex");
 const project = `reckon-scenarios-${id}`;
 const imageTag = `scenarios-${id}`;
@@ -444,25 +538,36 @@ try {
   await run("docker", [...compose, "up", "--build", "--detach", "--wait"], stackEnv);
   const stack = connectToStack(stackEnv);
   try {
-    for (const suiteRun of suite) {
-      const label = `${suiteRun.name} [${suiteRun.options.arm ?? "call_checkpoint"}]`;
+    const described = new Set<SuiteRun>();
+    for (const suiteRun of selected) {
+      const label = labelOf(suiteRun);
+      if (suiteRun.description !== undefined && !described.has(suiteRun)) {
+        described.add(suiteRun);
+        console.log(`# ${label}: ${suiteRun.description}`);
+      }
       const started = Date.now();
       let failures: string[];
+      let observations: string[] = [];
       try {
         const loaded = await loadScenario(join(scenarios, `${suiteRun.scenario}.json`));
         const scenario = { ...loaded, expected: suiteRun.expected ?? loaded.expected };
         const result = await runScenario(scenario, stack.environment, suiteRun.options);
-        failures = failuresOf(suiteRun, result);
+        failures = suiteRun.observeOnly ? [] : failuresOf(suiteRun, result);
+        observations = observationsOf(result);
         const timings = result.faults
           .map((fault) => `${fault.faultPoint} ${JSON.stringify(fault.recovery)}`)
           .join("; ");
+        const verdict = suiteRun.observeOnly ? "OBSERVED" : failures.length === 0 ? "PASS" : "FAIL";
         console.log(
-          `${failures.length === 0 ? "PASS" : "FAIL"} ${label} in ${((Date.now() - started) / 1000).toFixed(1)} s` +
+          `${verdict} ${label} in ${((Date.now() - started) / 1000).toFixed(1)} s` +
             (timings === "" ? "" : `; recovery ms: ${timings}`),
         );
       } catch (error) {
         failures = [`could not run: ${error instanceof Error ? error.message : String(error)}`];
         console.log(`FAIL ${label}`);
+      }
+      for (const observation of observations) {
+        console.log(`  * ${observation}`);
       }
       for (const failure of failures) {
         console.log(`  - ${failure}`);
@@ -477,5 +582,12 @@ try {
 }
 
 const failed = outcomes.filter((outcome) => outcome.failures.length > 0);
-console.log(`\n${outcomes.length - failed.length} of ${suite.length} scenario runs passed`);
-process.exitCode = failed.length === 0 && outcomes.length === suite.length ? 0 : 1;
+const observed = outcomes.filter(
+  (outcome) => outcome.run.observeOnly === true && outcome.failures.length === 0,
+).length;
+const judged = selected.filter((suiteRun) => suiteRun.observeOnly !== true).length;
+console.log(
+  `\n${outcomes.length - failed.length - observed} of ${judged} scenario runs passed` +
+    (observed === 0 ? "" : `; ${observed} observed without a verdict`),
+);
+process.exitCode = failed.length === 0 && outcomes.length === selected.length ? 0 : 1;

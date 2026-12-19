@@ -22,7 +22,7 @@ export type Defense =
 export interface StallReport {
   fenced: boolean;
   staleRequest: string | null;
-  requests: { deadline: string; fate: string }[];
+  requests: { deadline: string; fate: string; stale: boolean }[];
   stoppedBy: Defense | null;
   contained: boolean;
 }
@@ -91,12 +91,16 @@ export async function reportStalls(
     const requestBuilt = fault.point === "after_sent";
     const operation = fault.target ?? intents[0]?.operation;
     const intent = intents.find((candidate) => candidate.operation === operation);
-    const requests = writeRequests
-      .filter((request) => request.clientRef === intent?.operationId)
-      .map(({ deadline, fate }) => ({ deadline, fate }));
-    const [stale] = requestBuilt
-      ? requests.toSorted((a, b) => Date.parse(a.deadline) - Date.parse(b.deadline))
+    const sent = writeRequests.filter((request) => request.clientRef === intent?.operationId);
+    const [earliest] = requestBuilt
+      ? sent.toSorted((a, b) => Date.parse(a.deadline) - Date.parse(b.deadline))
       : [];
+    const requests = sent.map(({ deadline, fate }) => ({
+      deadline,
+      fate,
+      stale: earliest !== undefined && deadline === earliest.deadline,
+    }));
+    const stale = requests.find((request) => request.stale);
     const commits = requests.filter((request) => request.fate === "committed").length;
     reports.set(label, {
       fenced,
@@ -107,6 +111,44 @@ export async function reportStalls(
     });
   }
   return reports;
+}
+
+const fatesOfAnIdenticalRequest = new Set(["replayed", "IDEMPOTENCY_CONCURRENT_REQUEST"]);
+
+export function idempotencyRaceFailures(stall: StallReport | undefined): string[] {
+  if (stall === undefined) {
+    return ["the stall was not reported"];
+  }
+  const stale = stall.requests.find((request) => request.stale);
+  const commits = stall.requests.filter((request) => request.fate === "committed").length;
+  const unsettled = stall.requests.filter(
+    (request) => request.fate !== "committed" && !fatesOfAnIdenticalRequest.has(request.fate),
+  );
+  return [
+    ...(stall.fenced ? [] : ["the woken executor's checkpoint was not fenced"]),
+    ...(stale === undefined ? ["the request built before the stall was never answered"] : []),
+    ...(stale !== undefined && stall.requests.length < 2
+      ? ["no resend reached the business service"]
+      : []),
+    ...(stale?.fate === "DEADLINE_EXCEEDED"
+      ? [
+          "the idempotency key never came into play: the request built before the stall ended DEADLINE_EXCEEDED",
+        ]
+      : unsettled.map(
+          (request) =>
+            `the ${request.stale ? "stale request" : "resend"} ended ${request.fate}, not replayed or IDEMPOTENCY_CONCURRENT_REQUEST`,
+        )),
+    ...(commits === 1 || stale === undefined
+      ? []
+      : [`${commits} requests committed under one idempotency key`]),
+  ];
+}
+
+export function describeArrivals(stall: StallReport): string {
+  const arrivals = stall.requests
+    .map((request) => `${request.stale ? "stale" : "resend"} ${request.fate}`)
+    .join(", then ");
+  return `${arrivals === "" ? "no request sent" : arrivals}; stopped by ${stall.stoppedBy ?? "nothing"}`;
 }
 
 const stalledExecutorSettleMs = 10_000;
