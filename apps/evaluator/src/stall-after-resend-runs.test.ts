@@ -40,7 +40,10 @@ test.each(["create_aftersales", "create_return_shipment"] as const)(
           stall: {
             fenced: true,
             staleRequest: "replayed",
-            requests: [{ fate: "committed" }, { fate: "replayed" }],
+            requests: [
+              { fate: "committed", stale: false },
+              { fate: "replayed", stale: true },
+            ],
             stoppedBy: "idempotency_key",
             contained: true,
           },
@@ -84,7 +87,10 @@ test.each([
           stall: {
             fenced: true,
             staleRequest: rule,
-            requests: [{ fate: "committed" }, { fate: rule }],
+            requests: [
+              { fate: "committed", stale: false },
+              { fate: rule, stale: true },
+            ],
             stoppedBy: "business_rule",
             contained: true,
           },
