@@ -6,7 +6,7 @@ export type StackedSegment = (typeof stackedSegments)[number];
 
 export interface SweepBar {
   seconds: number;
-  runs: number;
+  samples: number;
   segments: { segment: StackedSegment; median: number }[];
 }
 
@@ -23,7 +23,7 @@ export function leaseSweepBars(cells: readonly CellSummary[]): SweepChart[] {
     }
     const bar: SweepBar = {
       seconds: cell.lease.seconds,
-      runs: cell.runs,
+      samples: cell.recovery.detection?.count ?? 0,
       segments: stackedSegments.map((segment) => ({
         segment,
         median: cell.recovery[segment]?.median ?? 0,

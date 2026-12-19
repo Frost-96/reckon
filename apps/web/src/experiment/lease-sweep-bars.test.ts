@@ -3,7 +3,7 @@ import type { CellSummary, Spread } from "./experiment-api.ts";
 import { leaseSweepBars } from "./lease-sweep-bars.ts";
 
 function median(value: number): Spread {
-  return { count: 4, median: value, p90: value * 2 };
+  return { count: 3, median: value, p90: value * 2 };
 }
 
 function sweptCell(
@@ -74,7 +74,7 @@ test("each swept lease of a condition with recoveries is one bar of the four seq
       bars: [
         {
           seconds: 3,
-          runs: 4,
+          samples: 3,
           segments: [
             { segment: "detection", median: 2500 },
             { segment: "claim", median: 300 },
@@ -84,7 +84,7 @@ test("each swept lease of a condition with recoveries is one bar of the four seq
         },
         {
           seconds: 30,
-          runs: 4,
+          samples: 3,
           segments: [
             { segment: "detection", median: 28000 },
             { segment: "claim", median: 400 },

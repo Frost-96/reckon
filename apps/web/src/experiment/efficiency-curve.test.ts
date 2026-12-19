@@ -1,6 +1,8 @@
 import { expect, test } from "vitest";
-import { efficiencyCurve } from "./efficiency-curve.ts";
+import { curveBusinessModes, efficiencyCurve } from "./efficiency-curve.ts";
 import type { RunRecord } from "./experiment-api.ts";
+
+const keyMode = { idempotency: "key", feeCheck: true } as const;
 
 let serial = 0;
 
@@ -13,6 +15,7 @@ function run(overrides: Partial<RunRecord> & { callsBefore?: number | null }): R
     arm: "turn_rerun",
     condition: "crash_between_writes",
     model: "replay",
+    businessMode: { idempotency: "key", feeCheck: true },
     lease: null,
     triggered: true,
     unplannedTakeovers: 0,
@@ -34,7 +37,12 @@ test("each main arm averages its repeated model calls over the runs with the sam
   ];
 
   expect(
-    efficiencyCurve(runs, { metric: "repeatedModelCalls", condition: null, model: null }),
+    efficiencyCurve(runs, {
+      metric: "repeatedModelCalls",
+      condition: null,
+      model: null,
+      businessMode: keyMode,
+    }),
   ).toEqual([
     {
       arm: "turn_rerun",
@@ -62,7 +70,12 @@ test("runs left out of every rate are left out of the curve too: run errors, unp
   ];
 
   expect(
-    efficiencyCurve(runs, { metric: "repeatedModelCalls", condition: null, model: null }),
+    efficiencyCurve(runs, {
+      metric: "repeatedModelCalls",
+      condition: null,
+      model: null,
+      businessMode: keyMode,
+    }),
   ).toEqual([{ arm: "turn_rerun", points: [{ callsBefore: 2, mean: 2, runs: 1 }] }]);
 });
 
@@ -77,7 +90,12 @@ test("lease sweep runs, ablation arms and runs with no recorded fault are not on
   ];
 
   expect(
-    efficiencyCurve(runs, { metric: "repeatedModelCalls", condition: null, model: null }),
+    efficiencyCurve(runs, {
+      metric: "repeatedModelCalls",
+      condition: null,
+      model: null,
+      businessMode: keyMode,
+    }),
   ).toEqual([{ arm: "turn_rerun", points: [{ callsBefore: 2, mean: 2, runs: 1 }] }]);
 });
 
@@ -93,6 +111,7 @@ test("the curve can be narrowed to one fault condition and one model, and can pl
       metric: "repeatedToolCalls",
       condition: "crash_after_reads",
       model: "replay",
+      businessMode: keyMode,
     }),
   ).toEqual([{ arm: "turn_rerun", points: [{ callsBefore: 2, mean: 1, runs: 1 }] }]);
 });
@@ -105,8 +124,51 @@ test("the arms come in a fixed order whatever order the runs arrive in", () => {
   ];
 
   expect(
-    efficiencyCurve(runs, { metric: "repeatedModelCalls", condition: null, model: null }).map(
-      (series) => series.arm,
-    ),
+    efficiencyCurve(runs, {
+      metric: "repeatedModelCalls",
+      condition: null,
+      model: null,
+      businessMode: keyMode,
+    }).map((series) => series.arm),
   ).toEqual(["turn_rerun", "call_checkpoint", "handoff_on_failure"]);
+});
+
+test("each business mode is a curve of its own: runs under another idempotency mode or fee check never join its points", () => {
+  const runs = [
+    run({ repeatedModelCalls: 1 }),
+    run({ businessMode: { idempotency: "none", feeCheck: true }, repeatedModelCalls: 5 }),
+    run({ businessMode: { idempotency: "key", feeCheck: false }, repeatedModelCalls: 7 }),
+  ];
+
+  expect(
+    efficiencyCurve(runs, {
+      metric: "repeatedModelCalls",
+      condition: null,
+      model: null,
+      businessMode: keyMode,
+    }),
+  ).toEqual([{ arm: "turn_rerun", points: [{ callsBefore: 2, mean: 1, runs: 1 }] }]);
+  expect(
+    efficiencyCurve(runs, {
+      metric: "repeatedModelCalls",
+      condition: null,
+      model: null,
+      businessMode: { idempotency: "none", feeCheck: true },
+    }),
+  ).toEqual([{ arm: "turn_rerun", points: [{ callsBefore: 2, mean: 5, runs: 1 }] }]);
+});
+
+test("the business modes to choose from are those of the curve's runs, the default mode first", () => {
+  const runs = [
+    run({ businessMode: { idempotency: "none", feeCheck: true } }),
+    run({}),
+    run({ businessMode: { idempotency: "none", feeCheck: true } }),
+    run({
+      businessMode: { idempotency: "key", feeCheck: false },
+      condition: "no_fault",
+      recoveries: [],
+    }),
+  ];
+
+  expect(curveBusinessModes(runs)).toEqual([keyMode, { idempotency: "none", feeCheck: true }]);
 });

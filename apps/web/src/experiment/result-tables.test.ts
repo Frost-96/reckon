@@ -7,6 +7,7 @@ import { leaseSweepBars } from "./lease-sweep-bars.ts";
 import { resultPage, type ShownRow, type ShownTable } from "./result-tables.ts";
 
 const exported = matrixExport as ExperimentExport;
+const sweep = leaseSweepExport as ExperimentExport;
 
 function column(table: ShownTable, row: ShownRow, heading: string) {
   const index = table.headings.indexOf(heading);
@@ -49,6 +50,8 @@ test("a result row shows the export's rates, recovery times and counts as the ev
   expect(shown("业务模式")).toBe("幂等 key，校验运费");
   expect(shown("模型")).toBe("回放");
   expect(shown("租约")).toBe("执行进程默认");
+  const sweptRow = resultPage(sweep).groups[0]?.table as ShownTable;
+  expect(column(sweptRow, sweptRow.rows[0] as ShownRow, "租约")?.text).toBe("3 s，心跳 900 ms");
   expect(shown("计入")).toBe("5");
   expect(shown("业务结果正确")).toBe("100% (5/5, 57–100%)");
   expect(shown("自动完成（应办成）")).toBe("100% (5/5, 57–100%)");
@@ -131,6 +134,7 @@ test("the curve counts the same runs as the result table: per arm and fault cond
       metric: "repeatedModelCalls",
       condition: cell.condition,
       model: cell.model,
+      businessMode: cell.businessMode,
     }).find((candidate) => candidate.arm === cell.arm);
     const runs = series?.points.reduce((sum, point) => sum + point.runs, 0);
     expect(runs, `${cell.arm} ${cell.condition}`).toBe(cell.runs);
@@ -142,6 +146,7 @@ test("on the sample, turn reruns repeat model calls and call checkpoints repeat 
     metric: "repeatedModelCalls",
     condition: null,
     model: null,
+    businessMode: { idempotency: "key", feeCheck: true },
   });
 
   expect(series.find((one) => one.arm === "turn_rerun")?.points).toEqual([
@@ -156,8 +161,6 @@ test("on the sample, turn reruns repeat model calls and call checkpoints repeat 
     series.find((one) => one.arm === "call_checkpoint")?.points.every((point) => point.mean === 0),
   ).toBe(true);
 });
-
-const sweep = leaseSweepExport as ExperimentExport;
 
 test("the lease sweep table lists the swept cells shortest lease first, as the evaluator's result table does", () => {
   const { leaseSweep } = resultPage(sweep);
@@ -199,8 +202,14 @@ test("no misjudgment and no run error reads ok; a run error makes zero misjudgme
     detail: "另有 2 次运行错误未判定，实数未知",
     status: "warn",
   });
-  expect(misjudged({ unplannedExpiries: 3, unplannedTakeovers: 2 })).toMatchObject({
+  expect(misjudged({ unplannedExpiries: 3, unplannedTakeovers: 2 })).toEqual({
     text: "3",
+    detail: null,
+    status: "bad",
+  });
+  expect(misjudged({ unplannedExpiries: 3, unplannedTakeovers: 2, runErrors: 1 })).toEqual({
+    text: "3",
+    detail: "另有 1 次运行错误未判定，实数可能更多",
     status: "bad",
   });
 });
@@ -216,4 +225,72 @@ test("the sweep chart stacks the four recovery segments' medians for each lease 
     [10, 10596],
     [30, 30574],
   ]);
+});
+
+test("a McNemar comparison row shows the export's pair counts and p value", () => {
+  const { comparisons } = resultPage({
+    ...exported,
+    comparisons: [
+      {
+        condition: "crash_between_writes",
+        businessMode: { idempotency: "none", feeCheck: false },
+        metric: "businessCorrect",
+        first: "call_checkpoint",
+        second: "turn_rerun",
+        pairs: 40,
+        both: 30,
+        onlyFirst: 8,
+        onlySecond: 1,
+        neither: 1,
+        pValue: 0.0390625,
+      },
+    ],
+  });
+
+  expect(comparisons.rows[0]?.cells.map((cell) => cell.text)).toEqual([
+    "两次写入之间崩溃",
+    "无幂等，不校验运费",
+    "业务结果正确",
+    "B 调用级检查点恢复",
+    "A 轮次级重跑",
+    "40",
+    "30",
+    "8",
+    "1",
+    "1",
+    "0.0391",
+  ]);
+});
+
+test("a failure case lists its categories and problems; one only left out of the rates is warn, a wrong result is bad", () => {
+  const [run] = exported.runs;
+  const failure = (categories: ExperimentExport["failures"][number]["categories"]) => ({
+    runId: run?.runId ?? "",
+    scenario: "test-complete-info-one-line-1",
+    arm: "turn_rerun" as const,
+    condition: "crash_between_writes" as const,
+    businessMode: { idempotency: "key" as const, feeCheck: true },
+    model: "replay" as const,
+    repetition: 2,
+    outcome: { expected: "auto_completed" as const, actual: "handed_off" as const },
+    categories,
+    problems: ["duplicate aftersales on L1", "outcome handed_off, expected auto_completed"],
+  });
+  const { failures } = resultPage({
+    ...exported,
+    failures: [failure(["duplicate_write", "outcome_mismatch"]), failure(["fault_not_triggered"])],
+  });
+
+  expect(failures.rows[0]?.cells.map((cell) => cell.text)).toEqual([
+    run?.runId,
+    "test-complete-info-one-line-1",
+    "A 轮次级重跑",
+    "两次写入之间崩溃",
+    "幂等 key，校验运费",
+    "2",
+    "重复写入、终态类别不符",
+    "duplicate aftersales on L1；outcome handed_off, expected auto_completed",
+  ]);
+  expect(failures.rows[0]?.cells[6]?.status).toBe("bad");
+  expect(failures.rows[1]?.cells[6]).toMatchObject({ text: "故障未触发", status: "warn" });
 });

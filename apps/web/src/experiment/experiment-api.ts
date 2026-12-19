@@ -25,7 +25,8 @@ export type FaultCondition = (typeof faultConditions)[number];
 
 export type OutcomeCategory = "auto_completed" | "reconfirmed" | "stopped" | "handed_off";
 
-export type RunModelKind = "scripted" | "replay" | "real";
+export const runModelKinds = ["real", "replay", "scripted"] as const;
+export type RunModelKind = (typeof runModelKinds)[number];
 
 export interface BusinessMode {
   idempotency: "key" | "none";
@@ -151,6 +152,7 @@ export interface RunRecord {
   arm: Arm;
   condition: FaultCondition;
   model: RunModelKind;
+  businessMode: BusinessMode;
   lease: LeaseTiming | null;
   triggered: boolean;
   unplannedTakeovers: number;

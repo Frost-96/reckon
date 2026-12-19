@@ -3,6 +3,7 @@ import {
   type CurveArm,
   type CurveFilter,
   type CurveMetric,
+  curveBusinessModes,
   curveRuns,
   efficiencyCurve,
 } from "../experiment/efficiency-curve.ts";
@@ -11,26 +12,28 @@ import {
   faultConditions,
   type RunModelKind,
   type RunRecord,
+  runModelKinds,
 } from "../experiment/experiment-api.ts";
-import { armLabels, conditionLabels } from "../experiment/result-tables.ts";
+import { armLabels, conditionLabels, modelLabels, modeText } from "../experiment/result-tables.ts";
 import { HitArea } from "./hit-area.tsx";
+import { niceCeiling } from "./nice-ceiling.ts";
 
-export const armStrokes: Record<CurveArm, string> = {
-  turn_rerun: "stroke-arm-turn-rerun",
-  call_checkpoint: "stroke-arm-call-checkpoint",
-  handoff_on_failure: "stroke-arm-handoff-on-failure",
-};
-
-const armFills: Record<CurveArm, string> = {
-  turn_rerun: "fill-arm-turn-rerun",
-  call_checkpoint: "fill-arm-call-checkpoint",
-  handoff_on_failure: "fill-arm-handoff-on-failure",
-};
-
-const armSwatches: Record<CurveArm, string> = {
-  turn_rerun: "bg-arm-turn-rerun",
-  call_checkpoint: "bg-arm-call-checkpoint",
-  handoff_on_failure: "bg-arm-handoff-on-failure",
+const armLooks: Record<CurveArm, { stroke: string; fill: string; swatch: string }> = {
+  turn_rerun: {
+    stroke: "stroke-arm-turn-rerun",
+    fill: "fill-arm-turn-rerun",
+    swatch: "bg-arm-turn-rerun",
+  },
+  call_checkpoint: {
+    stroke: "stroke-arm-call-checkpoint",
+    fill: "fill-arm-call-checkpoint",
+    swatch: "bg-arm-call-checkpoint",
+  },
+  handoff_on_failure: {
+    stroke: "stroke-arm-handoff-on-failure",
+    fill: "fill-arm-handoff-on-failure",
+    swatch: "bg-arm-handoff-on-failure",
+  },
 };
 
 const metricLabels: Record<CurveMetric, string> = {
@@ -38,26 +41,11 @@ const metricLabels: Record<CurveMetric, string> = {
   repeatedToolCalls: "重复工具调用（次/运行）",
 };
 
-const modelLabels: Record<RunModelKind, string> = {
-  scripted: "脚本模型",
-  replay: "回放",
-  real: "真实模型",
-};
-
 const width = 640;
 const height = 260;
 const margin = { top: 16, right: 132, bottom: 36, left: 44 };
 const plotWidth = width - margin.left - margin.right;
 const plotHeight = height - margin.top - margin.bottom;
-
-function niceCeiling(value: number): number {
-  if (value <= 1) {
-    return 1;
-  }
-  const magnitude = 10 ** Math.floor(Math.log10(value));
-  const step = [1, 2, 2.5, 5, 10].find((candidate) => candidate * magnitude >= value) ?? 10;
-  return step * magnitude;
-}
 
 function Select<T extends string>({
   label,
@@ -97,22 +85,17 @@ export function EfficiencyChart({ runs }: { runs: readonly RunRecord[] }) {
   const conditions = faultConditions.filter((condition) =>
     plotted.some((run) => run.condition === condition),
   );
-  const models = (["real", "replay", "scripted"] as const).filter((model) =>
-    plotted.some((run) => run.model === model),
-  );
+  const models = runModelKinds.filter((model) => plotted.some((run) => run.model === model));
+  const modes = useMemo(() => curveBusinessModes(runs), [runs]);
+  const [modeIndex, setModeIndex] = useState("0");
   const [metric, setMetric] = useState<CurveMetric>("repeatedModelCalls");
   const [condition, setCondition] = useState<FaultCondition | "all">("all");
   const [model, setModel] = useState<RunModelKind | "all">("all");
   const [hovered, setHovered] = useState<number | null>(null);
 
-  const filter: CurveFilter = {
-    metric,
-    condition: condition === "all" ? null : condition,
-    model: model === "all" ? null : model,
-  };
-  const series = efficiencyCurve(runs, filter);
+  const businessMode = modes[Number(modeIndex)] ?? modes[0];
 
-  if (plotted.length === 0) {
+  if (businessMode === undefined) {
     return (
       <p className="m-0 text-mute">
         本次实验没有计入比率、且记下了故障前模型调用数的主实验组运行（轮次级重跑、调用级检查点恢复、故障即转人工），画不出曲线。
@@ -120,6 +103,13 @@ export function EfficiencyChart({ runs }: { runs: readonly RunRecord[] }) {
     );
   }
 
+  const filter: CurveFilter = {
+    metric,
+    condition: condition === "all" ? null : condition,
+    model: model === "all" ? null : model,
+    businessMode,
+  };
+  const series = efficiencyCurve(runs, filter);
   const xs = [
     ...new Set(series.flatMap((one) => one.points.map((point) => point.callsBefore))),
   ].sort((a, b) => a - b);
@@ -176,6 +166,12 @@ export function EfficiencyChart({ runs }: { runs: readonly RunRecord[] }) {
             ...conditions.map((value) => ({ value, label: conditionLabels[value] })),
           ]}
         />
+        <Select<string>
+          label="业务模式"
+          value={modeIndex}
+          onChange={setModeIndex}
+          options={modes.map((mode, index) => ({ value: String(index), label: modeText(mode) }))}
+        />
         <Select<RunModelKind | "all">
           label="模型"
           value={model}
@@ -190,7 +186,7 @@ export function EfficiencyChart({ runs }: { runs: readonly RunRecord[] }) {
       <ul className="m-0 flex list-none flex-wrap gap-3 p-0 text-xs">
         {series.map((one) => (
           <li key={one.arm} className="flex items-center gap-1.5">
-            <span className={`inline-block h-0.5 w-4 rounded ${armSwatches[one.arm]}`} />
+            <span className={`inline-block h-0.5 w-4 rounded ${armLooks[one.arm].swatch}`} />
             {armLabels[one.arm]}
           </li>
         ))}
@@ -257,7 +253,7 @@ export function EfficiencyChart({ runs }: { runs: readonly RunRecord[] }) {
               <polyline
                 points={one.points.map((p) => `${xOf(p.callsBefore)},${yOf(p.mean)}`).join(" ")}
                 fill="none"
-                className={armStrokes[one.arm]}
+                className={armLooks[one.arm].stroke}
                 strokeWidth={2}
                 strokeLinejoin="round"
                 strokeLinecap="round"
@@ -268,7 +264,7 @@ export function EfficiencyChart({ runs }: { runs: readonly RunRecord[] }) {
                   cx={xOf(p.callsBefore)}
                   cy={yOf(p.mean)}
                   r={4}
-                  className={`${armFills[one.arm]} stroke-panel`}
+                  className={`${armLooks[one.arm].fill} stroke-panel`}
                   strokeWidth={2}
                 />
               ))}
@@ -305,7 +301,7 @@ export function EfficiencyChart({ runs }: { runs: readonly RunRecord[] }) {
             <div className="mb-1 font-semibold">故障前已完成 {hovered} 次模型调用</div>
             {hoveredPoints.map(({ arm, point }) => (
               <div key={arm} className="flex items-center gap-1.5">
-                <span className={`inline-block h-2 w-2 rounded-full ${armSwatches[arm]}`} />
+                <span className={`inline-block h-2 w-2 rounded-full ${armLooks[arm].swatch}`} />
                 {armLabels[arm]}：{formatMean(point.mean)}（{point.runs} 次运行）
               </div>
             ))}

@@ -8,6 +8,7 @@ import {
 } from "../experiment/lease-sweep-bars.ts";
 import { conditionLabels, segmentLabels } from "../experiment/result-tables.ts";
 import { HitArea } from "./hit-area.tsx";
+import { niceCeiling } from "./nice-ceiling.ts";
 
 const segmentFills: Record<StackedSegment, string> = {
   detection: "fill-segment-1",
@@ -30,15 +31,6 @@ const plotWidth = width - margin.left - margin.right;
 const plotHeight = height - margin.top - margin.bottom;
 const barWidth = 24;
 const gap = 2;
-
-function niceCeiling(value: number): number {
-  if (value <= 1) {
-    return 1;
-  }
-  const magnitude = 10 ** Math.floor(Math.log10(value));
-  const step = [1, 2, 2.5, 5, 10].find((candidate) => candidate * magnitude >= value) ?? 10;
-  return step * magnitude;
-}
 
 function seconds(ms: number): string {
   return ms === 0 ? "0 s" : `${(ms / 1000).toFixed(ms >= 10_000 ? 0 : 1)} s`;
@@ -140,7 +132,7 @@ function StackedColumns({ chart }: { chart: SweepChart }) {
             className="pointer-events-none absolute top-2 right-2 rounded-md border border-line bg-panel px-2.5 py-1.5 text-xs shadow-sm"
           >
             <div className="mb-1 font-semibold">
-              租约 {hoveredBar.seconds} s · {hoveredBar.runs} 次运行
+              租约 {hoveredBar.seconds} s · {hoveredBar.samples} 个样本的中位数
             </div>
             {hoveredBar.segments.map(({ segment, median }) => (
               <div key={segment} className="flex items-center gap-1.5">

@@ -1,5 +1,6 @@
 import {
   type Arm,
+  arms,
   type BusinessMode,
   type CellSummary,
   type Comparison,
@@ -61,7 +62,7 @@ export const conditionLabels: Record<FaultCondition, string> = {
   lost_response_own_application: "响应丢失后复查到本任务的申请",
 };
 
-const modelLabels: Record<RunModelKind, string> = {
+export const modelLabels: Record<RunModelKind, string> = {
   scripted: "脚本模型",
   replay: "回放",
   real: "真实模型",
@@ -134,7 +135,9 @@ export function modeText({ idempotency, feeCheck }: BusinessMode): string {
 }
 
 function leaseText(lease: LeaseTiming | null): string {
-  return lease === null ? "执行进程默认" : `${lease.seconds} s`;
+  return lease === null
+    ? "执行进程默认"
+    : `${lease.seconds} s，心跳 ${lease.heartbeatIntervalMs} ms`;
 }
 
 function cellKey(cell: CellSummary): string {
@@ -149,10 +152,8 @@ function byConditionThenArm(a: CellSummary, b: CellSummary): number {
   );
 }
 
-const armSequence: readonly Arm[] = Object.keys(armLabels) as Arm[];
-
 function armOrder(arm: Arm): number {
-  return armSequence.indexOf(arm);
+  return arms.indexOf(arm);
 }
 
 const resultHeadings = [
@@ -271,7 +272,11 @@ export function overheadTable(cells: readonly CellSummary[]): ShownTable {
 
 function misjudgments(cell: CellSummary): Shown {
   if (cell.unplannedExpiries > 0) {
-    return { text: String(cell.unplannedExpiries), detail: null, status: "bad" };
+    return {
+      text: String(cell.unplannedExpiries),
+      detail: cell.runErrors > 0 ? `另有 ${cell.runErrors} 次运行错误未判定，实数可能更多` : null,
+      status: "bad",
+    };
   }
   if (cell.runErrors > 0) {
     return {

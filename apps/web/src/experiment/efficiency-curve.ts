@@ -1,4 +1,10 @@
-import type { Arm, FaultCondition, RunModelKind, RunRecord } from "./experiment-api.ts";
+import type {
+  Arm,
+  BusinessMode,
+  FaultCondition,
+  RunModelKind,
+  RunRecord,
+} from "./experiment-api.ts";
 
 export const curveArms = ["turn_rerun", "call_checkpoint", "handoff_on_failure"] as const;
 export type CurveArm = (typeof curveArms)[number];
@@ -10,6 +16,7 @@ export interface CurveFilter {
   metric: CurveMetric;
   condition: FaultCondition | null;
   model: RunModelKind | null;
+  businessMode: BusinessMode;
 }
 
 export interface CurvePoint {
@@ -45,12 +52,31 @@ export function curveRuns(runs: readonly RunRecord[]): RunRecord[] {
   );
 }
 
+function sameMode(a: BusinessMode, b: BusinessMode): boolean {
+  return a.idempotency === b.idempotency && a.feeCheck === b.feeCheck;
+}
+
+function modeOrder(mode: BusinessMode): number {
+  return (mode.idempotency === "key" ? 0 : 2) + (mode.feeCheck ? 0 : 1);
+}
+
+export function curveBusinessModes(runs: readonly RunRecord[]): BusinessMode[] {
+  const modes: BusinessMode[] = [];
+  for (const { businessMode } of curveRuns(runs)) {
+    if (!modes.some((mode) => sameMode(mode, businessMode))) {
+      modes.push({ idempotency: businessMode.idempotency, feeCheck: businessMode.feeCheck });
+    }
+  }
+  return modes.sort((a, b) => modeOrder(a) - modeOrder(b));
+}
+
 export function efficiencyCurve(
   runs: readonly RunRecord[],
-  { metric, condition, model }: CurveFilter,
+  { metric, condition, model, businessMode }: CurveFilter,
 ): CurveSeries[] {
   const chosen = curveRuns(runs).filter(
     (run) =>
+      sameMode(run.businessMode, businessMode) &&
       (condition === null || run.condition === condition) &&
       (model === null || run.model === model),
   );
