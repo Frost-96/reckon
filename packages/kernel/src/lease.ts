@@ -1,7 +1,8 @@
 import { and, asc, eq, gt, inArray, sql } from "drizzle-orm";
 import type { ExecutionDb, ExecutionTx } from "./db/database.ts";
-import { leaseEvents, tasks } from "./db/schema.ts";
+import { leaseEvents, runs, tasks } from "./db/schema.ts";
 import { recordLeaseEvent, recordLeaseEventOnce } from "./lease-events.ts";
+import { type LeaseTiming, leaseTimingSchema } from "./runs.ts";
 
 export interface Lease {
   taskId: string;
@@ -10,6 +11,7 @@ export interface Lease {
   turn: number;
   owner: string;
   version: number;
+  timing: LeaseTiming;
   needsRecovery: boolean;
   recoveringFrom: "lease_expired" | "external_wait" | null;
   externalWaitSince: Date | null;
@@ -30,14 +32,29 @@ function leaseUntilFromNow(leaseSeconds: number) {
   return sql`now() + make_interval(secs => ${leaseSeconds})`;
 }
 
+async function timingOfRun(
+  tx: ExecutionTx,
+  runId: string | null,
+  defaultLease: LeaseTiming,
+): Promise<LeaseTiming> {
+  if (runId === null) {
+    return defaultLease;
+  }
+  const [run] = await tx
+    .select({ lease: sql<unknown>`${runs.config} -> 'lease'` })
+    .from(runs)
+    .where(eq(runs.id, runId));
+  return leaseTimingSchema.optional().parse(run?.lease ?? undefined) ?? defaultLease;
+}
+
 export async function claimTask(
   db: ExecutionDb,
   owner: string,
-  leaseSeconds: number,
+  defaultLease: LeaseTiming,
 ): Promise<Lease | undefined> {
   return db.transaction(async (tx) => {
     const [candidate] = await tx
-      .select({ id: tasks.id })
+      .select({ id: tasks.id, runId: tasks.runId })
       .from(tasks)
       .where(eq(tasks.state, "READY"))
       .orderBy(asc(tasks.updatedAt), asc(tasks.id))
@@ -46,12 +63,13 @@ export async function claimTask(
     if (candidate === undefined) {
       return undefined;
     }
+    const timing = await timingOfRun(tx, candidate.runId, defaultLease);
     const [claimed] = await tx
       .update(tasks)
       .set({
         state: "RUNNING",
         owner,
-        leaseUntil: leaseUntilFromNow(leaseSeconds),
+        leaseUntil: leaseUntilFromNow(timing.seconds),
         version: sql`${tasks.version} + 1`,
         updatedAt: sql`now()`,
       })
@@ -87,6 +105,7 @@ export async function claimTask(
       turn: claimed.turn,
       owner,
       version: claimed.version,
+      timing,
       needsRecovery: claimed.needsRecovery,
       recoveringFrom,
       externalWaitSince: claimed.externalWaitSince,
@@ -105,14 +124,10 @@ function isHeld(lease: Lease) {
   );
 }
 
-export async function renewLease(
-  db: ExecutionDb,
-  lease: Lease,
-  leaseSeconds: number,
-): Promise<boolean> {
+export async function renewLease(db: ExecutionDb, lease: Lease): Promise<boolean> {
   const renewed = await db
     .update(tasks)
-    .set({ leaseUntil: leaseUntilFromNow(leaseSeconds) })
+    .set({ leaseUntil: leaseUntilFromNow(lease.timing.seconds) })
     .where(isHeld(lease))
     .returning({ id: tasks.id });
   return renewed.length > 0;

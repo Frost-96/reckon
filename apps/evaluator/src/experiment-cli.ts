@@ -13,7 +13,15 @@ import { type Arm, apiKeyVariable, arms } from "@reckon/kernel";
 import { z } from "zod";
 import { freePort, runCommand } from "./compose-project.ts";
 import { scenarioSets } from "./dataset.ts";
-import { loadExperimentScenarios, planExperiment } from "./experiment-plan.ts";
+import {
+  leaseOfSweep,
+  leaseSweepArm,
+  leaseSweepConditions,
+  leaseSweepSeconds,
+  loadExperimentScenarios,
+  planExperiment,
+  planLeaseSweep,
+} from "./experiment-plan.ts";
 import {
   committedRecordingOf,
   type ExperimentEnvironment,
@@ -33,9 +41,17 @@ import { connectToStack, type StackConnection } from "./stack-environment.ts";
 const usage = `Usage: pnpm experiment:run [--set test|dev] [--model replay|scripted|real]
   [--repetitions <n>] [--condition <condition>]... [--arm <arm>]... [--scenario <name>]...
   [--stacks <n>] [--project <name>] [--shuffle-seed <n>] [--name <text>] [--out <dir>] [--down]
+  [--lease-sweep]
 Starts the experiment stack(s), runs the matrix, records every run in the first stack's
 execution database and writes the result table to <out>/<experiment id>.{json,md}.
 The first stack keeps running so its task API serves GET /experiments/<id>, unless --down.
+--lease-sweep runs the lease sweep instead of the matrix: ${leaseSweepArm} under
+${leaseSweepConditions.join(" and ")} at leases of ${leaseSweepSeconds
+  .map((seconds) => {
+    const { heartbeatIntervalMs } = leaseOfSweep(seconds);
+    return `${seconds} s (heartbeat ${heartbeatIntervalMs} ms)`;
+  })
+  .join(", ")}; it takes no --condition or --arm.
 Conditions: ${faultConditions.join(", ")}
 Arms: ${arms.join(", ")}`;
 
@@ -59,6 +75,7 @@ function parseCommandLine() {
       name: { type: "string" },
       out: { type: "string", default: "experiment-results" },
       down: { type: "boolean", default: false },
+      "lease-sweep": { type: "boolean", default: false },
     },
   });
 }
@@ -90,6 +107,11 @@ const shuffleSeed =
     ? undefined
     : parsed(z.coerce.number().int().nonnegative(), values["shuffle-seed"], "--shuffle-seed");
 
+const sweepingLeases = values["lease-sweep"] === true;
+if (sweepingLeases && (conditions !== undefined || chosenArms !== undefined)) {
+  fail("--lease-sweep fixes its own conditions and arm, so it takes no --condition or --arm.");
+}
+
 if (model === "real" && !process.env[apiKeyVariable]) {
   fail(`--model real needs ${apiKeyVariable} in the environment.`);
 }
@@ -112,14 +134,20 @@ if (set === "test") {
   frozenAtStart = check.frozen;
 }
 
-const plan = planExperiment(await loadExperimentScenarios(set), {
+const experimentScenarios = await loadExperimentScenarios(set);
+const narrowing = {
   model,
   repetitions,
-  ...(conditions === undefined ? {} : { conditions }),
-  ...(chosenArms === undefined ? {} : { arms: chosenArms }),
   ...(values.scenario === undefined ? {} : { scenarios: values.scenario }),
   ...(shuffleSeed === undefined ? {} : { shuffleSeed }),
-});
+};
+const plan = sweepingLeases
+  ? planLeaseSweep(experimentScenarios, narrowing)
+  : planExperiment(experimentScenarios, {
+      ...narrowing,
+      ...(conditions === undefined ? {} : { conditions }),
+      ...(chosenArms === undefined ? {} : { arms: chosenArms }),
+    });
 if (plan.length === 0) {
   fail("The filters leave no run to make.");
 }
@@ -195,7 +223,8 @@ for (const signal of ["SIGINT", "SIGTERM"] as const) {
 }
 
 const name =
-  values.name ?? `${model} ${set} set, ${repetitions} repetition${repetitions > 1 ? "s" : ""}`;
+  values.name ??
+  `${sweepingLeases ? "lease sweep, " : ""}${model} ${set} set, ${repetitions} repetition${repetitions > 1 ? "s" : ""}`;
 const connections: StackConnection[] = [];
 try {
   console.log(
@@ -232,8 +261,9 @@ try {
         model,
         repetitions,
         stacks: stacks.map((stack) => stack.project),
-        conditions: conditions ?? "all",
-        arms: chosenArms ?? "all",
+        leaseSweep: sweepingLeases,
+        conditions: sweepingLeases ? leaseSweepConditions : (conditions ?? "all"),
+        arms: sweepingLeases ? [leaseSweepArm] : (chosenArms ?? "all"),
         scenarios: values.scenario ?? "all",
         shuffleSeed: shuffleSeed ?? null,
         imageTag,
@@ -250,8 +280,9 @@ try {
             : failures.length === 0
               ? "ok"
               : `FAIL ${failures.join(", ")}${record.runError === null ? "" : `: ${record.runError}`}`;
+        const lease = run.options.lease === undefined ? "" : ` lease ${run.options.lease.seconds}s`;
         console.log(
-          `[${index + 1}/${total}] ${environment}: ${run.condition} ${run.arm} ${run.businessMode.idempotency}/${run.businessMode.feeCheck ? "fee-on" : "fee-off"} ${run.scenario.name} #${run.repetition} ${verdict} (${(record.durationMs / 1000).toFixed(1)} s)`,
+          `[${index + 1}/${total}] ${environment}: ${run.condition}${lease} ${run.arm} ${run.businessMode.idempotency}/${run.businessMode.feeCheck ? "fee-on" : "fee-off"} ${run.scenario.name} #${run.repetition} ${verdict} (${(record.durationMs / 1000).toFixed(1)} s)`,
         );
       },
     });

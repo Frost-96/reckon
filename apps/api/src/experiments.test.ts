@@ -32,6 +32,7 @@ function run(overrides: Partial<RunRecord> = {}): RunRecord {
     condition: "no_fault",
     businessMode: { idempotency: "key", feeCheck: true },
     model: "replay",
+    lease: null,
     repetition: 1,
     demo: false,
     voided: null,

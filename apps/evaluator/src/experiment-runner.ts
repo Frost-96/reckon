@@ -88,6 +88,7 @@ function plannedFields(run: PlannedRun) {
     condition: run.condition,
     businessMode: run.businessMode,
     model: run.model,
+    lease: run.options.lease ?? null,
     repetition: run.repetition,
   };
 }

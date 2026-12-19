@@ -5,6 +5,7 @@ import {
   loadExperimentScenarios,
   type PlannedRun,
   planExperiment,
+  planLeaseSweep,
 } from "./experiment-plan.ts";
 
 let scenarios: ExperimentScenarios;
@@ -265,4 +266,62 @@ test("a shuffle seed puts the same runs in a fixed random order", () => {
   expect(once.map(key)).toEqual(again.map(key));
   expect(once.map(key)).not.toEqual(ordered.map(key));
   expect([...once.map(key)].sort()).toEqual([...ordered.map(key)].sort());
+});
+
+describe("the lease sweep", () => {
+  test("runs call checkpoint at 3, 10 and 30 second leases, each heartbeat three tenths of its lease, under no fault and a crash between writes, every test scenario that condition takes", () => {
+    const plan = planLeaseSweep(scenarios, { model: "replay" });
+
+    const cells = new Map<string, number>();
+    for (const run of plan) {
+      const key = `${run.options.lease?.seconds}s/${run.options.lease?.heartbeatIntervalMs}ms ${run.condition}`;
+      cells.set(key, (cells.get(key) ?? 0) + 1);
+    }
+    expect(Object.fromEntries(cells)).toEqual({
+      "3s/900ms no_fault": 40,
+      "3s/900ms crash_between_writes": 32,
+      "10s/3000ms no_fault": 40,
+      "10s/3000ms crash_between_writes": 32,
+      "30s/9000ms no_fault": 40,
+      "30s/9000ms crash_between_writes": 32,
+    });
+    expect(new Set(plan.map((run) => run.arm))).toEqual(new Set(["call_checkpoint"]));
+    expect(new Set(plan.map((run) => run.model))).toEqual(new Set(["replay"]));
+    expect(
+      new Set(plan.map((run) => `${run.businessMode.idempotency} ${run.businessMode.feeCheck}`)),
+    ).toEqual(new Set(["key true"]));
+  });
+
+  test("repetitions, scenario filters and a shuffle seed apply across the whole sweep", () => {
+    const plan = planLeaseSweep(scenarios, {
+      model: "replay",
+      repetitions: 2,
+      scenarios: ["test-complete-info-one-line-1"],
+      shuffleSeed: 3,
+    });
+    const key = (run: PlannedRun) =>
+      `${run.options.lease?.seconds} ${run.condition} ${run.repetition}`;
+
+    expect(plan.map(key).sort()).toEqual([
+      "10 crash_between_writes 1",
+      "10 crash_between_writes 2",
+      "10 no_fault 1",
+      "10 no_fault 2",
+      "3 crash_between_writes 1",
+      "3 crash_between_writes 2",
+      "3 no_fault 1",
+      "3 no_fault 2",
+      "30 crash_between_writes 1",
+      "30 crash_between_writes 2",
+      "30 no_fault 1",
+      "30 no_fault 2",
+    ]);
+    expect(plan.map(key)).not.toEqual([...plan.map(key)].sort());
+  });
+
+  test("the main matrix leaves the lease to the executors", () => {
+    const plan = planExperiment(scenarios, { model: "replay" });
+
+    expect(plan.every((run) => run.options.lease === undefined)).toBe(true);
+  });
 });

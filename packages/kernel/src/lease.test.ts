@@ -105,6 +105,55 @@ test("heartbeats keep renewing the lease while a step is still running", async (
   expect(await getTask(db, taskId)).toMatchObject({ state: "WAITING_USER", leaseUntil: null });
 });
 
+function blockEventLoop(ms: number) {
+  const until = Date.now() + ms;
+  while (Date.now() < until) {}
+}
+
+test("one executor takes the lease duration and heartbeat of each run it serves from that run's config", async () => {
+  const shortLease = await taskWithMessage(db, "short", {
+    lease: { seconds: 0.5, heartbeatIntervalMs: 100 },
+  });
+  const longLease = await taskWithMessage(db, "long", {
+    lease: { seconds: 1.5, heartbeatIntervalMs: 100 },
+  });
+  const heldThenBlocked: ScriptedStep = async () => {
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+    blockEventLoop(1000);
+    return { content: "ok" };
+  };
+  const worker = executor([heldThenBlocked, heldThenBlocked], {
+    leaseSeconds: 30,
+    heartbeatIntervalMs: 60_000,
+  });
+
+  expect(await worker.runOnce()).toEqual({ taskId: shortLease, result: "lease_lost" });
+  await sweepUntilExpired(db, shortLease);
+  expect(await worker.runOnce()).toEqual({ taskId: longLease, result: "waiting_user" });
+  expect(await executor([{ content: "ok" }], { owner: "executor-2" }).runOnce()).toEqual({
+    taskId: shortLease,
+    result: "waiting_user",
+  });
+
+  const shortLeaseEvents = (await listLeaseEvents(db, shortLease)).filter(
+    ({ kind }) => kind !== "fenced",
+  );
+  expect(shortLeaseEvents.map(({ kind }) => kind)).toEqual([
+    "claimed",
+    "expired",
+    "claimed",
+    "rebuilt",
+    "resumed",
+  ]);
+  expect((await listLeaseEvents(db, longLease)).map(({ kind }) => kind)).toEqual(["claimed"]);
+}, 15_000);
+
+test("a run whose heartbeat would not come round before its lease ran out is refused", async () => {
+  await expect(
+    taskWithMessage(db, "hi", { lease: { seconds: 1, heartbeatIntervalMs: 1000 } }),
+  ).rejects.toThrow(/heartbeat/);
+});
+
 test("a checkpoint under a version that has moved on is rejected as a whole", async () => {
   const taskId = await taskWithMessage(db, "hi");
   const stale = heldStep({ content: "stale reply" });

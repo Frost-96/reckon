@@ -55,6 +55,18 @@ export const executionBudgetSchema = z
 export type ExecutionBudget = z.output<typeof executionBudgetSchema>;
 export const defaultExecutionBudget: ExecutionBudget = executionBudgetSchema.parse({});
 
+export const leaseTimingSchema = z
+  .object({
+    seconds: z.number().positive(),
+    heartbeatIntervalMs: z.int().positive(),
+  })
+  .strict()
+  .refine((timing) => timing.heartbeatIntervalMs < timing.seconds * 1000, {
+    message: "The heartbeat interval must be shorter than the lease, or every lease runs out",
+  });
+
+export type LeaseTiming = z.output<typeof leaseTimingSchema>;
+
 export const runConfigSchema = z
   .object({
     model: modelSchema,
@@ -68,6 +80,7 @@ export const runConfigSchema = z
       .positive()
       .default(24 * 60 * 60_000),
     arm: z.enum(arms).default("call_checkpoint"),
+    lease: leaseTimingSchema.optional(),
     businessService: z.record(z.string(), z.unknown()).optional(),
     seed: z.string().min(1).optional(),
   })

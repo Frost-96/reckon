@@ -1,4 +1,4 @@
-import type { Arm } from "@reckon/kernel";
+import type { Arm, LeaseTiming } from "@reckon/kernel";
 import { canonicalJson } from "@reckon/shared";
 import type {
   BusinessMode,
@@ -26,15 +26,24 @@ export interface CountedWrites {
   runs: RateInterval | null;
 }
 
+export interface WritesInUnplannedTakeovers {
+  duplicate: number;
+  wrong: number;
+  toldFailedButWritten: number;
+}
+
 export interface CellSummary {
   arm: Arm;
   condition: FaultCondition;
   businessMode: BusinessMode;
   model: RunModelKind;
+  lease: LeaseTiming | null;
   runs: number;
   voided: number;
   notTriggered: number;
   unplannedTakeovers: number;
+  unplannedExpiries: number;
+  writesInUnplannedTakeovers: WritesInUnplannedTakeovers;
   runErrors: number;
   businessCorrect: RateInterval | null;
   autoCompleted: {
@@ -137,7 +146,7 @@ function tally(values: readonly (number | null)[]): Tally | null {
 
 function counted(runs: readonly RunRecord[], count: (run: RunRecord) => number): CountedWrites {
   return {
-    total: runs.reduce((sum, run) => sum + count(run), 0),
+    total: sumOf(runs, count),
     runs: rateOf(runs, (run) => count(run) > 0),
   };
 }
@@ -166,13 +175,18 @@ function exclusionOf(run: RunRecord): Exclusion | null {
   return run.triggered ? null : "fault_not_triggered";
 }
 
+function sumOf(runs: readonly RunRecord[], count: (run: RunRecord) => number): number {
+  return runs.reduce((sum, run) => sum + count(run), 0);
+}
+
 function summarizeCell(
   all: readonly RunRecord[],
-): Omit<CellSummary, "arm" | "condition" | "businessMode" | "model"> {
+): Omit<CellSummary, "arm" | "condition" | "businessMode" | "model" | "lease"> {
   const voided = all.filter((run) => run.voided !== null);
   const valid = all.filter((run) => run.voided === null);
   const excluded = (exclusion: Exclusion) =>
     valid.filter((run) => exclusionOf(run) === exclusion).length;
+  const withUnplannedExpiries = valid.filter((run) => run.unplannedTakeovers > 0);
   const runs = valid.filter((run) => exclusionOf(run) === null);
   const reruns = runs.flatMap((run) =>
     run.replanning.filter((kind) => kind === "kept" || kind === "deviated"),
@@ -182,6 +196,12 @@ function summarizeCell(
     voided: voided.length,
     notTriggered: excluded("fault_not_triggered"),
     unplannedTakeovers: excluded("unplanned_takeover"),
+    unplannedExpiries: sumOf(withUnplannedExpiries, (run) => run.unplannedTakeovers),
+    writesInUnplannedTakeovers: {
+      duplicate: sumOf(withUnplannedExpiries, (run) => run.duplicateWrites),
+      wrong: sumOf(withUnplannedExpiries, (run) => run.wrongWrites),
+      toldFailedButWritten: sumOf(withUnplannedExpiries, (run) => run.toldFailedButWritten),
+    },
     runErrors: excluded("run_error"),
     businessCorrect: rateOf(runs, (run) => run.businessCorrect),
     autoCompleted: {
@@ -325,11 +345,12 @@ function compare(runs: readonly RunRecord[]): Comparison[] {
 
 export function summarizeExperiment(records: readonly RunRecord[]): ExperimentSummary {
   const experimental = records.filter((run) => !run.demo);
-  const cells = groupBy(experimental, ({ arm, condition, businessMode, model }) => ({
+  const cells = groupBy(experimental, ({ arm, condition, businessMode, model, lease }) => ({
     arm,
     condition,
     businessMode,
     model,
+    lease,
   })).map(({ key, runs }) => ({ ...key, ...summarizeCell(runs) }));
   const valid = experimental.filter((run) => run.voided === null);
   const counted = valid.filter((run) => exclusionOf(run) === null);

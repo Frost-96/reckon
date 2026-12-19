@@ -1,5 +1,5 @@
 import { idempotencyModes } from "@reckon/business-mock/schema";
-import { arms, replanningKinds } from "@reckon/kernel";
+import { arms, leaseTimingSchema, replanningKinds } from "@reckon/kernel";
 import { z } from "zod";
 
 export const faultConditions = [
@@ -57,6 +57,7 @@ export const runRecordSchema = z
     condition: z.enum(faultConditions),
     businessMode: businessModeSchema,
     model: z.enum(runModelKinds),
+    lease: leaseTimingSchema.nullable().default(null),
     repetition: z.int().positive(),
     demo: z.boolean(),
     voided: z.object({ turn: z.int(), modelCall: z.int() }).strict().nullable(),

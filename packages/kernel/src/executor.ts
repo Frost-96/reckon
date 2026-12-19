@@ -44,8 +44,10 @@ export interface Executor {
 }
 
 export function createExecutor(options: ExecutorOptions): Executor {
-  const leaseSeconds = options.leaseSeconds ?? 10;
-  const heartbeatIntervalMs = options.heartbeatIntervalMs ?? 3000;
+  const defaultLease = {
+    seconds: options.leaseSeconds ?? 10,
+    heartbeatIntervalMs: options.heartbeatIntervalMs ?? 3000,
+  };
   const pollIntervalMs = options.pollIntervalMs ?? 500;
   const onError = options.onError ?? ((error: unknown) => console.error(error));
   const tools = createToolRegistry(options.businessPackage);
@@ -55,8 +57,8 @@ export function createExecutor(options: ExecutorOptions): Executor {
   async function runClaimed(lease: Lease): Promise<TurnOutcome> {
     const controller = new AbortController();
     const heartbeat = startHeartbeat(
-      () => renewLease(options.db, lease, leaseSeconds),
-      heartbeatIntervalMs,
+      () => renewLease(options.db, lease),
+      lease.timing.heartbeatIntervalMs,
       () => controller.abort(new LeaseLostError(lease.taskId)),
       onError,
     );
@@ -105,7 +107,7 @@ export function createExecutor(options: ExecutorOptions): Executor {
   let previous: Promise<unknown> = Promise.resolve();
   function runOnce(): Promise<TurnOutcome | undefined> {
     const run = previous.then(async () => {
-      const lease = await claimTask(options.db, options.owner, leaseSeconds);
+      const lease = await claimTask(options.db, options.owner, defaultLease);
       return lease === undefined ? undefined : runClaimed(lease);
     });
     previous = run.catch(() => {});
