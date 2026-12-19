@@ -69,7 +69,7 @@ test("the result table gives each cell a row with its rates as share, count and 
 
   expect(table).toContain("# replay of the test set");
   expect(table).toContain(
-    "| call_checkpoint | crash_between_writes | key, fee check on | replay | executors' | 3 | 1 | 0 | 0 | 0 | 67% (2/3, 21–94%) |",
+    "| call_checkpoint | crash_between_writes | key, fee check on | replay | executor default | 3 | 1 | 0 | 0 | 0 | 67% (2/3, 21–94%) |",
   );
   expect(table).toContain("10400 / 10400");
   expect(table).toContain(
@@ -91,7 +91,7 @@ test("each cell lists its unplanned takeovers beside its voided, not-triggered a
 
   expect(table).toContain("| runs | voided | not triggered | unplanned takeovers | run errors |");
   expect(table).toContain(
-    "| call_checkpoint | crash_between_writes | key, fee check on | replay | executors' | 1 | 0 | 1 | 2 | 1 | 100% (1/1,",
+    "| call_checkpoint | crash_between_writes | key, fee check on | replay | executor default | 1 | 0 | 1 | 2 | 1 | 100% (1/1,",
   );
 });
 
@@ -116,10 +116,10 @@ test("the no-fault cells are set side by side as the normal-run overhead", () =>
   );
 
   expect(overhead).toContain(
-    "| call_checkpoint | key, fee check on | replay | executors' | 1 | 9000 / 9000 | 5.0 (5) |",
+    "| call_checkpoint | key, fee check on | replay | executor default | 1 | 9000 / 9000 | 5.0 (5) |",
   );
   expect(overhead).toContain(
-    "| turn_rerun | key, fee check on | replay | executors' | 1 | 8000 / 8000 | 5.0 (5) |",
+    "| turn_rerun | key, fee check on | replay | executor default | 1 | 8000 / 8000 | 5.0 (5) |",
   );
   expect(overhead).not.toContain("crash_between_writes");
 });

@@ -35,22 +35,22 @@ function leaseUntilFromNow(leaseSeconds: number) {
 async function timingOfRun(
   tx: ExecutionTx,
   runId: string | null,
-  unconfigured: LeaseTiming,
+  defaultLease: LeaseTiming,
 ): Promise<LeaseTiming> {
   if (runId === null) {
-    return unconfigured;
+    return defaultLease;
   }
   const [run] = await tx
     .select({ lease: sql<unknown>`${runs.config} -> 'lease'` })
     .from(runs)
     .where(eq(runs.id, runId));
-  return leaseTimingSchema.optional().parse(run?.lease ?? undefined) ?? unconfigured;
+  return leaseTimingSchema.optional().parse(run?.lease ?? undefined) ?? defaultLease;
 }
 
 export async function claimTask(
   db: ExecutionDb,
   owner: string,
-  unconfigured: LeaseTiming,
+  defaultLease: LeaseTiming,
 ): Promise<Lease | undefined> {
   return db.transaction(async (tx) => {
     const [candidate] = await tx
@@ -63,7 +63,7 @@ export async function claimTask(
     if (candidate === undefined) {
       return undefined;
     }
-    const timing = await timingOfRun(tx, candidate.runId, unconfigured);
+    const timing = await timingOfRun(tx, candidate.runId, defaultLease);
     const [claimed] = await tx
       .update(tasks)
       .set({

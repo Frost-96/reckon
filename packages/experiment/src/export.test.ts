@@ -503,6 +503,7 @@ describe("the lease sweep", () => {
         unplannedTakeovers: 1,
         voided: { turn: 1, modelCall: 2 },
       }),
+      record({ ...noFault, lease: short, unplannedTakeovers: 1, runError: "timed out" }),
       record({ ...noFault, lease: long }),
     ]);
 
@@ -517,7 +518,7 @@ describe("the lease sweep", () => {
       {
         seconds: 3,
         unplannedTakeovers: 2,
-        unplannedExpiries: 3,
+        unplannedExpiries: 4,
         writesInUnplannedTakeovers: { duplicate: 1, wrong: 0, toldFailedButWritten: 0 },
       },
       {

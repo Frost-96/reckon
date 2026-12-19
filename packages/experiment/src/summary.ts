@@ -184,10 +184,9 @@ function summarizeCell(
 ): Omit<CellSummary, "arm" | "condition" | "businessMode" | "model" | "lease"> {
   const voided = all.filter((run) => run.voided !== null);
   const valid = all.filter((run) => run.voided === null);
-  const excludedAs = (exclusion: Exclusion) =>
-    valid.filter((run) => exclusionOf(run) === exclusion);
-  const excluded = (exclusion: Exclusion) => excludedAs(exclusion).length;
-  const takenOverUnplanned = excludedAs("unplanned_takeover");
+  const excluded = (exclusion: Exclusion) =>
+    valid.filter((run) => exclusionOf(run) === exclusion).length;
+  const withUnplannedExpiries = valid.filter((run) => run.unplannedTakeovers > 0);
   const runs = valid.filter((run) => exclusionOf(run) === null);
   const reruns = runs.flatMap((run) =>
     run.replanning.filter((kind) => kind === "kept" || kind === "deviated"),
@@ -196,12 +195,12 @@ function summarizeCell(
     runs: runs.length,
     voided: voided.length,
     notTriggered: excluded("fault_not_triggered"),
-    unplannedTakeovers: takenOverUnplanned.length,
-    unplannedExpiries: sumOf(takenOverUnplanned, (run) => run.unplannedTakeovers),
+    unplannedTakeovers: excluded("unplanned_takeover"),
+    unplannedExpiries: sumOf(withUnplannedExpiries, (run) => run.unplannedTakeovers),
     writesInUnplannedTakeovers: {
-      duplicate: sumOf(takenOverUnplanned, (run) => run.duplicateWrites),
-      wrong: sumOf(takenOverUnplanned, (run) => run.wrongWrites),
-      toldFailedButWritten: sumOf(takenOverUnplanned, (run) => run.toldFailedButWritten),
+      duplicate: sumOf(withUnplannedExpiries, (run) => run.duplicateWrites),
+      wrong: sumOf(withUnplannedExpiries, (run) => run.wrongWrites),
+      toldFailedButWritten: sumOf(withUnplannedExpiries, (run) => run.toldFailedButWritten),
     },
     runErrors: excluded("run_error"),
     businessCorrect: rateOf(runs, (run) => run.businessCorrect),

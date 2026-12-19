@@ -34,11 +34,6 @@ export interface ExperimentScenarios {
   ownApplication: DedicatedScenario;
 }
 
-export type LeaseSweepOptions = Pick<
-  PlanOptions,
-  "model" | "repetitions" | "scenarios" | "shuffleSeed"
->;
-
 export interface PlanOptions {
   model: RunModelKind;
   repetitions?: number;
@@ -274,7 +269,13 @@ export function planExperiment(scenarios: ExperimentScenarios, options: PlanOpti
   return options.shuffleSeed === undefined ? plan : shuffled(plan, options.shuffleSeed);
 }
 
+export type LeaseSweepOptions = Pick<
+  PlanOptions,
+  "model" | "repetitions" | "scenarios" | "shuffleSeed"
+>;
+
 export const leaseSweepSeconds = [3, 10, 30] as const;
+export const leaseSweepArm: Arm = "call_checkpoint";
 const heartbeatShareOfLease = 0.3;
 
 export const leaseSweepConditions = [
@@ -296,7 +297,7 @@ export function planLeaseSweep(
     return planExperiment(scenarios, {
       ...unshuffled,
       conditions: leaseSweepConditions,
-      arms: ["call_checkpoint"],
+      arms: [leaseSweepArm],
     }).map((run) => ({ ...run, options: { ...run.options, lease } }));
   });
   return shuffleSeed === undefined ? plan : shuffled(plan, shuffleSeed);

@@ -37,9 +37,9 @@ function mode({ idempotency, feeCheck }: BusinessMode): string {
   return `${idempotency}, fee check ${feeCheck ? "on" : "off"}`;
 }
 
-function leaseOf(lease: LeaseTiming | null): string {
+function leaseLabel(lease: LeaseTiming | null): string {
   return lease === null
-    ? "executors'"
+    ? "executor default"
     : `${lease.seconds} s, heartbeat ${lease.heartbeatIntervalMs} ms`;
 }
 
@@ -110,7 +110,7 @@ function cellRow(cell: CellSummary): (string | number)[] {
     cell.condition,
     mode(cell.businessMode),
     cell.model,
-    leaseOf(cell.lease),
+    leaseLabel(cell.lease),
     cell.runs,
     cell.voided,
     cell.notTriggered,
@@ -198,7 +198,7 @@ export function resultTable(exported: ExperimentExport): string {
           cell.arm,
           mode(cell.businessMode),
           cell.model,
-          leaseOf(cell.lease),
+          leaseLabel(cell.lease),
           cell.runs,
           ms(cell.duration),
           tally(cell.modelCalls),
@@ -207,7 +207,7 @@ export function resultTable(exported: ExperimentExport): string {
           tally(cell.recheckReads),
         ]),
     ),
-    "## Lease sweep (unplanned lease expiries: takeovers no planned fault accounts for)",
+    "## Lease sweep (unplanned lease expiries: takeovers no planned fault accounts for; recovery times and run durations leave out the runs that had one)",
     leaseSweep(cells),
     "## McNemar exact tests (real-model runs, paired by scenario and repetition)",
     comparisons.length === 0

@@ -44,7 +44,7 @@ export interface Executor {
 }
 
 export function createExecutor(options: ExecutorOptions): Executor {
-  const unconfigured = {
+  const defaultLease = {
     seconds: options.leaseSeconds ?? 10,
     heartbeatIntervalMs: options.heartbeatIntervalMs ?? 3000,
   };
@@ -107,7 +107,7 @@ export function createExecutor(options: ExecutorOptions): Executor {
   let previous: Promise<unknown> = Promise.resolve();
   function runOnce(): Promise<TurnOutcome | undefined> {
     const run = previous.then(async () => {
-      const lease = await claimTask(options.db, options.owner, unconfigured);
+      const lease = await claimTask(options.db, options.owner, defaultLease);
       return lease === undefined ? undefined : runClaimed(lease);
     });
     previous = run.catch(() => {});

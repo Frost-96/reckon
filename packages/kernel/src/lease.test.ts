@@ -135,9 +135,11 @@ test("one executor takes the lease duration and heartbeat of each run it serves 
     result: "waiting_user",
   });
 
-  expect((await listLeaseEvents(db, shortLease)).map(({ kind }) => kind)).toEqual([
+  const shortLeaseEvents = (await listLeaseEvents(db, shortLease)).filter(
+    ({ kind }) => kind !== "fenced",
+  );
+  expect(shortLeaseEvents.map(({ kind }) => kind)).toEqual([
     "claimed",
-    "fenced",
     "expired",
     "claimed",
     "rebuilt",

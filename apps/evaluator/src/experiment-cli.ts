@@ -15,6 +15,7 @@ import { freePort, runCommand } from "./compose-project.ts";
 import { scenarioSets } from "./dataset.ts";
 import {
   leaseOfSweep,
+  leaseSweepArm,
   leaseSweepConditions,
   leaseSweepSeconds,
   loadExperimentScenarios,
@@ -44,7 +45,7 @@ const usage = `Usage: pnpm experiment:run [--set test|dev] [--model replay|scrip
 Starts the experiment stack(s), runs the matrix, records every run in the first stack's
 execution database and writes the result table to <out>/<experiment id>.{json,md}.
 The first stack keeps running so its task API serves GET /experiments/<id>, unless --down.
---lease-sweep runs the lease sweep instead of the matrix: call_checkpoint under
+--lease-sweep runs the lease sweep instead of the matrix: ${leaseSweepArm} under
 ${leaseSweepConditions.join(" and ")} at leases of ${leaseSweepSeconds
   .map((seconds) => {
     const { heartbeatIntervalMs } = leaseOfSweep(seconds);
@@ -262,7 +263,7 @@ try {
         stacks: stacks.map((stack) => stack.project),
         leaseSweep: sweepingLeases,
         conditions: sweepingLeases ? leaseSweepConditions : (conditions ?? "all"),
-        arms: sweepingLeases ? ["call_checkpoint"] : (chosenArms ?? "all"),
+        arms: sweepingLeases ? [leaseSweepArm] : (chosenArms ?? "all"),
         scenarios: values.scenario ?? "all",
         shuffleSeed: shuffleSeed ?? null,
         imageTag,
