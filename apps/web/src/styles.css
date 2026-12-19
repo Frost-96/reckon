@@ -16,6 +16,14 @@
   --color-soft-info: #eaf0fd;
   --color-exp: #f2b705;
 
+  --color-arm-turn-rerun: #c2408a;
+  --color-arm-call-checkpoint: #6250d6;
+  --color-arm-handoff-on-failure: #40b1b7;
+  --color-segment-1: #3a2382;
+  --color-segment-2: #5943b3;
+  --color-segment-3: #7c6fd4;
+  --color-segment-4: #a39de9;
+
   --text-2xs: 0.6875rem;
   --text-xs: 0.75rem;
   --text-sm: 0.8125rem;
