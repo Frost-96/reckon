@@ -12,6 +12,7 @@ function run(overrides: Partial<RunRecord> = {}): RunRecord {
     condition: "crash_between_writes",
     businessMode: { idempotency: "key", feeCheck: true },
     model: "replay",
+    lease: null,
     repetition: 1,
     demo: false,
     voided: null,
@@ -68,7 +69,7 @@ test("the result table gives each cell a row with its rates as share, count and 
 
   expect(table).toContain("# replay of the test set");
   expect(table).toContain(
-    "| call_checkpoint | crash_between_writes | key, fee check on | replay | 3 | 1 | 0 | 0 | 0 | 67% (2/3, 21–94%) |",
+    "| call_checkpoint | crash_between_writes | key, fee check on | replay | executors' | 3 | 1 | 0 | 0 | 0 | 67% (2/3, 21–94%) |",
   );
   expect(table).toContain("10400 / 10400");
   expect(table).toContain(
@@ -90,7 +91,7 @@ test("each cell lists its unplanned takeovers beside its voided, not-triggered a
 
   expect(table).toContain("| runs | voided | not triggered | unplanned takeovers | run errors |");
   expect(table).toContain(
-    "| call_checkpoint | crash_between_writes | key, fee check on | replay | 1 | 0 | 1 | 2 | 1 | 100% (1/1,",
+    "| call_checkpoint | crash_between_writes | key, fee check on | replay | executors' | 1 | 0 | 1 | 2 | 1 | 100% (1/1,",
   );
 });
 
@@ -115,10 +116,42 @@ test("the no-fault cells are set side by side as the normal-run overhead", () =>
   );
 
   expect(overhead).toContain(
-    "| call_checkpoint | key, fee check on | replay | 1 | 9000 / 9000 | 5.0 (5) |",
+    "| call_checkpoint | key, fee check on | replay | executors' | 1 | 9000 / 9000 | 5.0 (5) |",
   );
   expect(overhead).toContain(
-    "| turn_rerun | key, fee check on | replay | 1 | 8000 / 8000 | 5.0 (5) |",
+    "| turn_rerun | key, fee check on | replay | executors' | 1 | 8000 / 8000 | 5.0 (5) |",
   );
   expect(overhead).not.toContain("crash_between_writes");
+});
+
+test("the lease sweep sets its cells side by side by lease, with the recovery segments and every unplanned lease expiry, zero included", () => {
+  const short = { seconds: 3, heartbeatIntervalMs: 900 };
+  const long = { seconds: 30, heartbeatIntervalMs: 9000 };
+  const noFault = { condition: "no_fault" as const, recoveries: [] };
+  const table = resultTable({
+    experiment,
+    ...summarizeExperiment([
+      run({ lease: long }),
+      run({ ...noFault, lease: long }),
+      run({ ...noFault, lease: short, unplannedTakeovers: 2, duplicateWrites: 1 }),
+      run({ ...noFault, lease: short }),
+      run(),
+    ]),
+  });
+  const sweep = table.slice(table.indexOf("## Lease sweep"), table.indexOf("## McNemar"));
+
+  expect(table).toContain("| replay | 3 s, heartbeat 900 ms | 1 | 0 | 0 | 1 | 0 |");
+  expect(
+    sweep.split("\n").filter((line) => line.startsWith("| 3") || line.startsWith("| 30")),
+  ).toEqual([
+    "| 3 s | 900 ms | no_fault | 1 | 0 | 0 | 0 | 1 | 2 | 1 / 0 / 0 | – | – | – | – | 14000 / 14000 |",
+    "| 30 s | 9000 ms | no_fault | 1 | 0 | 0 | 0 | 0 | 0 | 0 / 0 / 0 | – | – | – | – | 14000 / 14000 |",
+    "| 30 s | 9000 ms | crash_between_writes | 1 | 0 | 0 | 0 | 0 | 0 | 0 / 0 / 0 | 10400 / 10400 | 60 / 60 | 25 / 25 | 8 / 8 | 14000 / 14000 |",
+  ]);
+});
+
+test("an experiment without a lease sweep says so", () => {
+  const table = resultTable({ experiment, ...summarizeExperiment([run()]) });
+
+  expect(table).toContain("No lease sweep in this experiment.");
 });

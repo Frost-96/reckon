@@ -1,11 +1,13 @@
-import type {
-  BusinessMode,
-  CellSummary,
-  ExperimentExport,
-  RateInterval,
-  Spread,
-  Tally,
+import {
+  type BusinessMode,
+  type CellSummary,
+  type ExperimentExport,
+  faultConditions,
+  type RateInterval,
+  type Spread,
+  type Tally,
 } from "@reckon/experiment";
+import type { LeaseTiming } from "@reckon/kernel";
 
 function hundredths(value: number): number {
   return Math.round(value * 100);
@@ -35,6 +37,12 @@ function mode({ idempotency, feeCheck }: BusinessMode): string {
   return `${idempotency}, fee check ${feeCheck ? "on" : "off"}`;
 }
 
+function leaseOf(lease: LeaseTiming | null): string {
+  return lease === null
+    ? "executors'"
+    : `${lease.seconds} s, heartbeat ${lease.heartbeatIntervalMs} ms`;
+}
+
 function row(cells: readonly (string | number)[]): string {
   return `| ${cells.join(" | ")} |`;
 }
@@ -43,12 +51,66 @@ function table(headings: readonly string[], rows: readonly (readonly (string | n
   return [row(headings), row(headings.map(() => "---")), ...rows.map(row)].join("\n");
 }
 
+function bySweptLease(cells: readonly CellSummary[]) {
+  return cells
+    .flatMap((cell) => (cell.lease === null ? [] : [{ ...cell, lease: cell.lease }]))
+    .sort(
+      (a, b) =>
+        a.lease.seconds - b.lease.seconds ||
+        faultConditions.indexOf(a.condition) - faultConditions.indexOf(b.condition),
+    );
+}
+
+function leaseSweep(cells: readonly CellSummary[]): string {
+  const swept = bySweptLease(cells);
+  if (swept.length === 0) {
+    return "No lease sweep in this experiment.";
+  }
+  return table(
+    [
+      "lease",
+      "heartbeat",
+      "fault condition",
+      "runs",
+      "voided",
+      "not triggered",
+      "run errors",
+      "unplanned takeovers",
+      "unplanned lease expiries",
+      "duplicate / wrong / told-failed writes in them",
+      "lease expiry detected",
+      "claimed by a peer",
+      "state rebuilt",
+      "resumed",
+      "run duration",
+    ],
+    swept.map((cell) => [
+      `${cell.lease.seconds} s`,
+      `${cell.lease.heartbeatIntervalMs} ms`,
+      cell.condition,
+      cell.runs,
+      cell.voided,
+      cell.notTriggered,
+      cell.runErrors,
+      cell.unplannedTakeovers,
+      cell.unplannedExpiries,
+      `${cell.writesInUnplannedTakeovers.duplicate} / ${cell.writesInUnplannedTakeovers.wrong} / ${cell.writesInUnplannedTakeovers.toldFailedButWritten}`,
+      ms(cell.recovery.detection),
+      ms(cell.recovery.claim),
+      ms(cell.recovery.rebuild),
+      ms(cell.recovery.resume),
+      ms(cell.duration),
+    ]),
+  );
+}
+
 function cellRow(cell: CellSummary): (string | number)[] {
   return [
     cell.arm,
     cell.condition,
     mode(cell.businessMode),
     cell.model,
+    leaseOf(cell.lease),
     cell.runs,
     cell.voided,
     cell.notTriggered,
@@ -88,6 +150,7 @@ export function resultTable(exported: ExperimentExport): string {
         "fault condition",
         "business mode",
         "model",
+        "lease",
         "runs",
         "voided",
         "not triggered",
@@ -121,6 +184,7 @@ export function resultTable(exported: ExperimentExport): string {
         "arm",
         "business mode",
         "model",
+        "lease",
         "runs",
         "run duration",
         "model calls",
@@ -134,6 +198,7 @@ export function resultTable(exported: ExperimentExport): string {
           cell.arm,
           mode(cell.businessMode),
           cell.model,
+          leaseOf(cell.lease),
           cell.runs,
           ms(cell.duration),
           tally(cell.modelCalls),
@@ -142,6 +207,8 @@ export function resultTable(exported: ExperimentExport): string {
           tally(cell.recheckReads),
         ]),
     ),
+    "## Lease sweep (unplanned lease expiries: takeovers no planned fault accounts for)",
+    leaseSweep(cells),
     "## McNemar exact tests (real-model runs, paired by scenario and repetition)",
     comparisons.length === 0
       ? "No real-model runs, so no hypothesis test."

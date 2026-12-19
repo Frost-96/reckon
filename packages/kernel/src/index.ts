@@ -135,6 +135,8 @@ export {
   executionBudgetSchema,
   FaultAlreadyPlannedError,
   getRun,
+  type LeaseTiming,
+  leaseTimingSchema,
   type ModelConfig,
   markDemoRun,
   modelOfRun,

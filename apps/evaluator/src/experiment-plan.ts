@@ -5,7 +5,7 @@ import {
   faultConditions,
   type RunModelKind,
 } from "@reckon/experiment";
-import type { Arm, PlannedFault } from "@reckon/kernel";
+import type { Arm, LeaseTiming, PlannedFault } from "@reckon/kernel";
 import type { BusinessFaults } from "./business-faults.ts";
 import { loadScenarioSet, type ScenarioSet, scenarioSetDirectory } from "./dataset.ts";
 import type { RunOptions } from "./run-scenario.ts";
@@ -33,6 +33,11 @@ export interface ExperimentScenarios {
   businessChange: DedicatedScenario[];
   ownApplication: DedicatedScenario;
 }
+
+export type LeaseSweepOptions = Pick<
+  PlanOptions,
+  "model" | "repetitions" | "scenarios" | "shuffleSeed"
+>;
 
 export interface PlanOptions {
   model: RunModelKind;
@@ -267,4 +272,32 @@ export function planExperiment(scenarios: ExperimentScenarios, options: PlanOpti
     }
   }
   return options.shuffleSeed === undefined ? plan : shuffled(plan, options.shuffleSeed);
+}
+
+export const leaseSweepSeconds = [3, 10, 30] as const;
+const heartbeatShareOfLease = 0.3;
+
+export const leaseSweepConditions = [
+  "no_fault",
+  "crash_between_writes",
+] as const satisfies FaultCondition[];
+
+export function leaseOfSweep(seconds: number): LeaseTiming {
+  return { seconds, heartbeatIntervalMs: Math.round(seconds * 1000 * heartbeatShareOfLease) };
+}
+
+export function planLeaseSweep(
+  scenarios: ExperimentScenarios,
+  options: LeaseSweepOptions,
+): PlannedRun[] {
+  const { shuffleSeed, ...unshuffled } = options;
+  const plan = leaseSweepSeconds.flatMap((seconds) => {
+    const lease = leaseOfSweep(seconds);
+    return planExperiment(scenarios, {
+      ...unshuffled,
+      conditions: leaseSweepConditions,
+      arms: ["call_checkpoint"],
+    }).map((run) => ({ ...run, options: { ...run.options, lease } }));
+  });
+  return shuffleSeed === undefined ? plan : shuffled(plan, shuffleSeed);
 }

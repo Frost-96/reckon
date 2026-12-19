@@ -10,6 +10,7 @@ import {
   getHandoff,
   getRun,
   type HandoffInfo,
+  type LeaseTiming,
   listRechecks,
   listTurnReruns,
   listWriteIntents,
@@ -86,6 +87,7 @@ export interface RunOptions {
   retryPolicy?: RetryPolicyInput;
   externalWait?: ExternalWaitInput;
   clockRate?: number;
+  lease?: LeaseTiming;
   watchStream?: boolean;
 }
 
@@ -172,6 +174,7 @@ export async function prepareRun(
       faultPlan,
       businessService,
       ...(options.arm === undefined ? {} : { arm: options.arm }),
+      ...(options.lease === undefined ? {} : { lease: options.lease }),
       ...(options.retryPolicy === undefined ? {} : { retryPolicy: options.retryPolicy }),
       ...(options.externalWait === undefined ? {} : { externalWait: options.externalWait }),
       ...(clock === undefined ? {} : { clock }),

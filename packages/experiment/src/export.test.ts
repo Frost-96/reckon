@@ -29,6 +29,7 @@ function record(overrides: Partial<RunRecord> = {}): RunRecord {
     condition: "crash_between_writes",
     businessMode: { idempotency: "key", feeCheck: true },
     model: "replay",
+    lease: null,
     repetition: 1,
     demo: false,
     voided: null,
@@ -460,5 +461,71 @@ describe("unplanned takeovers", () => {
     await expect(recordExperimentRun(database.db, id, legacy as RunRecord)).rejects.toThrow(
       /unplannedTakeovers/,
     );
+  });
+});
+
+describe("the lease sweep", () => {
+  const short = { seconds: 3, heartbeatIntervalMs: 900 };
+  const long = { seconds: 30, heartbeatIntervalMs: 9000 };
+
+  test("cells split by the lease the runs were configured with; a run left to the executors' lease is a cell of its own", async () => {
+    const { cells } = await exported([
+      record({ lease: short }),
+      record({ lease: long }),
+      record(),
+      record({ lease: short }),
+    ]);
+
+    expect(cells.map(({ lease, runs }) => [lease?.seconds ?? null, runs])).toEqual([
+      [3, 2],
+      [30, 1],
+      [null, 1],
+    ]);
+  });
+
+  test("a run recorded before leases could be configured reads as left to the executors' lease", async () => {
+    const { lease: _, ...earlier } = record();
+    const { id } = await createExperiment(database.db, { name: "earlier", settings: {} });
+    await recordExperimentRun(database.db, id, earlier as RunRecord);
+
+    expect((await exportExperiment(database.db, id))?.cells).toMatchObject([{ lease: null }]);
+  });
+
+  test("each cell counts every lease expiry no planned fault accounts for, zero included, and the writes in the runs they happened in", async () => {
+    const noFault = { condition: "no_fault" as const, recoveries: [] };
+    const { cells } = await exported([
+      record({ ...noFault, lease: short, unplannedTakeovers: 2 }),
+      record({ ...noFault, lease: short, unplannedTakeovers: 1, duplicateWrites: 1 }),
+      record({ ...noFault, lease: short, duplicateWrites: 1 }),
+      record({
+        ...noFault,
+        lease: short,
+        unplannedTakeovers: 1,
+        voided: { turn: 1, modelCall: 2 },
+      }),
+      record({ ...noFault, lease: long }),
+    ]);
+
+    expect(
+      cells.map(({ lease, unplannedTakeovers, unplannedExpiries, writesInUnplannedTakeovers }) => ({
+        seconds: lease?.seconds,
+        unplannedTakeovers,
+        unplannedExpiries,
+        writesInUnplannedTakeovers,
+      })),
+    ).toEqual([
+      {
+        seconds: 3,
+        unplannedTakeovers: 2,
+        unplannedExpiries: 3,
+        writesInUnplannedTakeovers: { duplicate: 1, wrong: 0, toldFailedButWritten: 0 },
+      },
+      {
+        seconds: 30,
+        unplannedTakeovers: 0,
+        unplannedExpiries: 0,
+        writesInUnplannedTakeovers: { duplicate: 0, wrong: 0, toldFailedButWritten: 0 },
+      },
+    ]);
   });
 });
