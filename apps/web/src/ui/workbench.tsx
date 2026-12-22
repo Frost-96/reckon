@@ -10,6 +10,7 @@ import { BusinessPanel } from "./business-panel.tsx";
 import { Chip } from "./chip.tsx";
 import { ConversationPanel } from "./conversation-panel.tsx";
 import { DemoBar } from "./demo-bar.tsx";
+import { PageHeader } from "./page-header.tsx";
 import { TaskStateChip } from "./task-state-chip.tsx";
 import { TimelinePanel } from "./timeline-panel.tsx";
 import { ViewSwitch } from "./view-switch.tsx";
@@ -38,15 +39,14 @@ export function Workbench({ taskId }: { taskId: string }) {
 
   return (
     <div className="flex h-full flex-col">
-      <header className="flex flex-wrap items-center gap-2.5 border-b border-line bg-panel px-4 py-2.5">
-        <h1 className="m-0 mr-2 text-lg">售后 Agent · 工作台</h1>
+      <PageHeader title="售后 Agent · 工作台">
         {task !== undefined && <TaskStateChip state={task.state} />}
         {task !== undefined && (
           <Chip tone={stream === "open" ? "ok" : "warn"}>{streamLabels[stream]}</Chip>
         )}
         <span className="flex-1" />
         <ViewSwitch view={view} onSwitch={switchView} />
-      </header>
+      </PageHeader>
       {task !== undefined && panels.has("demo_controls") && (
         <DemoBar taskId={taskId} orderLines={orderLines} />
       )}

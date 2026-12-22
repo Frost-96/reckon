@@ -6,6 +6,7 @@ const taskApiUrl = process.env.TASK_API_URL ?? `http://localhost:${process.env.A
 const proxy: Record<string, ProxyOptions> = {
   "/tasks": { target: taskApiUrl },
   "/demo": { target: taskApiUrl },
+  "/experiments": { target: taskApiUrl },
 };
 
 export default defineConfig({

@@ -2,6 +2,7 @@ import { Fragment } from "react";
 import type { WriteIntentView } from "../timeline/timeline.ts";
 import { Chip } from "./chip.tsx";
 import { writeIntentTones } from "./looks.ts";
+import { Panel } from "./panel.tsx";
 
 function timeOfDay(at: string): string {
   return new Date(at).toLocaleTimeString("zh-CN", { hour12: false });
@@ -51,8 +52,7 @@ function WriteIntentCard({ intent }: { intent: WriteIntentView }) {
 
 export function WriteIntentPanel({ intents }: { intents: readonly WriteIntentView[] }) {
   return (
-    <section className="min-h-0 overflow-auto rounded-2xl border border-line bg-panel px-3.5 py-2.5">
-      <h2 className="m-0 mb-1.5 text-sm font-semibold text-mute">写入意图</h2>
+    <Panel title="写入意图">
       {intents.length === 0 ? (
         <p className="m-0 text-xs text-mute">还没有写入意图</p>
       ) : (
@@ -62,6 +62,6 @@ export function WriteIntentPanel({ intents }: { intents: readonly WriteIntentVie
           ))}
         </ul>
       )}
-    </section>
+    </Panel>
   );
 }
