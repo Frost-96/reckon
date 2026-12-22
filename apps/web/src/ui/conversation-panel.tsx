@@ -19,10 +19,10 @@ interface ConversationPanelProps {
 function PanelHeader({ task }: { task: Task }) {
   return (
     <>
-      <header className="flex items-center justify-between gap-2 border-b border-line bg-panel px-3.5 py-2.5 font-semibold">
+      <header className="flex items-center justify-between gap-2 border-b border-line bg-panel px-3.5 py-2.5 text-lg font-semibold">
         对话工作台 · 以顾客 {task.customerId} 身份
       </header>
-      <div className="flex justify-between gap-2 border-b border-line bg-panel px-3.5 py-1 text-xs text-mute">
+      <div className="flex justify-between gap-2 border-b border-line bg-panel px-3.5 py-1 text-sm text-mute">
         <span className="font-mono">任务 {task.id}</span>
         <span>点一条消息，右侧定位到它所在的轮次 · 第 {task.turn} 轮</span>
       </div>
@@ -34,7 +34,7 @@ function PhoneHeader() {
   return (
     <header className="flex flex-col items-center gap-1 border-b border-line bg-panel px-3.5 pt-2 pb-2.5">
       <span className="h-1.5 w-16 rounded-full bg-line" />
-      <span className="font-semibold">售后客服</span>
+      <span className="text-lg font-semibold">售后客服</span>
     </header>
   );
 }
@@ -73,7 +73,7 @@ export function ConversationPanel({
     <section className={`flex min-h-0 flex-col overflow-hidden bg-bg ${frameLooks[view]}`}>
       {view === "customer" ? <PhoneHeader /> : <PanelHeader task={task} />}
       {notice !== null && (
-        <div className="flex items-center justify-between gap-2 border-b border-bad/30 bg-soft-bad px-3.5 py-1.5 text-xs text-bad">
+        <div className="flex items-center justify-between gap-2 border-b border-bad/30 bg-soft-bad px-3.5 py-1.5 text-sm text-bad-ink">
           <span>{notice}</span>
           <Button onClick={dismissNotice}>知道了</Button>
         </div>

@@ -22,7 +22,7 @@ export function Composer({ open, hint, placeholder, inputRef, onSend }: Composer
 
   return (
     <form className="flex flex-col gap-1 border-t border-line bg-panel p-2.5" onSubmit={submit}>
-      {hint !== null && <p className="m-0 px-1 text-xs text-mute">{hint}</p>}
+      {hint !== null && <p className="m-0 px-1 text-sm text-mute">{hint}</p>}
       <div className="flex gap-2">
         <input
           ref={inputRef}

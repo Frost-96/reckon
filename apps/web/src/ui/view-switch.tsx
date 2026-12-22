@@ -17,7 +17,7 @@ export function ViewSwitch({ view, onSwitch }: { view: View; onSwitch(view: View
           type="button"
           aria-pressed={candidate === view}
           onClick={() => onSwitch(candidate)}
-          className={`cursor-pointer border-0 px-2.5 py-1 text-xs ${candidate === view ? "bg-info text-panel" : "bg-panel text-ink"}`}
+          className={`cursor-pointer border-0 px-3 py-1 text-sm ${candidate === view ? "bg-info text-panel" : "bg-panel text-ink"}`}
         >
           {viewLabels[candidate]}
         </button>

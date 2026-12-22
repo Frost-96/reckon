@@ -3,6 +3,7 @@ import { type ReactNode, useState } from "react";
 import { demoRefusalOf, type OrderLine } from "../demo/demo.ts";
 import { type DemoControls, planFault } from "../demo/demo-api.ts";
 import { businessChangingControls, useDemoControls } from "../demo/use-demo.ts";
+import { toneInks } from "./looks.ts";
 
 const faultPointLabels: Record<string, string> = {
   after_read_before_checkpoint: "读到结果后、写检查点前",
@@ -49,10 +50,10 @@ function ControlButton({ label, note, disabled = false, onClick }: ControlButton
       type="button"
       disabled={disabled}
       onClick={onClick}
-      className="cursor-pointer rounded-lg border border-exp/60 bg-panel px-2 py-1 text-left text-xs disabled:cursor-not-allowed disabled:opacity-60"
+      className="cursor-pointer rounded-lg border border-exp-line bg-panel px-2.5 py-1 text-left text-sm disabled:cursor-not-allowed disabled:opacity-60"
     >
       {label}
-      <small className="block text-2xs text-mute">{note}</small>
+      <small className="block text-sm text-mute">{note}</small>
     </button>
   );
 }
@@ -60,7 +61,7 @@ function ControlButton({ label, note, disabled = false, onClick }: ControlButton
 function Group({ title, children }: { title: string; children: ReactNode }) {
   return (
     <div className="flex flex-wrap items-center gap-1.5">
-      <span className="text-2xs font-semibold text-[#8a6500]">{title}</span>
+      <span className="text-sm font-semibold text-exp-ink">{title}</span>
       {children}
     </div>
   );
@@ -133,63 +134,67 @@ function Controls({ taskId, orderLines, controls }: DemoBarProps & { controls: D
   }
 
   return (
-    <section className="mx-4 mt-2 flex flex-col gap-1.5 rounded-xl border-2 border-dashed border-exp bg-[repeating-linear-gradient(135deg,#fffbea,#fffbea_10px,#fff6cf_10px,#fff6cf_20px)] px-2.5 py-2">
-      <h2 className="m-0 text-xs font-semibold text-[#8a6500]">
+    <details
+      open
+      className="exp-zone group mx-4 mt-2 rounded-xl border-2 border-dashed border-exp px-3 py-1.5"
+    >
+      <summary className="cursor-pointer text-sm font-semibold text-exp-ink select-none">
         实验环境 · 演示控制（正式实验只走命令行）
-      </h2>
-      <Group title="注入故障">
-        {controls.faultEffects.map((candidate) => (
-          <label key={candidate} className="flex items-center gap-1 text-xs">
-            <input
-              type="radio"
-              name="fault-effect"
-              checked={candidate === effect}
-              onChange={() => setEffect(candidate)}
+        <span className="font-normal group-open:hidden"> · 已收起，点开注入故障</span>
+      </summary>
+      <div className="flex flex-col gap-1.5 pt-1.5 pb-0.5">
+        <Group title="注入故障">
+          {controls.faultEffects.map((candidate) => (
+            <label key={candidate} className="flex items-center gap-1 text-sm">
+              <input
+                type="radio"
+                name="fault-effect"
+                checked={candidate === effect}
+                onChange={() => setEffect(candidate)}
+              />
+              {effectLabels[candidate] ?? candidate}
+            </label>
+          ))}
+          {controls.faultPoints.map((point) => (
+            <ControlButton
+              key={point}
+              label={faultPointLabels[point] ?? point}
+              note={faultNote(planned.get(point), point)}
+              disabled={planned.has(point) || busy !== null}
+              onClick={() => void fault(point)}
             />
-            {effectLabels[candidate] ?? candidate}
-          </label>
-        ))}
-        {controls.faultPoints.map((point) => (
-          <ControlButton
-            key={point}
-            label={faultPointLabels[point] ?? point}
-            note={faultNote(planned.get(point), point)}
-            disabled={planned.has(point) || busy !== null}
-            onClick={() => void fault(point)}
-          />
-        ))}
-      </Group>
-      <Group title="丢弃写入响应">
-        {writeEndpoints.map((endpoint) => (
-          <ControlButton
-            key={endpoint}
-            label={endpoint}
-            note="下一次提交后断开连接"
-            disabled={busy !== null}
-            onClick={() => dropResponse(endpoint)}
-          />
-        ))}
-      </Group>
-      <Group title="改动业务状态">
-        {orderLines.length === 0 && (
-          <span className="text-xs text-mute">Agent 提到具体订单行后，这里才能插入他人申请。</span>
-        )}
-        {orderLines.map((line) => (
-          <ControlButton
-            key={`${line.orderId}/${line.lineId}`}
-            label={`他人申请 ${line.orderId}/${line.lineId} × ${line.quantity}`}
-            note="他人对同一订单行提交售后申请"
-            disabled={busy !== null}
-            onClick={() => otherApplication(line)}
-          />
-        ))}
-      </Group>
-      {notice !== null && (
-        <p className={`m-0 text-xs ${notice.tone === "ok" ? "text-ok" : "text-bad"}`}>
-          {notice.text}
-        </p>
-      )}
-    </section>
+          ))}
+        </Group>
+        <Group title="丢弃写入响应">
+          {writeEndpoints.map((endpoint) => (
+            <ControlButton
+              key={endpoint}
+              label={endpoint}
+              note="下一次提交后断开连接"
+              disabled={busy !== null}
+              onClick={() => dropResponse(endpoint)}
+            />
+          ))}
+        </Group>
+        <Group title="改动业务状态">
+          {orderLines.length === 0 && (
+            <span className="text-sm text-mute">
+              Agent 提到具体订单行后，这里才能插入他人申请。
+            </span>
+          )}
+          {orderLines.map((line) => (
+            <ControlButton
+              key={`${line.orderId}/${line.lineId}`}
+              label={`他人申请 ${line.orderId}/${line.lineId} × ${line.quantity}`}
+              note="他人对同一订单行提交售后申请"
+              disabled={busy !== null}
+              onClick={() => otherApplication(line)}
+            />
+          ))}
+        </Group>
+        {notice !== null && <p className={`m-0 text-sm ${toneInks[notice.tone]}`}>{notice.text}</p>}
+      </div>
+    </details>
   );
 }
 

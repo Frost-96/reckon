@@ -1,20 +1,33 @@
 @import "tailwindcss";
 
 @theme {
+  --color-*: initial;
+  --text-*: initial;
+
   --color-bg: #f6f7f9;
   --color-panel: #fff;
   --color-ink: #1d2330;
-  --color-mute: #6b7385;
+  --color-mute: #5a6275;
   --color-line: #e3e6ec;
+
   --color-ok: #1f9d55;
   --color-warn: #d98a00;
   --color-bad: #d64045;
   --color-info: #3b6fd9;
+  --color-ok-ink: #146c39;
+  --color-warn-ink: #7d4f00;
+  --color-bad-ink: #a3262c;
+  --color-info-ink: #2a52a8;
   --color-soft-ok: #e7f6ee;
   --color-soft-warn: #fff4dc;
   --color-soft-bad: #fde9ea;
   --color-soft-info: #eaf0fd;
+
   --color-exp: #f2b705;
+  --color-exp-ink: #8a6500;
+  --color-exp-line: #e3c766;
+  --color-exp-stripe: #fffbea;
+  --color-exp-stripe-alt: #fff6cf;
 
   --color-arm-turn-rerun: #c2408a;
   --color-arm-call-checkpoint: #6250d6;
@@ -24,11 +37,16 @@
   --color-segment-3: #7c6fd4;
   --color-segment-4: #a39de9;
 
-  --text-2xs: 0.6875rem;
-  --text-xs: 0.75rem;
-  --text-sm: 0.8125rem;
-  --text-base: 0.875rem;
-  --text-lg: 1rem;
+  --text-sm: 0.875rem;
+  --text-sm--line-height: 1.25rem;
+  --text-md: 0.9375rem;
+  --text-md--line-height: 1.375rem;
+  --text-base: 1rem;
+  --text-base--line-height: 1.5rem;
+  --text-lg: 1.125rem;
+  --text-lg--line-height: 1.625rem;
+  --text-xl: 1.25rem;
+  --text-xl--line-height: 1.75rem;
 
   --font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
   --font-mono: ui-monospace, Menlo, monospace;
@@ -42,4 +60,12 @@ body,
 
 body {
   @apply m-0 bg-bg font-sans text-base text-ink;
+}
+
+.exp-zone {
+  background: repeating-linear-gradient(
+    135deg,
+    var(--color-exp-stripe) 0 0.625rem,
+    var(--color-exp-stripe-alt) 0.625rem 1.25rem
+  );
 }

@@ -3,7 +3,7 @@ import type { StreamStatus } from "../conversation/use-task-conversation.ts";
 import { useTaskConversation } from "../conversation/use-task-conversation.ts";
 import { orderLinesOf } from "../demo/demo.ts";
 import { useDemoControls } from "../demo/use-demo.ts";
-import { groupTurns, writeIntentsOf } from "../timeline/timeline.ts";
+import { groupTurns, timelineMarks, writeIntentsOf } from "../timeline/timeline.ts";
 import { useView } from "../workbench/use-view.ts";
 import { panelsOf } from "../workbench/view.ts";
 import { BusinessPanel } from "./business-panel.tsx";
@@ -31,6 +31,7 @@ export function Workbench({ taskId }: { taskId: string }) {
   const { task, missing, failed, stream, messages, timeline } = conversation;
   const [selectedTurn, setSelectedTurn] = useState<number | null>(null);
   const groups = useMemo(() => groupTurns(timeline, messages), [timeline, messages]);
+  const marks = useMemo(() => timelineMarks(timeline), [timeline]);
   const intents = useMemo(() => writeIntentsOf(timeline), [timeline]);
   const orderLines = useMemo(() => orderLinesOf(messages, timeline), [messages, timeline]);
   const demo = useDemoControls();
@@ -60,7 +61,7 @@ export function Workbench({ taskId }: { taskId: string }) {
           className={
             view === "customer"
               ? "flex min-h-0 flex-1 justify-center px-4 py-3"
-              : "grid min-h-0 flex-1 grid-cols-[minmax(21rem,38%)_1fr] gap-3 px-4 py-3"
+              : "grid min-h-0 flex-1 grid-cols-[minmax(22rem,36%)_1fr] gap-3 px-4 py-3"
           }
         >
           <ConversationPanel
@@ -74,12 +75,14 @@ export function Workbench({ taskId }: { taskId: string }) {
             <div className="grid min-h-0 grid-rows-[1fr_auto] gap-3">
               <TimelinePanel
                 groups={groups}
+                marks={marks}
                 latestTurn={task.turn}
                 selectedTurn={selectedTurn}
+                onSelectTurn={setSelectedTurn}
                 onFollow={() => setSelectedTurn(null)}
               />
               <div
-                className={`grid max-h-64 min-h-0 gap-3 ${panels.has("business") ? "grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)]" : "grid-cols-1"}`}
+                className={`grid max-h-56 min-h-0 gap-3 ${panels.has("business") ? "grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)]" : "grid-cols-1"}`}
               >
                 {panels.has("write_intents") && <WriteIntentPanel intents={intents} />}
                 {panels.has("business") && (

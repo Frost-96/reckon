@@ -28,7 +28,7 @@ export function ConfirmationCard({
   const faded = state === "superseded" ? "opacity-60" : "";
   return (
     <div className={`mt-2 rounded-lg border border-line bg-bg p-2 ${faded}`}>
-      <dl className="m-0 grid grid-cols-[max-content_1fr] gap-x-3 gap-y-0.5 text-sm">
+      <dl className="m-0 grid grid-cols-[max-content_1fr] gap-x-3 gap-y-0.5 text-md">
         {fields.map(({ label: name, value }) => (
           <div key={name} className="contents">
             <dt className="text-mute">{name}</dt>

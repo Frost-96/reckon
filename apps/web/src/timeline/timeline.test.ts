@@ -4,6 +4,7 @@ import {
   describeWriteIntentChange,
   groupTurns,
   mergeTimeline,
+  timelineMarks,
   writeIntentsOf,
 } from "./timeline.ts";
 
@@ -279,4 +280,68 @@ test("the timeline describes a state transition by its path, and a parameter rep
   expect(describeWriteIntentChange(replaced(3, { returnFeeCents: 1200 }))).toBe(
     '参数已更新，仍为 PREPARED：{"returnFeeCents":1200}',
   );
+});
+
+test("executor processes are told apart as instance 1, 2… in the order they first held the task", () => {
+  const events = [
+    lease(1, "00.000", 1, "claimed", "host-a-1111"),
+    lease(2, "01.000", 1, "expired", "host-a-1111"),
+    lease(3, "02.000", 1, "claimed", "host-a-2222"),
+    lease(4, "03.000", 2, "claimed", "host-a-2222"),
+  ];
+
+  const marks = timelineMarks(events);
+
+  expect(events.map(({ id }) => marks.get(id)?.instance)).toEqual([1, 1, 2, 2]);
+});
+
+test("a killed instance's expired lease is a fault, and the claim of the next lease version is a takeover from it", () => {
+  const events = [
+    lease(1, "00.000", 1, "claimed", "host-a-1111"),
+    lease(2, "01.000", 2, "claimed", "host-a-1111"),
+    lease(3, "02.000", 2, "expired", "host-a-1111"),
+    lease(4, "03.000", 2, "claimed", "host-b-3333"),
+    lease(5, "04.000", 2, "rebuilt", "host-b-3333"),
+    lease(6, "05.000", 3, "claimed", "host-b-3333"),
+  ];
+
+  const marks = timelineMarks(events);
+
+  expect(events.map(({ id }) => marks.get(id)?.moment ?? null)).toEqual([
+    null,
+    null,
+    { kind: "lease_expired", instance: 1 },
+    { kind: "taken_over", instance: 2, from: 1 },
+    null,
+    null,
+  ]);
+});
+
+test("a stalled instance that wakes after the takeover and is fenced off is a fault naming that old instance", () => {
+  const events = [
+    { ...lease(1, "00.000", 1, "claimed", "host-a-1111"), version: 1 },
+    { ...lease(2, "01.000", 1, "expired", "host-a-1111"), version: 1 },
+    { ...lease(3, "02.000", 1, "claimed", "host-b-3333"), version: 2 },
+    { ...lease(4, "03.000", 2, "fenced", "host-a-1111"), version: 1 },
+  ];
+
+  const marks = timelineMarks(events);
+
+  expect(marks.get(4)?.moment).toEqual({ kind: "fenced", instance: 1, by: 2 });
+});
+
+test("a turn in which a stalled instance woke and was fenced off counts that as a fault, so it opens on its own", () => {
+  const groups = groupTurns([leaseOf(4, "claimed", "host-b"), leaseOf(4, "fenced", "host-a")], []);
+
+  expect(groups[0]?.summary.faults).toBe(1);
+});
+
+test("a write whose response was lost is a fault moment; its later verification is not", () => {
+  const lost = intent(3, "SENT", "UNKNOWN");
+  const verified = intent(3, "UNKNOWN", "VERIFIED_DONE");
+
+  const marks = timelineMarks([intent(3, null, "PREPARED"), lost, verified]);
+
+  expect(marks.get(lost.id)?.moment).toEqual({ kind: "write_unknown" });
+  expect(marks.get(verified.id)?.moment).toBeNull();
 });

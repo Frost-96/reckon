@@ -9,7 +9,7 @@ export function Button({ primary = false, className = "", ...props }: ButtonProp
   return (
     <button
       type="button"
-      className={`cursor-pointer rounded-lg border px-2 py-0.5 text-xs disabled:cursor-not-allowed disabled:opacity-50 ${look} ${className}`}
+      className={`cursor-pointer rounded-lg border px-2.5 py-1 text-sm disabled:cursor-not-allowed disabled:opacity-50 ${look} ${className}`}
       {...props}
     />
   );
