@@ -1,6 +1,6 @@
-import { and, asc, eq, max } from "drizzle-orm";
+import { and, asc, eq, max, sql } from "drizzle-orm";
 import type { ExecutionQueries } from "./db/database.ts";
-import { type leaseEventKinds, leaseEvents } from "./db/schema.ts";
+import { type leaseEventKinds, leaseEvents, timelineEvents } from "./db/schema.ts";
 import { recordTimelineEventAtTaskTurn } from "./timeline.ts";
 
 export type LeaseEventKind = (typeof leaseEventKinds)[number];
@@ -54,6 +54,21 @@ export async function listLeaseEvents(db: ExecutionQueries, taskId: string): Pro
     .from(leaseEvents)
     .where(eq(leaseEvents.taskId, taskId))
     .orderBy(asc(leaseEvents.id));
+}
+
+export async function countLeaseExpiries(
+  db: ExecutionQueries,
+  taskId: string,
+  turn: number,
+): Promise<number> {
+  const expiry = { kind: "lease", event: "expired", turn };
+  return db.$count(
+    timelineEvents,
+    and(
+      eq(timelineEvents.taskId, taskId),
+      sql`${timelineEvents.entry} @> ${JSON.stringify(expiry)}::jsonb`,
+    ),
+  );
 }
 
 export async function isTakenOver(

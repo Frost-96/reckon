@@ -14,6 +14,7 @@ import { listWriteIntents, type WriteIntent } from "./write-intents.ts";
 
 export const modelCallBudgetExceeded = "MODEL_CALL_BUDGET_EXCEEDED";
 export const leaseExpired = "LEASE_EXPIRED";
+export const takeoverLimitExceeded = "TAKEOVER_LIMIT_EXCEEDED";
 export const writeOutcomeUnknown = "WRITE_OUTCOME_UNKNOWN";
 export const retriesExhausted = "RETRIES_EXHAUSTED";
 export const externalWaitExceeded = "EXTERNAL_WAIT_EXCEEDED";
@@ -24,6 +25,7 @@ export const modelOutputUnusable = "MODEL_OUTPUT_UNUSABLE";
 const reasonTexts: Record<string, string> = {
   [modelCallBudgetExceeded]: "本轮模型调用次数超出预算",
   [leaseExpired]: "执行进程失联，租约过期",
+  [takeoverLimitExceeded]: "同一轮内租约多次过期，接管次数超出上限",
   [writeOutcomeUnknown]: "写入没有收到应答，结果不确定",
   [retriesExhausted]: "业务服务持续不可用，重试已用尽",
   [externalWaitExceeded]: "等待外部服务恢复超过最长等待时间",

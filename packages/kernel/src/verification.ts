@@ -96,17 +96,24 @@ async function attemptVerification(
 ): Promise<VerificationOutcome | TimedOut> {
   const timeout = AbortSignal.timeout(retryPolicy.requestTimeoutMs);
   try {
-    return await operation.verify({
-      parameters,
-      operationId,
-      signal: AbortSignal.any([signal, timeout]),
-    });
+    const asked = AbortSignal.any([signal, timeout]);
+    return await Promise.race([
+      operation.verify({ parameters, operationId, signal: asked }),
+      rejectedOnAbort(asked),
+    ]);
   } catch (error) {
     if (timeout.aborted && !signal.aborted) {
       return { status: "timed_out", error };
     }
     throw error;
   }
+}
+
+function rejectedOnAbort(signal: AbortSignal): Promise<never> {
+  return new Promise((_resolve, reject) => {
+    signal.throwIfAborted();
+    signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+  });
 }
 
 export const inconclusive: ToolError = {

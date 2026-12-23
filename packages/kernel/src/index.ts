@@ -68,6 +68,7 @@ export {
   modelOutputUnusable,
   recheckHandoff,
   retriesExhausted,
+  takeoverLimitExceeded,
   writeOutcomeUnknown,
 } from "./handoff.ts";
 export { LeaseLostError } from "./lease.ts";

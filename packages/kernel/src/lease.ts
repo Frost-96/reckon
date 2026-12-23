@@ -1,7 +1,7 @@
 import { and, asc, eq, gt, inArray, sql } from "drizzle-orm";
 import type { ExecutionDb, ExecutionTx } from "./db/database.ts";
 import { leaseEvents, runs, tasks } from "./db/schema.ts";
-import { recordLeaseEvent, recordLeaseEventOnce } from "./lease-events.ts";
+import { countLeaseExpiries, recordLeaseEvent, recordLeaseEventOnce } from "./lease-events.ts";
 import { type LeaseTiming, leaseTimingSchema } from "./runs.ts";
 
 export interface Lease {
@@ -14,6 +14,7 @@ export interface Lease {
   timing: LeaseTiming;
   needsRecovery: boolean;
   recoveringFrom: "lease_expired" | "external_wait" | null;
+  turnExpiries: number;
   externalWaitSince: Date | null;
   externalWaits: number;
 }
@@ -98,6 +99,9 @@ export async function claimTask(
         );
       recoveringFrom = expired === undefined ? "external_wait" : "lease_expired";
     }
+    const turnExpiries = claimed.needsRecovery
+      ? await countLeaseExpiries(tx, claimed.id, claimed.turn)
+      : 0;
     return {
       taskId: claimed.id,
       customerId: claimed.customerId,
@@ -108,6 +112,7 @@ export async function claimTask(
       timing,
       needsRecovery: claimed.needsRecovery,
       recoveringFrom,
+      turnExpiries,
       externalWaitSince: claimed.externalWaitSince,
       externalWaits: claimed.externalWaits,
     };
