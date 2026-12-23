@@ -19,6 +19,7 @@ function assess(input: Partial<AssessInput>) {
     writeIntents: [],
     confirmation: { tool: "submit_return", parameters: kettleReturn },
     unansweredConfirmation: undefined,
+    unexecutedConfirmation: undefined,
     ...input,
   });
 }
@@ -615,4 +616,86 @@ test("a fee back at the one in an unanswered request is still a change: the cust
       writeIntents: finishedKettle,
     }),
   ).toMatchObject(reconfirmFee);
+});
+
+const mugOn = (orderId: string, returnFeeCents = 800) => ({
+  tool: "submit_return",
+  parameters: { ...mugReturn, orderId, returnFeeCents },
+});
+const feeRaisedOn = (orderId: string) =>
+  rulesChange({ ...rules(), orderId }, { ...rules({ fee: 1200 }), orderId });
+
+test("what is written next is the open confirmation, then the unexecuted request, then the unanswered one, then the unfinished intent: only its order's fee counts", () => {
+  const writeIntents = [
+    ...finishedKettle,
+    ...returnWrites("mug", { ...mugReturn, orderId: "O-intent" }, "PREPARED"),
+  ];
+  const ranked = [
+    { orderId: "O-confirmed", input: { confirmation: mugOn("O-confirmed") } },
+    { orderId: "O-unexecuted", input: { unexecutedConfirmation: mugOn("O-unexecuted") } },
+    { orderId: "O-unanswered", input: { unansweredConfirmation: mugOn("O-unanswered") } },
+    { orderId: "O-intent", input: {} },
+  ];
+
+  for (const [first] of ranked.entries()) {
+    const present = ranked.slice(first);
+    const input = Object.assign({ confirmation: undefined }, ...present.map((next) => next.input));
+    const dispositions = present.map(({ orderId }) => [
+      orderId,
+      assess({ ...input, writeIntents, changes: [feeRaisedOn(orderId)] }).kind,
+    ]);
+    expect(dispositions).toEqual(
+      present.map(({ orderId }, rank) => [orderId, rank === 0 ? "reconfirm" : "continue"]),
+    );
+  }
+});
+
+test.each([
+  ["written in full", finishedKettle],
+  ["written by half", halfKettle],
+  ["refused", returnWrites("kettle", kettleReturn, "REJECTED")],
+  ["cancelled", returnWrites("kettle", kettleReturn, "CANCELLED")],
+])(
+  "a confirmed return already %s is not written next: the unexecuted request for another line is, at the fee last looked up",
+  (_, writeIntents) => {
+    const unexecutedMug = { writeIntents, unexecutedConfirmation: mugOn("O1") };
+
+    expect(assess({ ...unexecutedMug, changes: [feeChanged] })).toMatchObject(reconfirmFee);
+    expect(
+      assess({
+        ...unexecutedMug,
+        unexecutedConfirmation: mugOn("O1", 1200),
+        changes: [rulesChange(rules({ fee: 1200 }), rules({ fee: 800 }))],
+      }),
+    ).toEqual({
+      kind: "reconfirm",
+      reason: { code: "RETURN_FEE_CHANGED", message: "退货运费已从 1200 分变为 800 分" },
+    });
+  },
+);
+
+test("only an unexecuted request takes the place of a confirmed return already written: an unfinished intent for another line does not", () => {
+  const writeIntents = [...finishedKettle, ...returnWrites("mug", mugReturn, "PREPARED")];
+
+  expect(assess({ writeIntents, changes: [feeChanged] })).toEqual({ kind: "continue" });
+  expect(
+    assess({ writeIntents, unexecutedConfirmation: mugOn("O1"), changes: [feeChanged] }),
+  ).toMatchObject(reconfirmFee);
+});
+
+test("beside a finished return, an unexecuted request for the line already returned, or one met by a refund or a closed window, still continues", () => {
+  const beside = { writeIntents: finishedKettle };
+
+  expect(
+    assess({
+      ...beside,
+      unexecutedConfirmation: { tool: "submit_return", parameters: kettleReturn },
+      changes: [feeChanged],
+    }),
+  ).toEqual({ kind: "continue" });
+  for (const change of [refunded, windowClosed]) {
+    expect(assess({ ...beside, unexecutedConfirmation: mugOn("O1"), changes: [change] })).toEqual({
+      kind: "continue",
+    });
+  }
 });

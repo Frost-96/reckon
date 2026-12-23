@@ -57,7 +57,7 @@ type Finding = { level: "stop" | "reconfirm"; reason: ToolError };
 
 export function assessAftersales(input: AssessInput): Disposition {
   const facts = new TaskFacts(input);
-  if (facts.returnsWrittenInFull && facts.unansweredReturn === undefined) {
+  if (facts.returnsWrittenInFull && facts.requestedReturn === undefined) {
     return { kind: "continue" };
   }
   const findings = input.changes.flatMap((change) =>
@@ -82,6 +82,17 @@ export function assessAftersales(input: AssessInput): Disposition {
     : { kind: "reconfirm", reason: reconfirm.reason };
 }
 
+function returnIn(request: AssessInput["confirmation"]): Subject | undefined {
+  return request?.tool === "submit_return"
+    ? subjectSchema.safeParse(request.parameters).data
+    : undefined;
+}
+
+function isSameLine(parameters: unknown, subject: Subject | undefined): boolean {
+  const { data } = subjectSchema.safeParse(parameters);
+  return data !== undefined && data.orderId === subject?.orderId && data.lineId === subject.lineId;
+}
+
 interface OwnAftersales {
   orderId: string;
   lineId: string;
@@ -90,7 +101,7 @@ interface OwnAftersales {
 
 class TaskFacts {
   readonly subject: Subject | undefined;
-  readonly unansweredReturn: Subject | undefined;
+  readonly requestedReturn: Subject | undefined;
   readonly nextReturn: Subject | undefined;
   readonly ownRefs: ReadonlySet<string>;
   readonly anyWriteInEffect: boolean;
@@ -104,15 +115,14 @@ class TaskFacts {
     writeIntents,
     confirmation,
     unansweredConfirmation,
+    unexecutedConfirmation,
     changes,
   }: AssessInput) {
     const confirmed = confirmation?.tool === "submit_return" ? confirmation.parameters : undefined;
     const returns = writeIntents.filter((intent) => intent.operation === "create_aftersales");
     this.subject = subjectSchema.safeParse(confirmed ?? returns[0]?.parameters).data;
-    this.unansweredReturn =
-      unansweredConfirmation?.tool === "submit_return"
-        ? subjectSchema.safeParse(unansweredConfirmation.parameters).data
-        : undefined;
+    const unexecutedReturn = returnIn(unexecutedConfirmation);
+    this.requestedReturn = unexecutedReturn ?? returnIn(unansweredConfirmation);
     this.ownRefs = new Set(writeIntents.map((intent) => intent.operationId));
     for (const change of changes) {
       if (change.tool !== "query_aftersales") {
@@ -144,15 +154,18 @@ class TaskFacts {
         this.ownAftersales.set(intent.operationId, { ...written, quantity: written.quantity ?? 0 });
       }
     }
-    const unwritten = returns.find(
-      (intent) => !this.ownAftersales.has(intent.operationId) && !refusedForGood.has(intent.state),
+    const isStillToWrite = (intent: WriteIntentView) =>
+      !this.ownAftersales.has(intent.operationId) && !refusedForGood.has(intent.state);
+    const confirmedIsSettled = returns.some(
+      (intent) => !isStillToWrite(intent) && isSameLine(intent.parameters, this.subject),
     );
-    this.nextReturn =
-      confirmed === undefined
-        ? (this.unansweredReturn ??
-          subjectSchema.safeParse(unwritten?.parameters).data ??
-          this.subject)
-        : this.subject;
+    const confirmedIsNext =
+      confirmed !== undefined && !(confirmedIsSettled && unexecutedReturn !== undefined);
+    this.nextReturn = confirmedIsNext
+      ? this.subject
+      : (this.requestedReturn ??
+        subjectSchema.safeParse(returns.find(isStillToWrite)?.parameters).data ??
+        this.subject);
     this.anyWriteInEffect =
       this.shippedAftersalesIds.size > 0 ||
       this.ownAftersales.size > 0 ||
@@ -316,8 +329,8 @@ function feeFindings(change: ReadChange, facts: TaskFacts): Finding[] {
   if (before === undefined || after === undefined) {
     return [];
   }
-  const { nextReturn, unansweredReturn } = facts;
-  const feeAsConfirmed = nextReturn === unansweredReturn ? undefined : nextReturn?.returnFeeCents;
+  const { nextReturn, requestedReturn } = facts;
+  const feeAsConfirmed = nextReturn === requestedReturn ? undefined : nextReturn?.returnFeeCents;
   const feeBefore = feeAsConfirmed ?? before.returnFeeCents;
   if (
     after.orderId !== (nextReturn?.orderId ?? orderNamedBy(change)) ||

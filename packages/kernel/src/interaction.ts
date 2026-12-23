@@ -128,3 +128,8 @@ export const notExecuted: ToolError = {
   code: "NOT_EXECUTED",
   message: "未执行：本轮已转为等待用户",
 };
+
+export const withheldFromCustomer: ToolError = {
+  code: "WITHHELD_FROM_CUSTOMER",
+  message: "未发给顾客：业务条件在故障期间已变化，见随后的复查说明",
+};
