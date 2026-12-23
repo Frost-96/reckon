@@ -1,7 +1,15 @@
-import type { AssessInput, Disposition, ReadChange, ToolError } from "@reckon/kernel";
+import { isDeepStrictEqual } from "node:util";
+import type {
+  AssessInput,
+  Disposition,
+  ReadChange,
+  ToolError,
+  WriteIntentView,
+} from "@reckon/kernel";
 import { z } from "zod";
 
 const claiming: ReadonlySet<string> = new Set(["in_progress", "completed"]);
+const refusedForGood: ReadonlySet<string> = new Set(["REJECTED", "CANCELLED"]);
 
 const orderView = z.looseObject({
   id: z.string(),
@@ -42,10 +50,16 @@ const subjectSchema = z.looseObject({
 });
 type Subject = z.output<typeof subjectSchema>;
 
+const createdAftersales = z.looseObject({ id: z.string() });
+const shipmentParameters = z.looseObject({ aftersalesId: z.string() });
+
 type Finding = { level: "stop" | "reconfirm"; reason: ToolError };
 
 export function assessAftersales(input: AssessInput): Disposition {
   const facts = new TaskFacts(input);
+  if (facts.returnsWrittenInFull) {
+    return { kind: "continue" };
+  }
   const findings = input.changes.flatMap((change) => findingsOf(change, facts));
   const stop = findings.find((finding) => finding.level === "stop");
   if (stop !== undefined) {
@@ -76,14 +90,16 @@ class TaskFacts {
   readonly subject: Subject | undefined;
   readonly ownRefs: ReadonlySet<string>;
   readonly anyWriteInEffect: boolean;
+  readonly returnsWrittenInFull: boolean;
   private readonly ownAftersales = new Map<string, OwnAftersales>();
+  private readonly ownAftersalesIds = new Map<string, string>();
+  private readonly shippedAftersalesIds = new Set<string>();
 
-  constructor({ writeIntents, confirmation, changes }: AssessInput) {
+  constructor({ customerId, writeIntents, confirmation, changes }: AssessInput) {
     const confirmed = confirmation?.tool === "submit_return" ? confirmation.parameters : undefined;
     const creating = writeIntents.find((intent) => intent.operation === "create_aftersales");
     this.subject = subjectSchema.safeParse(confirmed ?? creating?.parameters).data;
     this.ownRefs = new Set(writeIntents.map((intent) => intent.operationId));
-    let ownShipmentSeen = false;
     for (const change of changes) {
       if (change.tool !== "query_aftersales") {
         continue;
@@ -92,10 +108,18 @@ class TaskFacts {
         if (this.isOwn(record.clientRef) && claiming.has(record.status)) {
           this.ownAftersales.set(record.clientRef, record);
         }
-        ownShipmentSeen ||= this.isOwn(record.returnShipment?.clientRef);
+        if (this.isOwn(record.clientRef)) {
+          this.ownAftersalesIds.set(record.clientRef, record.id);
+        }
+        if (this.isOwn(record.returnShipment?.clientRef)) {
+          this.shippedAftersalesIds.add(record.id);
+        }
       }
     }
     for (const intent of writeIntents) {
+      if (intent.tookEffect === true) {
+        this.recordAftersalesIds(intent);
+      }
       const written = subjectSchema.safeParse(intent.parameters).data;
       if (
         intent.operation === "create_aftersales" &&
@@ -107,9 +131,35 @@ class TaskFacts {
       }
     }
     this.anyWriteInEffect =
-      ownShipmentSeen ||
+      this.shippedAftersalesIds.size > 0 ||
       this.ownAftersales.size > 0 ||
       writeIntents.some((intent) => intent.tookEffect === true);
+    const returns = writeIntents.filter((intent) => intent.operation === "create_aftersales");
+    const confirmedReturnBegun =
+      confirmed === undefined ||
+      returns.some((intent) =>
+        isDeepStrictEqual(intent.parameters, { customerId, ...Object(confirmed) }),
+      );
+    this.returnsWrittenInFull =
+      confirmedReturnBegun &&
+      returns.some((intent) => this.isShipped(intent)) &&
+      returns.every((intent) => this.isShipped(intent) || refusedForGood.has(intent.state));
+  }
+
+  private recordAftersalesIds(intent: WriteIntentView): void {
+    const createdId = createdAftersales.safeParse(intent.result).data?.id;
+    if (intent.operation === "create_aftersales" && createdId !== undefined) {
+      this.ownAftersalesIds.set(intent.operationId, createdId);
+    }
+    const shippedId = shipmentParameters.safeParse(intent.parameters).data?.aftersalesId;
+    if (intent.operation === "create_return_shipment" && shippedId !== undefined) {
+      this.shippedAftersalesIds.add(shippedId);
+    }
+  }
+
+  private isShipped(aftersales: WriteIntentView): boolean {
+    const id = this.ownAftersalesIds.get(aftersales.operationId);
+    return id !== undefined && this.shippedAftersalesIds.has(id);
   }
 
   isOwn(clientRef: string | null | undefined): clientRef is string {

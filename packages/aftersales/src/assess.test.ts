@@ -301,3 +301,167 @@ test("before anything is confirmed, only the orders the task looked up by number
     reason: { code: "ORDER_REFUNDED" },
   });
 });
+
+const mugReturn = { ...kettleReturn, lineId: "L2" };
+
+function returnWrites(
+  name: string,
+  request: typeof kettleReturn,
+  create: WriteIntentState,
+  ship?: WriteIntentState,
+): WriteIntentView[] {
+  const created = written(`${name}-create`, "create_aftersales", create, {
+    customerId: "C1",
+    ...request,
+  });
+  const aftersales = {
+    ...created,
+    result: created.tookEffect === true ? { id: `AS-${name}` } : null,
+  };
+  return ship === undefined
+    ? [aftersales]
+    : [
+        aftersales,
+        written(`${name}-ship`, "create_return_shipment", ship, {
+          customerId: "C1",
+          aftersalesId: `AS-${name}`,
+        }),
+      ];
+}
+
+const finishedKettle = returnWrites("kettle", kettleReturn, "CONFIRMED", "CONFIRMED");
+const confirmedMug = { tool: "submit_return", parameters: mugReturn };
+const windowClosed = rulesChange(rules(), rules({ within: false }));
+const claimedByOthers = aftersalesChange([application(null, "AS-OTHER")]);
+
+test.each([
+  ["a refunded order", refunded],
+  ["a closed aftersales window", windowClosed],
+  ["another party's application", claimedByOthers],
+  ["a changed return fee", feeChanged],
+])("%s does not affect a return that is written in full: continue", (_change, change) => {
+  expect(assess({ changes: [change], writeIntents: finishedKettle })).toEqual({ kind: "continue" });
+  expect(
+    assess({ changes: [change], writeIntents: finishedKettle, confirmation: undefined }),
+  ).toEqual({ kind: "continue" });
+});
+
+test("a return whose shipment was found by verification is written in full", () => {
+  expect(
+    assess({
+      changes: [refunded],
+      writeIntents: returnWrites("kettle", kettleReturn, "VERIFIED_DONE", "VERIFIED_DONE"),
+    }),
+  ).toEqual({ kind: "continue" });
+});
+
+test.each([
+  undefined,
+  "PREPARED",
+  "SENT",
+  "UNKNOWN",
+  "VERIFIED_ABSENT",
+  "REJECTED",
+  "CANCELLED",
+  "HANDOFF",
+] as const)(
+  "an aftersales order in effect with its shipment %s is half a return: a refund hands it off",
+  (ship) => {
+    expect(
+      assess({
+        changes: [refunded],
+        writeIntents: returnWrites("kettle", kettleReturn, "CONFIRMED", ship),
+      }),
+    ).toMatchObject({ kind: "handoff", reason: { code: "ORDER_REFUNDED" } });
+  },
+);
+
+test.each(["CONFIRMED", "UNKNOWN"] as const)(
+  "a shipment whose response was lost counts once the business service shows it on the task's own aftersales order, itself %s",
+  (create) => {
+    const shown = (shipmentRef: string | null) => ({
+      ...application("kettle-create", "AS-kettle"),
+      returnShipment: shipmentRef === null ? null : { id: "RS-1", clientRef: shipmentRef },
+    });
+    const lostShipment = (shipmentRef: string | null) =>
+      assess({
+        changes: [refunded, aftersalesChange([shown(shipmentRef)])],
+        writeIntents: returnWrites("kettle", kettleReturn, create, "UNKNOWN"),
+      });
+
+    expect(lostShipment("kettle-ship")).toEqual({ kind: "continue" });
+    expect(lostShipment(null)).toMatchObject({ kind: "handoff" });
+    expect(lostShipment("someone-else")).toMatchObject({ kind: "handoff" });
+  },
+);
+
+test("a finished return does not cover another one confirmed but not begun: a refund still hands the task off", () => {
+  const another = { changes: [refunded], writeIntents: finishedKettle };
+
+  expect(assess({ ...another, confirmation: confirmedMug })).toMatchObject({
+    kind: "handoff",
+    reason: { code: "ORDER_REFUNDED" },
+  });
+  expect(
+    assess({
+      ...another,
+      confirmation: { tool: "submit_return", parameters: { ...kettleReturn, reason: "有划痕" } },
+    }),
+  ).toMatchObject({ kind: "handoff" });
+});
+
+test.each([
+  ["PREPARED", undefined],
+  ["SENT", undefined],
+  ["UNKNOWN", undefined],
+  ["VERIFIED_ABSENT", undefined],
+  ["HANDOFF", undefined],
+  ["CONFIRMED", undefined],
+  ["CONFIRMED", "PREPARED"],
+] as const)(
+  "a finished return does not cover another one with its aftersales order %s and its shipment %s, in either order",
+  (create, ship) => {
+    const unfinishedMug = returnWrites("mug", mugReturn, create, ship);
+
+    for (const writeIntents of [
+      [...finishedKettle, ...unfinishedMug],
+      [...unfinishedMug, ...finishedKettle],
+    ]) {
+      for (const confirmation of [confirmedMug, undefined]) {
+        expect(assess({ changes: [refunded], writeIntents, confirmation })).toMatchObject({
+          kind: "handoff",
+          reason: { code: "ORDER_REFUNDED" },
+        });
+      }
+    }
+  },
+);
+
+test("nothing is left to write once every return is either written in full or refused for good", () => {
+  for (const mug of [
+    returnWrites("mug", mugReturn, "CONFIRMED", "CONFIRMED"),
+    returnWrites("mug", mugReturn, "REJECTED"),
+    returnWrites("mug", mugReturn, "CANCELLED"),
+  ]) {
+    expect(
+      assess({
+        changes: [refunded],
+        writeIntents: [...finishedKettle, ...mug],
+        confirmation: confirmedMug,
+      }),
+    ).toEqual({ kind: "continue" });
+  }
+});
+
+test("a finished return on one order leaves a fee change on another confirmed order to be reconfirmed", () => {
+  const onAnotherOrder = { ...kettleReturn, orderId: "O2" };
+  const inO2 = (fee: number) => ({ ...rules({ fee }), orderId: "O2" });
+
+  expect(
+    assess({
+      changes: [rulesChange(inO2(800), inO2(1200))],
+      writeIntents: finishedKettle,
+      confirmation: { tool: "submit_return", parameters: onAnotherOrder },
+    }),
+  ).toMatchObject({ kind: "reconfirm", reason: { code: "RETURN_FEE_CHANGED" } });
+});
