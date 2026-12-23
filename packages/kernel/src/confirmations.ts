@@ -1,7 +1,7 @@
 import { canonicalHash } from "@reckon/shared";
 import { and, asc, desc, eq, ne, sql } from "drizzle-orm";
 import type { ExecutionQueries } from "./db/database.ts";
-import { confirmations } from "./db/schema.ts";
+import { confirmations, userVisibleMessages } from "./db/schema.ts";
 
 export type Confirmation = typeof confirmations.$inferSelect;
 
@@ -33,15 +33,23 @@ export async function customerConfirmation(
   return confirmed;
 }
 
-export async function hasValidConfirmation(
+export async function validConfirmation(
   db: ExecutionQueries,
   taskId: string,
   tool: string,
   parameters: unknown,
-): Promise<boolean> {
+): Promise<{ confirmedInTurn: number } | undefined> {
   const [confirmed] = await db
-    .select({ seq: confirmations.seq })
+    .select({ confirmedInTurn: userVisibleMessages.turn })
     .from(confirmations)
+    .innerJoin(
+      userVisibleMessages,
+      and(
+        eq(userVisibleMessages.taskId, confirmations.taskId),
+        sql`${userVisibleMessages.payload}->>'kind' = 'confirmation'`,
+        sql`${userVisibleMessages.payload}->'seq' = to_jsonb(${confirmations.seq})`,
+      ),
+    )
     .where(
       and(
         eq(confirmations.taskId, taskId),
@@ -49,7 +57,7 @@ export async function hasValidConfirmation(
         eq(confirmations.parametersHash, confirmationHash(tool, parameters)),
       ),
     );
-  return confirmed !== undefined;
+  return confirmed;
 }
 
 export async function confirmByCustomer(

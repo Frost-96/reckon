@@ -427,6 +427,31 @@ test("a write verified absent takes the parameters the customer confirms again a
   ]);
 });
 
+test("a booking half written when the recheck asks for reconfirmation is finished under the new confirmation, not refused as done", async () => {
+  const rooms = roomPackage({ disposition: { kind: "reconfirm", reason: rateChanged } });
+  const taskId = await droppedWhileBooking(rooms.businessPackage, "after_write_confirmed");
+  rooms.rates.R7 = 120;
+  await runTurnWith(rooms.businessPackage, [askToConfirm(booking)]);
+  expect(rooms.service.sent.map((write) => write.operation)).toEqual(["hold_room"]);
+  await confirmLatest(taskId);
+
+  const { model } = await runTurnWith(rooms.businessPackage, [
+    book(),
+    book(),
+    { content: "Booked." },
+  ]);
+
+  const [hold, voucher] = await listWriteIntents(db, taskId);
+  const written = { hold_room: hold?.result, issue_voucher: voucher?.result };
+  expect(lastToolResult(model.requests[1])).toEqual(written);
+  expect(lastToolResult(model.requests[2])).toEqual(written);
+  expect([hold?.state, voucher?.state]).toEqual(["CONFIRMED", "CONFIRMED"]);
+  expect(rooms.service.sent.map((write) => write.operation)).toEqual([
+    "hold_room",
+    "issue_voucher",
+  ]);
+});
+
 test("under no_verify, stop also cancels a write whose outcome is unknown, so it is not sent again", async () => {
   const stopped = { code: "ROOM_WITHDRAWN", message: "The room is no longer offered" };
   const rooms = roomPackage({ disposition: { kind: "stop", reason: stopped }, delivery: lostHold });

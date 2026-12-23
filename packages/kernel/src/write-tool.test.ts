@@ -629,27 +629,145 @@ test.each(["hold_room", "issue_voucher"])(
   },
 );
 
-test("an operation that took effect is not passed off as done for other parameters", async () => {
+const bookRoom = (parameters: unknown = booking) => ({
+  toolCalls: [{ name: "book_room", arguments: parameters }],
+});
+
+async function reconfirm(
+  businessPackage: BusinessPackage,
+  taskId: string,
+  parameters: unknown,
+): Promise<void> {
+  await runTurnWith(businessPackage, [{ toolCalls: [requestConfirmation(parameters)] }]);
+  await postCustomerMessage(db, taskId, "yes", { confirms: await requestedConfirmation(taskId) });
+}
+
+async function droppedAfterConfirmedWrite(
+  businessPackage: BusinessPackage,
+  operation: string,
+  settings?: RunSettingsInput,
+): Promise<string> {
+  const taskId = await confirmedTask(businessPackage, booking, settings);
+  const crash = new Error(`executor dropped after ${operation}`);
+  await expect(
+    runTurnWith(businessPackage, [bookRoom()], {
+      ...shortLease,
+      onFaultPoint(point) {
+        if (point.name === "after_write_confirmed" && point.operation === operation) {
+          throw crash;
+        }
+      },
+    }),
+  ).rejects.toThrow(crash);
+  await sweepUntilExpired(db, taskId);
+  return taskId;
+}
+
+function writtenBooking(sent: readonly SentWrite[]) {
+  const idOf = (operation: string) =>
+    sent.find((write) => write.operation === operation)?.operationId.slice(0, 8);
+  return {
+    hold_room: { holdId: `H-${idOf("hold_room")}` },
+    issue_voucher: { voucherId: `V-${idOf("issue_voucher")}` },
+  };
+}
+
+test.each([
+  ["the same parameters", booking, "answer"],
+  ["the same parameters, the first write having been found by verification", booking, "lose"],
+  ["other parameters", { ...booking, nights: 3 }, "answer"],
+] as const)(
+  "a booking the customer confirms again after it was fully written is refused with the results it already has: %s",
+  async (_case, again, firstDelivery) => {
+    const { sent, businessPackage } = bookingService({
+      delivery: (operation) => (operation === "hold_room" ? firstDelivery : "answer"),
+    });
+    const taskId = await confirmedTask(businessPackage, booking);
+    await runTurnWith(businessPackage, [bookRoom(), { content: "Booked." }], {
+      writeDeadlineMs: 50,
+      verificationMarginMs: 10,
+    });
+    const written = await listWriteIntents(db, taskId);
+    await postCustomerMessage(db, taskId, "book it once more");
+    await reconfirm(businessPackage, taskId, again);
+
+    const { model, outcome } = await runTurnWith(businessPackage, [
+      bookRoom(again),
+      { content: "R7 is already booked." },
+    ]);
+
+    expect(outcome).toEqual({ taskId, result: "waiting_user" });
+    expect(lastToolResult(model.requests[1])).toEqual({
+      error: {
+        code: "WRITE_ALREADY_DONE",
+        message: expect.stringContaining("另开会话"),
+        result: writtenBooking(sent),
+      },
+    });
+    expect(sent.map((write) => write.operation)).toEqual(["hold_room", "issue_voucher"]);
+    expect(await listWriteIntents(db, taskId)).toEqual(written);
+  },
+);
+
+test("calling the tool again under the same confirmation gives the same result, in that turn and in a later one", async () => {
   const { sent, businessPackage } = bookingService();
   const taskId = await confirmedTask(businessPackage, booking);
-  const changed = { ...booking, nights: 3 };
-  await runTurnWith(businessPackage, [
-    { toolCalls: [{ name: "book_room", arguments: booking }] },
-    { toolCalls: [requestConfirmation(changed, "Make it three nights?")] },
+  const first = await runTurnWith(businessPackage, [
+    bookRoom(),
+    bookRoom(),
+    { content: "Booked." },
   ]);
-  await postCustomerMessage(db, taskId, "yes", { confirms: await requestedConfirmation(taskId) });
+  await postCustomerMessage(db, taskId, "did it go through?");
+
+  const later = await runTurnWith(businessPackage, [bookRoom(), { content: "Yes." }]);
+
+  for (const request of [
+    first.model.requests[1],
+    first.model.requests[2],
+    later.model.requests[1],
+  ]) {
+    expect(lastToolResult(request)).toEqual(writtenBooking(sent));
+  }
+  expect(sent.map((write) => write.operation)).toEqual(["hold_room", "issue_voucher"]);
+});
+
+test.each(["call_checkpoint", "turn_rerun"] as const)(
+  "under %s, a peer taking over after every write took effect but before the call was logged reuses their results",
+  async (arm) => {
+    const { sent, businessPackage } = bookingService();
+    const taskId = await droppedAfterConfirmedWrite(businessPackage, "issue_voucher", { arm });
+
+    const { model, outcome } = await runTurnWith(
+      businessPackage,
+      [...(arm === "turn_rerun" ? [bookRoom()] : []), { content: "Booked." }],
+      { owner: "executor-2" },
+    );
+
+    expect(outcome).toEqual({ taskId, result: "waiting_user" });
+    expect(lastToolResult(model.requests.at(-1))).toEqual(writtenBooking(sent));
+    expect(sent.map((write) => write.operation)).toEqual(["hold_room", "issue_voucher"]);
+  },
+);
+
+test("a half-written booking is not passed off as done for other parameters", async () => {
+  const { sent, businessPackage } = bookingService();
+  const taskId = await droppedAfterConfirmedWrite(businessPackage, "hold_room");
+  await database.pool.query("UPDATE confirmations SET status = 'INVALIDATED' WHERE task_id = $1", [
+    taskId,
+  ]);
+  const changed = { ...booking, nights: 3 };
+  await reconfirm(businessPackage, taskId, changed);
 
   const { model } = await runTurnWith(businessPackage, [
-    { toolCalls: [{ name: "book_room", arguments: changed }] },
-    { content: "R7 is already booked for two nights." },
+    bookRoom(changed),
+    { content: "R7 is already held for two nights." },
   ]);
 
   expect(lastToolResult(model.requests[1])).toMatchObject({
     error: { code: "WRITE_ALREADY_DONE", operation: "hold_room" },
   });
-  expect(sent.map((write) => write.operation)).toEqual(["hold_room", "issue_voucher"]);
+  expect(sent.map((write) => write.operation)).toEqual(["hold_room"]);
   expect(await listWriteIntents(db, taskId)).toMatchObject([
     { operation: "hold_room", state: "CONFIRMED", parameters: { nights: 2 } },
-    { operation: "issue_voucher", state: "CONFIRMED" },
   ]);
 });

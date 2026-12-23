@@ -94,6 +94,27 @@ export async function listTimeline(db: ExecutionQueries, taskId: string): Promis
   return rows.map(eventOf);
 }
 
+export async function turnsWritesTookEffectIn(
+  db: ExecutionQueries,
+  taskId: string,
+): Promise<Map<string, number>> {
+  const rows = await db
+    .select({ entry: timelineEvents.entry })
+    .from(timelineEvents)
+    .where(
+      and(
+        eq(timelineEvents.taskId, taskId),
+        sql`${timelineEvents.entry}->>'kind' = 'write_intent'`,
+        sql`${timelineEvents.entry}->>'to' IN ('CONFIRMED', 'VERIFIED_DONE')`,
+      ),
+    );
+  return new Map(
+    rows.flatMap(({ entry }) =>
+      entry.kind === "write_intent" ? [[entry.operationId, entry.turn] as const] : [],
+    ),
+  );
+}
+
 export async function getTimelineEvent(
   db: ExecutionQueries,
   key: { taskId: string; id: number },

@@ -223,3 +223,45 @@ test("after a fee change the original confirmation does not cover the new fee; t
 
   expect(await aftersalesOf("C1")).toMatchObject([{ lineId: "L1", returnFeeCents: 1000 }]);
 });
+
+test("a return confirmed and submitted again after the first one was completed is refused with the existing aftersales order; another task can make it", async () => {
+  const submit = { toolCalls: [{ name: "submit_return", arguments: kettleReturn }] };
+  const taskId = await env.confirmedReturn("C1", kettleReturn);
+  const first = await env.runTurn([submit, { content: "退货已提交。" }]);
+  const [existing] = (await aftersalesOf("C1")) as { id: string }[];
+  await env.mock.completeAftersales(existing?.id ?? "");
+  await postCustomerMessage(env.db, taskId, "再退一件，原因一样");
+  await env.runTurn([
+    {
+      toolCalls: [
+        {
+          name: "request_confirmation",
+          arguments: { tool: "submit_return", parameters: kettleReturn, message: "请确认" },
+        },
+      ],
+    },
+  ]);
+  await confirmLatestRequest(env.db, taskId);
+
+  const second = await env.runTurn([submit, { content: "这笔退货此前已经办好。" }]);
+
+  expect(await aftersalesOf("C1")).toMatchObject([{ id: existing?.id, status: "completed" }]);
+  expect(lastToolResult(second.requests[1])).toEqual({
+    error: {
+      code: "WRITE_ALREADY_DONE",
+      message: expect.stringContaining("另开会话"),
+      result: lastToolResult(first.requests[1]),
+    },
+  });
+  expect(lastToolResult(second.requests[1])).toMatchObject({
+    error: { result: { create_aftersales: { id: existing?.id } } },
+  });
+  expect((await listWriteIntents(env.db, taskId)).map((intent) => intent.state)).toEqual([
+    "CONFIRMED",
+    "CONFIRMED",
+  ]);
+
+  await env.confirmedReturn("C1", kettleReturn);
+  await env.runTurn([submit, { content: "退货已提交。" }]);
+  expect(await aftersalesOf("C1")).toHaveLength(2);
+});

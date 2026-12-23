@@ -10,6 +10,7 @@ export interface BusinessMockUnderTest {
   databaseUrl: string;
   reset(seed?: string, fixture?: unknown): Promise<void>;
   configure(config: Record<string, unknown>): Promise<void>;
+  completeAftersales(id: string): Promise<void>;
   close(): Promise<void>;
 }
 
@@ -34,6 +35,9 @@ export async function startBusinessMock(
         await app.inject({ method: "PATCH", url: "/admin/config", payload: config }),
         200,
       );
+    },
+    async completeAftersales(id) {
+      await pool.query("UPDATE aftersales_orders SET status = 'completed' WHERE id = $1", [id]);
     },
     async close() {
       await app.close();

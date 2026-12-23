@@ -14,6 +14,7 @@ export interface ToolError {
   code: string;
   message: string;
   operation?: string;
+  result?: unknown;
 }
 
 export type ToolOutcome = { ok: true; value: unknown } | { ok: false; error: ToolError };

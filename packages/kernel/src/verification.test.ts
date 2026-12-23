@@ -589,6 +589,34 @@ test.each(verificationFaults)(
   },
 );
 
+test("a task back from the wait with every write found done runs the call again and reuses their results", async () => {
+  let down = true;
+  const service = bookingService({
+    delivery: (operation) => (operation === "issue_voucher" ? "lose" : "answer"),
+    verificationFault: () => (down ? "unavailable" : undefined),
+  });
+  const taskId = await confirmedTask(service.businessPackage, quickTimeout);
+  const waiting = await runTurnWith(service.businessPackage, [book], quickVerification);
+  expect(waiting.outcome).toEqual({ taskId, result: "waiting_external" });
+
+  down = false;
+  expect(await wakeAfter(pastFirstProbe)).toContain(taskId);
+  const { model, outcome } = await runTurnWith(
+    service.businessPackage,
+    [{ content: "Booked." }],
+    quickVerification,
+  );
+
+  const [hold, voucher] = await listWriteIntents(db, taskId);
+  expect([hold?.state, voucher?.state]).toEqual(["CONFIRMED", "VERIFIED_DONE"]);
+  expect(outcome).toEqual({ taskId, result: "waiting_user" });
+  expect(lastToolResult(model.requests[0])).toEqual({
+    hold_room: hold?.result,
+    issue_voucher: voucher?.result,
+  });
+  expect(service.sent.map((write) => write.operation)).toEqual(["hold_room", "issue_voucher"]);
+});
+
 test("a verification still unanswered at the longest wait hands the task off with the write marked as unknown", async () => {
   const service = bookingService({ delivery: lostHold, verificationFault: () => "unavailable" });
   const taskId = await confirmedTask(service.businessPackage);

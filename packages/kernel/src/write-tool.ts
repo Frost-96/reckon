@@ -9,11 +9,12 @@ import {
   type WriteRequest,
   type WriteToolDeclaration,
 } from "./business-package.ts";
-import { hasValidConfirmation } from "./confirmations.ts";
+import { validConfirmation } from "./confirmations.ts";
 import type { FaultPointHook } from "./fault-points.ts";
 import { checkpoint } from "./lease.ts";
 import { backOff, ServiceUnavailableError } from "./retry.ts";
 import { asStoredJson } from "./stored-json.ts";
+import { turnsWritesTookEffectIn } from "./timeline.ts";
 import type { VerificationContext } from "./verification.ts";
 import {
   listWriteIntents,
@@ -43,23 +44,33 @@ export async function runWriteTool(
   parameters: unknown,
 ): Promise<WriteToolOutcome> {
   const { db, lease } = context;
-  if (
-    requiresConfirmation(tool) &&
-    !(await hasValidConfirmation(db, lease.taskId, tool.name, parameters))
-  ) {
-    return { ok: false, error: confirmationRequired };
-  }
+  const operations = identifiedOperations(context, tool, parameters);
   const intents = new Map(
     (await listWriteIntents(db, lease.taskId)).map((intent) => [intent.operationId, intent]),
   );
+  if (requiresConfirmation(tool)) {
+    const confirmation = await validConfirmation(db, lease.taskId, tool.name, parameters);
+    if (confirmation === undefined) {
+      return { ok: false, error: confirmationRequired };
+    }
+    const tookEffectIn = await turnsWritesTookEffectIn(db, lease.taskId);
+    const doneBeforeConfirmed = operations.every(({ operationId }) => {
+      const turn = tookEffectIn.get(operationId);
+      return turn !== undefined && turn < confirmation.confirmedInTurn;
+    });
+    if (doneBeforeConfirmed) {
+      const result = Object.fromEntries(
+        operations.map(({ operation, operationId }) => [
+          operation.name,
+          intents.get(operationId)?.result,
+        ]),
+      );
+      return { ok: false, error: { ...submittedAgain, result } };
+    }
+  }
   const results: Record<string, unknown> = {};
   const earlier: unknown[] = [];
-  let operationId: string | undefined;
-  for (const operation of tool.operations) {
-    operationId =
-      operationId === undefined
-        ? canonicalHash([context.operationNamespace, operation.name, tool.identity(parameters)])
-        : canonicalHash([operationId, operation.name]);
+  for (const { operation, operationId } of operations) {
     const outcome = await write(context, {
       tool: tool.name,
       operation,
@@ -78,13 +89,44 @@ export async function runWriteTool(
   return { ok: true, value: results };
 }
 
+interface IdentifiedOperation {
+  operation: WriteOperationDeclaration;
+  operationId: string;
+}
+
+function identifiedOperations(
+  { operationNamespace }: WriteContext,
+  tool: WriteToolDeclaration,
+  parameters: unknown,
+): IdentifiedOperation[] {
+  const identified: IdentifiedOperation[] = [];
+  for (const operation of tool.operations) {
+    const previous = identified.at(-1);
+    const operationId = canonicalHash(
+      previous === undefined
+        ? [operationNamespace, operation.name, tool.identity(parameters)]
+        : [previous.operationId, operation.name],
+    );
+    identified.push({ operation, operationId });
+  }
+  return identified;
+}
+
 type OperationOutcome =
   | { ok: true; result: unknown }
   | { ok: false; error: ToolError }
   | { ok: false; error: ToolError; handOff: true };
 
+const writeAlreadyDone = "WRITE_ALREADY_DONE";
+
+const submittedAgain: ToolError = {
+  code: writeAlreadyDone,
+  message:
+    "这不是办理失败：顾客这次确认之前，同一笔业务已经在本会话办好，这次没有再次提交。如实告诉顾客此前已经办好，并给出 result 里的单号（result 是当时的办理结果，不代表最新进度）；顾客想再办一笔，需要另开会话办理",
+};
+
 const alreadyDone: ToolError = {
-  code: "WRITE_ALREADY_DONE",
+  code: writeAlreadyDone,
   message: "这个写操作已按此前确认的参数生效，不能再用另一组参数提交",
 };
 
