@@ -5,7 +5,7 @@ import { idempotencyModes, writeEndpoints } from "@reckon/business-mock/schema";
 import type { IdempotencyMode } from "@reckon/business-mock/settings";
 import type { Arm } from "@reckon/kernel";
 import type { BusinessFaults } from "./business-faults.ts";
-import { freePort, runCommand as run } from "./compose-project.ts";
+import { runCommand as run, stackPorts } from "./compose-project.ts";
 import type { DraftFate } from "./customer-view.ts";
 import { type RunOptions, runScenario, type ScenarioResult } from "./run-scenario.ts";
 import { loadScenario, type Scenario } from "./scenario.ts";
@@ -502,9 +502,6 @@ const project = `reckon-scenarios-${id}`;
 const imageTag = `scenarios-${id}`;
 const stackEnv: NodeJS.ProcessEnv = {
   ...process.env,
-  POSTGRES_PORT: String(await freePort()),
-  API_PORT: String(await freePort()),
-  BUSINESS_MOCK_PORT: String(await freePort()),
   APP_IMAGE_TAG: imageTag,
 };
 const compose = ["compose", "-p", project, "--profile", "experiment"];
@@ -531,11 +528,13 @@ for (const signal of ["SIGINT", "SIGTERM"] as const) {
 const scenarios = join(import.meta.dirname, "../scenarios");
 const outcomes: { run: SuiteRun; failures: string[] }[] = [];
 try {
+  await run("docker", [...compose, "build"], stackEnv);
+  Object.assign(stackEnv, await stackPorts());
   console.log(
     `Starting ${project} (postgres ${stackEnv.POSTGRES_PORT}, api ${stackEnv.API_PORT}, ` +
-      `business mock ${stackEnv.BUSINESS_MOCK_PORT}, image reckon-app:${imageTag})`,
+      `business mock ${stackEnv.BUSINESS_MOCK_PORT}, web ${stackEnv.WEB_PORT}, image reckon-app:${imageTag})`,
   );
-  await run("docker", [...compose, "up", "--build", "--detach", "--wait"], stackEnv);
+  await run("docker", [...compose, "up", "--detach", "--wait"], stackEnv);
   const stack = connectToStack(stackEnv);
   try {
     const described = new Set<SuiteRun>();

@@ -11,7 +11,7 @@ import {
 } from "@reckon/experiment";
 import { type Arm, apiKeyVariable, arms } from "@reckon/kernel";
 import { z } from "zod";
-import { freePort, runCommand } from "./compose-project.ts";
+import { runCommand, stackPorts } from "./compose-project.ts";
 import { scenarioSets } from "./dataset.ts";
 import {
   leaseOfSweep,
@@ -165,22 +165,11 @@ interface Stack {
   env: NodeJS.ProcessEnv;
 }
 
-async function portsOf(primary: boolean): Promise<NodeJS.ProcessEnv> {
-  const port = async (name: string) =>
-    (primary ? process.env[name] : undefined) ?? String(await freePort());
-  return {
-    POSTGRES_PORT: await port("POSTGRES_PORT"),
-    API_PORT: await port("API_PORT"),
-    BUSINESS_MOCK_PORT: await port("BUSINESS_MOCK_PORT"),
-    WEB_PORT: await port("WEB_PORT"),
-  };
-}
-
 const stacks: Stack[] = [];
 for (let k = 1; k <= stackCount; k += 1) {
   stacks.push({
     project: k === 1 ? primaryProject : `${primaryProject}-${k}`,
-    env: { ...process.env, APP_IMAGE_TAG: imageTag, ...(await portsOf(k === 1)) },
+    env: { ...process.env, APP_IMAGE_TAG: imageTag },
   });
 }
 
@@ -231,10 +220,14 @@ try {
     `Running ${plan.length} runs on ${stacks.length} stack(s), image reckon-app:${imageTag}`,
   );
   for (const [k, stack] of stacks.entries()) {
+    if (k === 0) {
+      await compose(stack, "build");
+    }
+    Object.assign(stack.env, await stackPorts(k === 0 ? process.env : {}));
     console.log(
       `Starting ${stack.project} (api ${stack.env.API_PORT}, postgres ${stack.env.POSTGRES_PORT})`,
     );
-    await compose(stack, "up", ...(k === 0 ? ["--build"] : []), "--detach", "--wait");
+    await compose(stack, "up", "--detach", "--wait");
     connections.push(connectToStack(stack.env));
   }
   const environments: ExperimentEnvironment[] = connections.map((connection, k) => ({
