@@ -13,13 +13,8 @@ import {
 } from "./handoff.ts";
 import { notExecuted, type Question } from "./interaction.ts";
 import { checkpoint, type Lease, releaseLeases, releaseToCustomer } from "./lease.ts";
-import type {
-  ModelClient,
-  ModelMessage,
-  ModelRequest,
-  ModelResponse,
-  ModelToolCall,
-} from "./model.ts";
+import type { ModelMessage, ModelRequest, ModelResponse, ModelToolCall } from "./model.ts";
+import { callModel, type ModelCallContext, type ModelCallResult } from "./model-api-errors.ts";
 import { runReadTool } from "./read-tool.ts";
 import { listRecheckNotices, type RecheckContext, type RecheckNotice } from "./recheck.ts";
 import { ReplayDivergenceError } from "./replay.ts";
@@ -45,11 +40,10 @@ import { keptSteps, readTurnReruns } from "./turn-reruns.ts";
 import { inconclusive } from "./verification.ts";
 import { runWriteTool, type WriteContext } from "./write-tool.ts";
 
-export interface TurnContext extends WriteContext, ExternalWaitContext {
+export interface TurnContext extends WriteContext, ExternalWaitContext, ModelCallContext {
   systemPrompt: string;
   tools: ToolRegistry;
   assess: RecheckContext["assess"];
-  model: ModelClient;
   executionBudget: ExecutionBudget;
 }
 
@@ -79,7 +73,7 @@ export async function runTurn(context: TurnContext): Promise<TurnEnd> {
 }
 
 async function continueTurn(context: TurnContext, history: TaskHistory): Promise<TurnEnd> {
-  const { db, lease, model, signal } = context;
+  const { db, lease, signal } = context;
   if (lease.needsRecovery) {
     const recovery = await context.arm.recover(context, history.steps);
     if (recovery.handedOff) {
@@ -136,12 +130,9 @@ async function continueTurn(context: TurnContext, history: TaskHistory): Promise
     }
     const request = buildModelRequest(context, history);
     const seq = history.nextSeq;
-    let response: ModelResponse;
+    let called: ModelCallResult;
     try {
-      response = await model.complete(request, {
-        signal,
-        onTextDelta: draftPublisher(context, seq),
-      });
+      called = await callModel(context, request, (retry) => draftPublisher(context, seq, retry));
     } catch (error) {
       if (!(error instanceof ReplayDivergenceError) || signal.aborted) {
         throw error;
@@ -151,6 +142,12 @@ async function continueTurn(context: TurnContext, history: TaskHistory): Promise
       return "closed";
     }
     signal.throwIfAborted();
+    if (!called.ok) {
+      const { reason, modelApiError } = called;
+      await checkpoint(db, lease, (tx) => handOff(tx, context, reason, null, { modelApiError }));
+      return "handed_off";
+    }
+    const { response } = called;
     const unusable = unusableOutputReason(response);
     const step: ModelStep = {
       taskId: lease.taskId,
@@ -221,9 +218,19 @@ async function closeDiverged(
   await releaseLeases(tx, [lease.taskId], { state: "CLOSED" });
 }
 
-function draftPublisher(context: TurnContext, seq: number): (text: string) => Promise<void> {
+function draftPublisher(
+  context: TurnContext,
+  seq: number,
+  retry: number,
+): (text: string) => Promise<void> {
   const { db, lease } = context;
-  const draft = { taskId: lease.taskId, turn: lease.turn, stepSeq: seq, attempt: lease.version };
+  const draft = {
+    taskId: lease.taskId,
+    turn: lease.turn,
+    stepSeq: seq,
+    attempt: lease.version,
+    retry,
+  };
   let index = 0;
   return async (text) => {
     await notifyTask(db, { kind: "draft", ...draft, index, text });

@@ -20,6 +20,8 @@ export const externalWaitExceeded = "EXTERNAL_WAIT_EXCEEDED";
 export const recheckHandoff = "RECHECK_HANDOFF";
 export const modelOutputTruncated = "MODEL_OUTPUT_TRUNCATED";
 export const modelOutputUnusable = "MODEL_OUTPUT_UNUSABLE";
+export const modelRequestRejected = "MODEL_REQUEST_REJECTED";
+export const modelServiceUnavailable = "MODEL_SERVICE_UNAVAILABLE";
 
 const reasonTexts: Record<string, string> = {
   [modelCallBudgetExceeded]: "本轮模型调用次数超出预算",
@@ -30,6 +32,8 @@ const reasonTexts: Record<string, string> = {
   [recheckHandoff]: "恢复时复查发现业务条件已变化，无法干净停止",
   [modelOutputTruncated]: "模型输出达到长度上限被截断",
   [modelOutputUnusable]: "模型输出不可用：结束原因异常或响应模型与请求不符",
+  [modelRequestRejected]: "模型服务拒绝了请求",
+  [modelServiceUnavailable]: "模型服务持续不可用，重试已用尽",
   [inconclusive.code]: "核验无法判断写入是否生效",
   IDEMPOTENCY_KEY_PARAMETER_MISMATCH: "操作标识已被另一组参数的写入占用",
 };
@@ -60,9 +64,16 @@ export interface ModelOutputFacts {
   model?: ModelIdentity;
 }
 
+export interface ModelApiErrorFacts {
+  status?: number;
+  code?: string;
+  attempts: number;
+}
+
 export interface HandoffInfo extends HandoffSituation {
   trigger: string | null;
   modelOutput?: ModelOutputFacts;
+  modelApiError?: ModelApiErrorFacts;
   customerRequest: {
     messages: string[];
     confirmed: { tool: string; parameters: unknown } | null;
@@ -87,6 +98,7 @@ export interface HandoffContext {
 export interface HandoffFacts {
   detail?: ToolError;
   modelOutput?: ModelOutputFacts;
+  modelApiError?: ModelApiErrorFacts;
 }
 
 export async function handOff(
@@ -94,7 +106,7 @@ export async function handOff(
   { lease, suggestNextStep }: HandoffContext,
   reason: string,
   trigger: string | null,
-  { detail, modelOutput }: HandoffFacts = {},
+  { detail, modelOutput, modelApiError }: HandoffFacts = {},
 ): Promise<void> {
   const { taskId } = lease;
   const messages = await listUserVisibleMessages(tx, taskId);
@@ -110,6 +122,7 @@ export async function handOff(
     writeIntents,
     trigger,
     ...(modelOutput === undefined ? {} : { modelOutput }),
+    ...(modelApiError === undefined ? {} : { modelApiError }),
     customerRequest: {
       messages: messages.filter((m) => m.role === "customer").map((m) => m.content),
       confirmed:
@@ -157,6 +170,15 @@ function modelOutputLine({ finishReason, model }: ModelOutputFacts): string {
   return `模型输出：结束原因 ${finishReason}${served}`;
 }
 
+function modelApiErrorLine({ status, code, attempts }: ModelApiErrorFacts): string {
+  const facts = [
+    ...(status === undefined ? [] : [`HTTP ${status}`]),
+    ...(code === undefined ? [] : [`错误码 ${code}`]),
+    `已尝试 ${attempts} 次`,
+  ];
+  return `模型接口错误：${facts.join("，")}`;
+}
+
 function handoffSummary(info: HandoffInfo): string {
   const { customerRequest, writeIntents } = info;
   const lines = [
@@ -166,6 +188,7 @@ function handoffSummary(info: HandoffInfo): string {
       : [`转人工说明：${info.detail.code}：${info.detail.message}`]),
     ...(info.trigger === null ? [] : [`故障触发：${withText(info.trigger)}`]),
     ...(info.modelOutput === undefined ? [] : [modelOutputLine(info.modelOutput)]),
+    ...(info.modelApiError === undefined ? [] : [modelApiErrorLine(info.modelApiError)]),
     `顾客诉求：${customerRequest.messages.join(" / ") || "（顾客还没有说话）"}`,
   ];
   if (customerRequest.confirmed !== null) {

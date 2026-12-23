@@ -33,8 +33,8 @@ async function present(
 ): Promise<TaskEvent | undefined> {
   switch (notification.kind) {
     case "draft": {
-      const { turn, stepSeq, attempt, index, text } = notification;
-      return { event: "draft", data: { turn, stepSeq, attempt, index, text } };
+      const { turn, stepSeq, attempt, retry, index, text } = notification;
+      return { event: "draft", data: { turn, stepSeq, attempt, retry, index, text } };
     }
     case "message": {
       const message = await getUserVisibleMessage(db, notification);

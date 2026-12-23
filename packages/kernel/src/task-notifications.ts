@@ -15,6 +15,7 @@ const taskNotificationSchema = z.discriminatedUnion("kind", [
       turn: position,
       stepSeq: position,
       attempt: position,
+      retry: position,
       index: position,
       text: z.string(),
     })

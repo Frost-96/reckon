@@ -43,6 +43,7 @@ export interface ModelResponse {
 export interface ModelCallOptions {
   signal?: AbortSignal;
   onTextDelta?: (delta: string) => void | Promise<void>;
+  onChunk?: () => void;
 }
 
 export interface ModelClient {

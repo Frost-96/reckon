@@ -15,6 +15,18 @@ export type RetryPolicyInput = z.input<typeof retryPolicySchema>;
 
 export const defaultRetryPolicy: RetryPolicy = retryPolicySchema.parse({});
 
+export const modelRetryPolicySchema = z
+  .object({
+    maxAttempts: z.int().min(1).default(4),
+    initialBackoffMs: z.int().nonnegative().default(2000),
+    backoffMultiplier: z.number().min(1).default(2),
+    chunkGapTimeoutMs: z.int().positive().default(30_000),
+  })
+  .strict();
+
+export type ModelRetryPolicy = z.output<typeof modelRetryPolicySchema>;
+export type ModelRetryPolicyInput = z.input<typeof modelRetryPolicySchema>;
+
 export const externalWaitSchema = z
   .object({
     initialProbeDelayMs: z.int().positive().default(60_000),

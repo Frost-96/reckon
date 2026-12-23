@@ -89,6 +89,7 @@ export function createExecutor(options: ExecutorOptions): Executor {
         verificationMarginMs: options.verificationMarginMs ?? 2000,
         verificationRetryDelaysMs: options.verificationRetryDelaysMs ?? [2000, 4000],
         retryPolicy: settings.retryPolicy,
+        modelRetryPolicy: settings.modelRetryPolicy,
         externalWait: settings.externalWait,
         executionBudget: settings.executionBudget,
         onFaultPoint: options.onFaultPoint ?? (() => {}),
