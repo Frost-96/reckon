@@ -46,7 +46,9 @@ function StackedColumns({ chart }: { chart: SweepChart }) {
 
   return (
     <figure className="m-0 flex w-full max-w-md flex-col gap-1">
-      <figcaption className="text-sm font-semibold">{conditionLabels[chart.condition]}</figcaption>
+      <figcaption className="text-base font-semibold">
+        {conditionLabels[chart.condition]}
+      </figcaption>
       <div className="relative w-full max-w-md">
         <svg
           viewBox={`0 0 ${width} ${height}`}
@@ -69,7 +71,7 @@ function StackedColumns({ chart }: { chart: SweepChart }) {
                 y={yOf(tick)}
                 dy="0.32em"
                 textAnchor="end"
-                className="fill-mute text-2xs"
+                className="fill-mute text-sm"
               >
                 {seconds(tick)}
               </text>
@@ -100,7 +102,7 @@ function StackedColumns({ chart }: { chart: SweepChart }) {
                   x={x + barWidth / 2}
                   y={yOf(totals[index] ?? 0) - 4}
                   textAnchor="middle"
-                  className="fill-ink text-2xs"
+                  className="fill-ink text-sm"
                 >
                   {seconds(totals[index] ?? 0)}
                 </text>
@@ -108,7 +110,7 @@ function StackedColumns({ chart }: { chart: SweepChart }) {
                   x={x + barWidth / 2}
                   y={margin.top + plotHeight + 14}
                   textAnchor="middle"
-                  className="fill-mute text-2xs"
+                  className="fill-mute text-sm"
                 >
                   租约 {bar.seconds} s
                 </text>
@@ -129,7 +131,7 @@ function StackedColumns({ chart }: { chart: SweepChart }) {
         {hoveredBar !== undefined && (
           <div
             role="status"
-            className="pointer-events-none absolute top-2 right-2 rounded-md border border-line bg-panel px-2.5 py-1.5 text-xs shadow-sm"
+            className="pointer-events-none absolute top-2 right-2 rounded-md border border-line bg-panel px-2.5 py-1.5 text-sm shadow-sm"
           >
             <div className="mb-1 font-semibold">
               租约 {hoveredBar.seconds} s · {hoveredBar.samples} 个样本的中位数
@@ -154,7 +156,7 @@ export function LeaseSweepChart({ cells }: { cells: readonly CellSummary[] }) {
   }
   return (
     <div className="flex flex-col gap-2">
-      <ul className="m-0 flex list-none flex-wrap gap-3 p-0 text-xs">
+      <ul className="m-0 flex list-none flex-wrap gap-3 p-0 text-sm">
         {stackedSegments.map((segment) => (
           <li key={segment} className="flex items-center gap-1.5">
             <span className={`inline-block h-2.5 w-2.5 rounded-sm ${segmentSwatches[segment]}`} />
@@ -162,7 +164,7 @@ export function LeaseSweepChart({ cells }: { cells: readonly CellSummary[] }) {
           </li>
         ))}
       </ul>
-      <p className="m-0 text-xs text-mute">
+      <p className="m-0 text-sm text-mute">
         每段取各自的中位数再叠起来，柱高不等于总恢复耗时的中位数；有计划外接管的运行不进恢复耗时。
       </p>
       <div className="flex flex-wrap gap-6">

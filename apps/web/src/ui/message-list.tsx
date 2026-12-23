@@ -24,7 +24,7 @@ function TurnDivider({ turn, onSelect }: { turn: number; onSelect(): void }) {
       type="button"
       onClick={onSelect}
       title="在时间线中定位这一轮"
-      className="flex w-full cursor-pointer items-center gap-2 self-center border-0 bg-transparent p-0 text-2xs text-mute before:flex-1 before:border-t before:border-dashed before:border-line before:content-[''] after:flex-1 after:border-t after:border-dashed after:border-line after:content-[''] hover:text-info"
+      className="flex w-full cursor-pointer items-center gap-2 self-center border-0 bg-transparent p-0 text-sm text-mute before:flex-1 before:border-t before:border-dashed before:border-line before:content-[''] after:flex-1 after:border-t after:border-dashed after:border-line after:content-[''] hover:text-info-ink"
     >
       第 {turn} 轮
     </button>
@@ -68,7 +68,7 @@ export function MessageList({
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-auto p-3.5">
       {messages.length === 0 && draft === null && (
-        <p className="m-0 self-start text-xs text-mute">照着场景里的顾客台词，发出第一条消息。</p>
+        <p className="m-0 self-start text-sm text-mute">照着场景里的顾客台词，发出第一条消息。</p>
       )}
       {messages.map((message, index) => {
         const { payload } = message;
@@ -101,7 +101,7 @@ export function MessageList({
                 />
               )}
               {payload?.kind === "waiting_external" && (
-                <p className="m-0 mt-1 text-xs text-warn">业务服务恢复后，Agent 会接着处理。</p>
+                <p className="m-0 mt-1 text-sm text-warn-ink">业务服务恢复后，Agent 会接着处理。</p>
               )}
             </article>
           </Fragment>
@@ -110,7 +110,7 @@ export function MessageList({
       {draft !== null && (
         <div className={`${bubble} self-start border border-dashed border-info/50 bg-panel`}>
           {draft.text}
-          <span className="mt-1 block text-2xs text-mute">草稿 · 生成中</span>
+          <span className="mt-1 block text-sm text-mute">草稿 · 生成中</span>
         </div>
       )}
       <div ref={bottom} />

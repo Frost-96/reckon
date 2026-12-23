@@ -14,8 +14,8 @@ const verdictLooks: Record<Consistency, { label: string; tone: Tone }> = {
 };
 
 const namedLooks: Partial<Record<Consistency, { label: string; className: string }>> = {
-  inconsistent: { label: "不一致", className: "text-bad" },
-  check_manually: { label: "人工核对", className: "text-warn" },
+  inconsistent: { label: "不一致", className: "text-bad-ink" },
+  check_manually: { label: "人工核对", className: "text-warn-ink" },
 };
 
 function yuan(cents: number): string {
@@ -23,11 +23,7 @@ function yuan(cents: number): string {
 }
 
 function Cell({ children, mono = false }: { children: ReactNode; mono?: boolean }) {
-  return (
-    <td className={`whitespace-nowrap px-1.5 py-1 ${mono ? "font-mono text-2xs" : ""}`}>
-      {children}
-    </td>
-  );
+  return <td className={`whitespace-nowrap px-1.5 py-1 ${mono ? "font-mono" : ""}`}>{children}</td>;
 }
 
 function ClientRef({ clientRef }: { clientRef: string | null }) {
@@ -44,7 +40,7 @@ function ClientRef({ clientRef }: { clientRef: string | null }) {
 function Head({ columns }: { columns: readonly string[] }) {
   return (
     <thead>
-      <tr className="text-left text-2xs text-mute">
+      <tr className="text-left text-sm text-mute">
         {columns.map((column) => (
           <th key={column} className="whitespace-nowrap px-1.5 py-1 font-normal">
             {column}
@@ -65,7 +61,7 @@ function rowClass(own: boolean): string {
 
 function AftersalesTable({ aftersales }: { aftersales: readonly AftersalesRecord[] }) {
   return (
-    <table className="w-full border-collapse text-xs">
+    <table className="w-full border-collapse text-sm">
       <Head columns={["售后单号", "订单行", "数量", "状态", "退货运费", "clientRef", "本任务"]} />
       <tbody>
         {aftersales.map((record) => (
@@ -93,10 +89,10 @@ function ReturnShipmentTable({ aftersales }: { aftersales: readonly AftersalesRe
     returnShipment === null ? [] : [returnShipment],
   );
   if (shipments.length === 0) {
-    return <p className="m-0 text-xs text-mute">没有寄回单</p>;
+    return <p className="m-0 text-md text-mute">没有寄回单</p>;
   }
   return (
-    <table className="w-full border-collapse text-xs">
+    <table className="w-full border-collapse text-sm">
       <Head columns={["寄回单号", "关联售后单", "clientRef", "本任务"]} />
       <tbody>
         {shipments.map((shipment) => (
@@ -130,7 +126,7 @@ function NamedIntents({ intents }: { intents: readonly JudgedIntent[] }) {
     return null;
   }
   return (
-    <ul className="m-0 mb-1.5 grid list-none gap-0.5 p-0 text-2xs">
+    <ul className="m-0 mb-1.5 grid list-none gap-0.5 p-0 text-sm">
       {named.map((intent) => {
         const looks = namedLooks[intent.consistency];
         return (
@@ -149,31 +145,33 @@ interface BusinessPanelProps {
   taskId: string;
   timeline: readonly TimelineEvent[];
   taskState: TaskState;
+  onCollapse(): void;
 }
 
-export function BusinessPanel({ taskId, timeline, taskState }: BusinessPanelProps) {
+export function BusinessPanel({ taskId, timeline, taskState, onCollapse }: BusinessPanelProps) {
   const { records, error } = useBusinessRecords(taskId, taskState);
   const fenced = fencedLeaseCount(timeline);
   return (
     <Panel
       title="业务库"
+      onCollapse={onCollapse}
       badges={
         <>
           {records !== undefined && <ConsistencyBadge intents={records.intents} />}
-          {fenced > 0 && <Chip tone="warn">{`已隔离旧持有者 ×${fenced}`}</Chip>}
+          {fenced > 0 && <Chip tone="bad">{`已隔离旧持有者 ×${fenced}`}</Chip>}
         </>
       }
     >
       {error !== null && (
-        <p className="m-0 mb-1.5 text-xs text-mute">{`业务库读取失败：${error.message}`}</p>
+        <p className="m-0 mb-1.5 text-md text-mute">{`业务库读取失败：${error.message}`}</p>
       )}
       {records === undefined ? (
-        error === null && <p className="m-0 text-xs text-mute">正在读取业务库…</p>
+        error === null && <p className="m-0 text-md text-mute">正在读取业务库…</p>
       ) : (
         <>
           <NamedIntents intents={records.intents} />
           {records.aftersales.length === 0 ? (
-            <p className="m-0 text-xs text-mute">{`顾客 ${records.customerId} 没有售后单`}</p>
+            <p className="m-0 text-md text-mute">{`顾客 ${records.customerId} 没有售后单`}</p>
           ) : (
             <div className="grid gap-2">
               <AftersalesTable aftersales={records.aftersales} />

@@ -11,7 +11,7 @@ export function ExperimentIndex() {
       <PageHeader title="售后 Agent" />
       <main className="grid gap-3 px-4 py-3 md:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
         <Panel title="工作台">
-          <p className="m-0 text-xs text-mute">
+          <p className="m-0 text-sm text-mute">
             还没有打开任务。先运行{" "}
             <code className="font-mono text-ink">pnpm demo:prepare &lt;scenario.json&gt;</code>
             ，再打开它打印出的链接。
@@ -22,10 +22,10 @@ export function ExperimentIndex() {
           badges={experiments !== undefined && <Chip tone="mute">{experiments.length} 个实验</Chip>}
         >
           {error !== null && (
-            <p className="m-0 text-xs text-mute">任务 API 暂时连不上，请确认它在运行。</p>
+            <p className="m-0 text-sm text-mute">任务 API 暂时连不上，请确认它在运行。</p>
           )}
           {experiments?.length === 0 && (
-            <p className="m-0 text-xs text-mute">
+            <p className="m-0 text-sm text-mute">
               还没有实验。运行 <code className="font-mono text-ink">pnpm experiment:run</code>。
             </p>
           )}
@@ -36,11 +36,11 @@ export function ExperimentIndex() {
                   key={experiment.id}
                   className="flex flex-wrap items-center gap-2 border-b border-line py-1.5 last:border-b-0"
                 >
-                  <a href={experimentHref(experiment.id)} className="text-info">
+                  <a href={experimentHref(experiment.id)} className="text-info-ink">
                     {experiment.name}
                   </a>
                   <Chip tone="mute">{experiment.runs} 次运行</Chip>
-                  <span className="text-xs text-mute">
+                  <span className="text-sm text-mute">
                     {new Date(experiment.createdAt).toLocaleString("zh-CN")}
                   </span>
                 </li>

@@ -11,11 +11,11 @@ import { Panel } from "./panel.tsx";
 import { ShownTableView } from "./shown-table.tsx";
 
 function Note({ children }: { children: ReactNode }) {
-  return <p className="m-0 mb-2 max-w-4xl text-xs text-mute">{children}</p>;
+  return <p className="m-0 mb-2 max-w-4xl text-md text-mute">{children}</p>;
 }
 
 function Empty({ children }: { children: ReactNode }) {
-  return <p className="m-0 text-xs text-mute">{children}</p>;
+  return <p className="m-0 text-md text-mute">{children}</p>;
 }
 
 function Results({ exported }: { exported: ExperimentExport }) {
@@ -38,9 +38,9 @@ function Results({ exported }: { exported: ExperimentExport }) {
         <div className="flex flex-col gap-3">
           {page.groups.map(({ condition, table }) => (
             <div key={condition} className="flex flex-col gap-1">
-              <h3 className="m-0 text-sm font-semibold">
+              <h3 className="m-0 text-base font-semibold">
                 {conditionLabels[condition]}{" "}
-                <span className="font-mono text-xs font-normal text-mute">{condition}</span>
+                <span className="font-mono text-sm font-normal text-mute">{condition}</span>
               </h3>
               <ShownTableView table={table} label={`结果表：${conditionLabels[condition]}`} />
             </div>
@@ -105,14 +105,14 @@ export function ExperimentPage({ experimentId }: { experimentId: string }) {
           <>
             <span className="font-semibold">{exported.experiment.name}</span>
             <Chip tone="mute">{exported.runs.length} 次未作废运行</Chip>
-            <span className="text-xs text-mute">
+            <span className="text-sm text-mute">
               <span className="font-mono">{exported.experiment.id}</span> ·{" "}
               {new Date(exported.experiment.createdAt).toLocaleString("zh-CN")}
             </span>
           </>
         )}
         <span className="flex-1" />
-        <a href="?" className="text-xs text-info">
+        <a href="?" className="text-sm text-info-ink">
           全部实验
         </a>
       </PageHeader>

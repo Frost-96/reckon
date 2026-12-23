@@ -59,12 +59,12 @@ function Select<T extends string>({
   onChange(value: T): void;
 }) {
   return (
-    <label className="flex items-center gap-1.5 text-xs text-mute">
+    <label className="flex items-center gap-1.5 text-sm text-mute">
       {label}
       <select
         value={value}
         onChange={(event) => onChange(event.target.value as T)}
-        className="rounded border border-line bg-panel px-1.5 py-0.5 text-xs text-ink"
+        className="rounded border border-line bg-panel px-1.5 py-0.5 text-sm text-ink"
       >
         {options.map((option) => (
           <option key={option.value} value={option.value}>
@@ -97,7 +97,7 @@ export function EfficiencyChart({ runs }: { runs: readonly RunRecord[] }) {
 
   if (businessMode === undefined) {
     return (
-      <p className="m-0 text-xs text-mute">
+      <p className="m-0 text-sm text-mute">
         本次实验没有计入比率、且记下了故障前模型调用数的主实验组运行（轮次级重跑、调用级检查点恢复、故障即转人工），画不出曲线。
       </p>
     );
@@ -183,9 +183,9 @@ export function EfficiencyChart({ runs }: { runs: readonly RunRecord[] }) {
         />
       </div>
       {series.length === 0 && (
-        <p className="m-0 text-xs text-mute">所选故障条件与模型下没有运行。</p>
+        <p className="m-0 text-sm text-mute">所选故障条件与模型下没有运行。</p>
       )}
-      <ul className="m-0 flex list-none flex-wrap gap-3 p-0 text-xs">
+      <ul className="m-0 flex list-none flex-wrap gap-3 p-0 text-sm">
         {series.map((one) => (
           <li key={one.arm} className="flex items-center gap-1.5">
             <span className={`inline-block h-0.5 w-4 rounded ${armLooks[one.arm].swatch}`} />
@@ -215,7 +215,7 @@ export function EfficiencyChart({ runs }: { runs: readonly RunRecord[] }) {
                 y={yOf(tick)}
                 dy="0.32em"
                 textAnchor="end"
-                className="fill-mute text-2xs"
+                className="fill-mute text-sm"
               >
                 {formatMean(tick)}
               </text>
@@ -227,7 +227,7 @@ export function EfficiencyChart({ runs }: { runs: readonly RunRecord[] }) {
               x={xOf(calls)}
               y={margin.top + plotHeight + 14}
               textAnchor="middle"
-              className="fill-mute text-2xs"
+              className="fill-mute text-sm"
             >
               {calls}
             </text>
@@ -236,7 +236,7 @@ export function EfficiencyChart({ runs }: { runs: readonly RunRecord[] }) {
             x={margin.left + plotWidth / 2}
             y={height - 4}
             textAnchor="middle"
-            className="fill-mute text-2xs"
+            className="fill-mute text-sm"
           >
             故障前已完成的模型调用数
           </text>
@@ -273,7 +273,7 @@ export function EfficiencyChart({ runs }: { runs: readonly RunRecord[] }) {
             </g>
           ))}
           {endLabels.map(({ arm, x, y }) => (
-            <text key={arm} x={x + 8} y={y} dy="0.32em" className="fill-ink text-2xs">
+            <text key={arm} x={x + 8} y={y} dy="0.32em" className="fill-ink text-sm">
               {armLabels[arm]}
             </text>
           ))}
@@ -298,7 +298,7 @@ export function EfficiencyChart({ runs }: { runs: readonly RunRecord[] }) {
         {hovered !== null && hoveredPoints.length > 0 && (
           <div
             role="status"
-            className={`pointer-events-none absolute top-2 rounded-md border border-line bg-panel px-2.5 py-1.5 text-xs shadow-sm ${xOf(hovered) < width / 2 ? "right-36" : "left-14"}`}
+            className={`pointer-events-none absolute top-2 rounded-md border border-line bg-panel px-2.5 py-1.5 text-sm shadow-sm ${xOf(hovered) < width / 2 ? "right-36" : "left-14"}`}
           >
             <div className="mb-1 font-semibold">故障前已完成 {hovered} 次模型调用</div>
             {hoveredPoints.map(({ arm, point }) => (
@@ -315,16 +315,16 @@ export function EfficiencyChart({ runs }: { runs: readonly RunRecord[] }) {
           </div>
         )}
       </div>
-      <details className="text-sm">
-        <summary className="cursor-pointer text-xs text-mute">曲线数据表</summary>
-        <table aria-label="效率曲线数据" className="mt-1 border-collapse text-sm">
+      <details className="text-md">
+        <summary className="cursor-pointer text-sm text-mute">曲线数据表</summary>
+        <table aria-label="效率曲线数据" className="mt-1 border-collapse text-md">
           <thead>
             <tr>
               {["实验组", "故障前模型调用数", metricLabels[metric], "运行数"].map((heading) => (
                 <th
                   key={heading}
                   scope="col"
-                  className="border-b border-line px-2 py-1 text-left text-xs text-mute"
+                  className="border-b border-line px-2 py-1 text-left text-sm text-mute"
                 >
                   {heading}
                 </th>
