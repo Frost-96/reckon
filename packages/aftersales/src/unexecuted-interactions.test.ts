@@ -308,6 +308,30 @@ test.each([
   },
 );
 
+test("a question withheld by a stop after an external wait stays withheld when the peer crashes and the next recheck finds nothing new", async () => {
+  const taskId = await newTask();
+  const lookUpOrder: [string, unknown] = ["query_order", onO1];
+  await interruptAtRules("external wait", taskId, [
+    lookUp,
+    step(lookUpOrder, lookUpAftersales, question),
+  ]);
+  await changeBusiness(orderRefunded);
+  await crashAt(taskId, "query_aftersales", []);
+
+  const peer = await runTurn([{ content: "订单已退款，无法再办理退货。" }]);
+
+  expect(await listRechecks(env.db, taskId)).toMatchObject([
+    { disposition: "stop", reason: { code: "ORDER_REFUNDED" } },
+    { disposition: "continue", changes: [] },
+  ]);
+  expect(endOf(peer.model.requests[0], 2)).toMatchObject([
+    withheld,
+    notice("stop", "ORDER_REFUNDED"),
+  ]);
+  expect(await shownToCustomer(taskId)).toEqual(["订单已退款，无法再办理退货。"]);
+  expect(await listWriteIntents(env.db, taskId)).toEqual([]);
+});
+
 test.each(
   entries.flatMap((entry) => [
     { entry, change: "nothing", changes: [] },

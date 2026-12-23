@@ -2,6 +2,7 @@ import { canonicalHash, canonicalJson } from "@reckon/shared";
 import { and, asc, eq, ne } from "drizzle-orm";
 import type {
   AssessInput,
+  ConfirmationSubject,
   Disposition,
   DispositionKind,
   ReadChange,
@@ -127,7 +128,9 @@ async function assessInput(
   };
 }
 
-function toolAndParameters(confirmation: Confirmation | undefined): AssessInput["confirmation"] {
+function toolAndParameters(
+  confirmation: Confirmation | undefined,
+): ConfirmationSubject | undefined {
   return confirmation === undefined
     ? undefined
     : { tool: confirmation.tool, parameters: confirmation.parameters };

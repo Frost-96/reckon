@@ -1,5 +1,9 @@
 import { z } from "zod";
-import { type AssessInput, normalizedParameters, type ToolError } from "./business-package.ts";
+import {
+  type ConfirmationSubject,
+  normalizedParameters,
+  type ToolError,
+} from "./business-package.ts";
 import { requestConfirmationName } from "./interaction.ts";
 import type { ModelToolCall } from "./model.ts";
 import type { NewStep } from "./step-log.ts";
@@ -55,7 +59,7 @@ export function unexecutedConfirmation(
   tools: ToolRegistry,
   steps: readonly NewStep[],
   turn: number,
-): AssessInput["unexecutedConfirmation"] {
+): ConfirmationSubject | undefined {
   for (const call of pendingToolCalls(steps, turn).calls) {
     const parsed = parseToolCall(tools, call);
     if (!parsed.ok || parsed.tool.name !== requestConfirmationName) {

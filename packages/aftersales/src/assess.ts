@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import type {
   AssessInput,
+  ConfirmationSubject,
   Disposition,
   ReadChange,
   ToolError,
@@ -82,7 +83,7 @@ export function assessAftersales(input: AssessInput): Disposition {
     : { kind: "reconfirm", reason: reconfirm.reason };
 }
 
-function returnIn(request: AssessInput["confirmation"]): Subject | undefined {
+function returnIn(request: ConfirmationSubject | undefined): Subject | undefined {
   return request?.tool === "submit_return"
     ? subjectSchema.safeParse(request.parameters).data
     : undefined;

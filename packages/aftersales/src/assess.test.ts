@@ -674,6 +674,33 @@ test.each([
   },
 );
 
+test.each([
+  ["not begun", []],
+  ["begun but unwritten", returnWrites("mug", mugReturn, "PREPARED")],
+])(
+  "a confirmed return %s stays next, though another line of its order is written: an unexecuted request waits behind it",
+  (_, mug) => {
+    const input = {
+      writeIntents: [...finishedKettle, ...mug],
+      confirmation: confirmedMug,
+      unexecutedConfirmation: mugOn("O2"),
+    };
+
+    expect(assess({ ...input, changes: [feeRaisedOn("O1")] })).toMatchObject(reconfirmFee);
+  },
+);
+
+test("a confirmed return on another order is no more settled by the same line number being written on this one", () => {
+  expect(
+    assess({
+      writeIntents: finishedKettle,
+      confirmation: { tool: "submit_return", parameters: { ...kettleReturn, orderId: "O2" } },
+      unexecutedConfirmation: mugOn("O1"),
+      changes: [feeRaisedOn("O2")],
+    }),
+  ).toMatchObject(reconfirmFee);
+});
+
 test("only an unexecuted request takes the place of a confirmed return already written: an unfinished intent for another line does not", () => {
   const writeIntents = [...finishedKettle, ...returnWrites("mug", mugReturn, "PREPARED")];
 
