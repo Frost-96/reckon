@@ -1,7 +1,12 @@
 import type { BusinessClock } from "./business-clock.ts";
-import type { ToolError, WriteOperationDeclaration } from "./business-package.ts";
+import type {
+  ToolError,
+  VerificationOutcome,
+  WriteOperationDeclaration,
+} from "./business-package.ts";
 import type { ExecutionDb } from "./db/database.ts";
 import { checkpoint, type Lease } from "./lease.ts";
+import { type RetryPolicy, ServiceUnavailableError } from "./retry.ts";
 import { asStoredJson } from "./stored-json.ts";
 import {
   hasUnknownOutcome,
@@ -17,12 +22,21 @@ export interface VerificationContext {
   clock: BusinessClock;
   verificationMarginMs: number;
   verificationRetryDelaysMs: readonly number[];
+  retryPolicy: RetryPolicy;
+}
+
+export type WhenUnanswered = "wait_external" | "hand_off";
+
+interface TimedOut {
+  status: "timed_out";
+  error: unknown;
 }
 
 export async function verifyWriteIntent(
   context: VerificationContext,
   operation: WriteOperationDeclaration,
   intent: WriteIntent,
+  whenUnanswered: WhenUnanswered,
 ): Promise<WriteIntent> {
   const { db, lease, signal } = context;
   const from = unknownOutcomeState(intent);
@@ -34,8 +48,9 @@ export async function verifyWriteIntent(
     signal,
   );
   const { operationId } = intent;
-  for (const pauseMs of [...context.verificationRetryDelaysMs, undefined]) {
-    const outcome = await operation.verify({ parameters: intent.parameters, operationId, signal });
+  const pausesMs = [...context.verificationRetryDelaysMs, undefined];
+  for (const pauseMs of pausesMs) {
+    const outcome = await attemptVerification(context, operation, intent);
     switch (outcome.status) {
       case "done": {
         const result = asStoredJson(outcome.result);
@@ -55,10 +70,14 @@ export async function verifyWriteIntent(
             { from, to: "VERIFIED_ABSENT" },
           ),
         );
-      case "inconclusive":
-        if (pauseMs !== undefined) {
-          await context.clock.sleep(pauseMs, signal);
+      case "unavailable":
+      case "timed_out":
+        if (pauseMs === undefined && whenUnanswered === "wait_external") {
+          throw new ServiceUnavailableError(operation.name, pausesMs.length, outcome.error);
         }
+    }
+    if (pauseMs !== undefined) {
+      await context.clock.sleep(pauseMs, signal);
     }
   }
   return checkpoint(db, lease, (tx) =>
@@ -68,6 +87,26 @@ export async function verifyWriteIntent(
       { from, to: "HANDOFF", error: inconclusive },
     ),
   );
+}
+
+async function attemptVerification(
+  { signal, retryPolicy }: VerificationContext,
+  operation: WriteOperationDeclaration,
+  { parameters, operationId }: WriteIntent,
+): Promise<VerificationOutcome | TimedOut> {
+  const timeout = AbortSignal.timeout(retryPolicy.requestTimeoutMs);
+  try {
+    return await operation.verify({
+      parameters,
+      operationId,
+      signal: AbortSignal.any([signal, timeout]),
+    });
+  } catch (error) {
+    if (timeout.aborted && !signal.aborted) {
+      return { status: "timed_out", error };
+    }
+    throw error;
+  }
 }
 
 export const inconclusive: ToolError = {

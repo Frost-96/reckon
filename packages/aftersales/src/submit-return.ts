@@ -36,7 +36,7 @@ async function productNameOf(
     pathOf("customers", customerId, "orders", request.orderId),
     signal,
   );
-  if (!order.answered) {
+  if (order.status !== "found") {
     return undefined;
   }
   const parsed = orderLines.safeParse(order.body);
@@ -77,7 +77,10 @@ async function findWritten(
 ): Promise<VerificationOutcome> {
   const { customerId, clientRef, signal } = query;
   const listed = await business.lookUp(customerAftersalesPath(customerId, { clientRef }), signal);
-  if (!listed.answered) {
+  if (listed.status === "unavailable") {
+    return listed;
+  }
+  if (listed.status === "refused") {
     return { status: "inconclusive" };
   }
   const result = find(listedAftersales.parse(listed.body));

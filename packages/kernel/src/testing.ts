@@ -8,6 +8,7 @@ import {
   defineWriteTool,
   type ToolError,
   type VerificationOutcome,
+  type VerificationRequest,
   type WriteOutcome,
   type WriteRequest,
   type WriteToolDeclaration,
@@ -140,11 +141,14 @@ export interface AskedVerification {
 
 export type Delivery = "answer" | "lose" | "hang" | "mismatch" | "late" | "fail";
 
+export type VerificationFault = "unavailable" | "hang";
+
 export interface BookingServiceOptions {
   delivery?: (operation: string, n: number) => Delivery;
   rejections?: Record<string, ToolError>;
   unavailable?: Record<string, number>;
   cannotTell?: (operation: string, n: number) => boolean;
+  verificationFault?: (operation: string, n: number) => VerificationFault | undefined;
   onSend?: (operation: string) => Promise<void>;
   onVerify?: () => Promise<void>;
   tool?: Pick<WriteToolDeclaration<typeof bookingParameters>, "normalize" | "requiresConfirmation">;
@@ -171,11 +175,18 @@ const serviceUnavailable: ToolError = {
   message: "The service is temporarily unavailable; retry later",
 };
 
+function neverAnswering(signal: AbortSignal): Promise<never> {
+  return new Promise((_resolve, reject) => {
+    signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+  });
+}
+
 export function bookingService({
   delivery = () => "answer",
   rejections = {},
   unavailable = {},
   cannotTell = () => false,
+  verificationFault = () => undefined,
   onSend,
   onVerify,
   tool = {},
@@ -212,9 +223,7 @@ export function bookingService({
       return { status: "deadline_exceeded", error: deadlineExceeded };
     }
     if (how === "hang") {
-      return new Promise((_resolve, reject) => {
-        signal.addEventListener("abort", () => reject(signal.reason), { once: true });
-      });
+      return neverAnswering(signal);
     }
     if (!committed.has(operationId)) {
       committed.set(operationId, { parameters, result: result() });
@@ -229,10 +238,17 @@ export function bookingService({
   }
 
   function verify(operation: string) {
-    return async ({ operationId }: { operationId: string }): Promise<VerificationOutcome> => {
+    return async ({ operationId, signal }: VerificationRequest): Promise<VerificationOutcome> => {
       verifications.push({ operation, operationId, at: new Date() });
       await onVerify?.();
       const n = verifications.filter((asked) => asked.operation === operation).length;
+      const fault = verificationFault(operation, n);
+      if (fault === "hang") {
+        return neverAnswering(signal);
+      }
+      if (fault === "unavailable") {
+        return { status: "unavailable", error: serviceUnavailable };
+      }
       if (cannotTell(operation, n)) {
         return { status: "inconclusive" };
       }

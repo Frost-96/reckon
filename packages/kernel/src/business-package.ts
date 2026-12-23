@@ -59,7 +59,8 @@ export interface VerificationRequest<Parameters = unknown> {
 export type VerificationOutcome =
   | { status: "done"; result: unknown }
   | { status: "absent" }
-  | { status: "inconclusive" };
+  | { status: "inconclusive" }
+  | ServiceUnavailable;
 
 export interface WriteOperationContext {
   customerId: string;

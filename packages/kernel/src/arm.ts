@@ -19,7 +19,11 @@ import type { Arm } from "./runs.ts";
 import type { NewStep } from "./step-log.ts";
 import type { ToolRegistry } from "./tool-registry.ts";
 import { type InheritedRead, keptSteps, recordTurnRerun } from "./turn-reruns.ts";
-import { type VerificationContext, verifyWriteIntent } from "./verification.ts";
+import {
+  type VerificationContext,
+  verifyWriteIntent,
+  type WhenUnanswered,
+} from "./verification.ts";
 import { hasUnknownOutcome, listWriteIntents, type WriteIntent } from "./write-intents.ts";
 
 export interface ArmBehaviour {
@@ -93,6 +97,10 @@ export function behaviourOf(arm: Arm): ArmBehaviour {
   };
 }
 
+function whenUnanswered(traits: Traits): WhenUnanswered {
+  return traits.afterFault === "continue" ? "wait_external" : "hand_off";
+}
+
 const outcomeWasUnknown: ToolError = {
   code: writeOutcomeUnknown,
   message: "这个写操作没有收到应答，已核验并转人工",
@@ -108,7 +116,7 @@ async function settleUnknownOutcome(
   if (traits.unknownOutcome === "resend") {
     return { intent: await resend() };
   }
-  const verified = await verifyWriteIntent(context, operation, intent);
+  const verified = await verifyWriteIntent(context, operation, intent, whenUnanswered(traits));
   if (traits.afterFault === "hand_off" && verified.state !== "HANDOFF") {
     return { handOff: outcomeWasUnknown };
   }
@@ -152,7 +160,12 @@ async function recover(
     if (!hasUnknownOutcome(intent)) {
       continue;
     }
-    const verified = await verifyWriteIntent(context, operationOf(context.tools, intent), intent);
+    const verified = await verifyWriteIntent(
+      context,
+      operationOf(context.tools, intent),
+      intent,
+      whenUnanswered(traits),
+    );
     if (verified.state === "HANDOFF") {
       const reason = handoffReasonOf(verified);
       await checkpoint(db, lease, (tx) => handOff(tx, context, reason, recoveryTrigger(lease)));

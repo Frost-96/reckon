@@ -281,6 +281,26 @@ test("when verification cannot tell, the task is handed off with the write marke
   expect(handoff?.summary).toContain("故障触发：WRITE_OUTCOME_UNKNOWN");
 });
 
+test.each(["unavailable", "hang"] as const)(
+  "when verification goes unanswered (%s), the task is handed off without waiting for the business service",
+  async (fault) => {
+    const service = bookingWithHook({ delivery: lostHold, verificationFault: () => fault });
+    const taskId = await confirmedTask(service.businessPackage, {
+      retryPolicy: { requestTimeoutMs: 50 },
+    });
+
+    const { outcome } = await runTurnWith(service.businessPackage, [book], cannotTellQuickly);
+
+    expect(outcome).toEqual({ taskId, result: "handed_off" });
+    expect(service.verifications).toHaveLength(2);
+    expect((await getHandoff(db, taskId))?.info).toMatchObject({
+      reason: "VERIFICATION_INCONCLUSIVE",
+      trigger: "WRITE_OUTCOME_UNKNOWN",
+      writeIntents: [{ operation: "hold_room", state: "HANDOFF", tookEffect: null }],
+    });
+  },
+);
+
 test("when a peer's verification cannot tell, the handoff keeps the lease expiry that set it off", async () => {
   const service = bookingWithHook({ delivery: lostHold, cannotTell: () => true });
   const taskId = await confirmedTask(service.businessPackage);

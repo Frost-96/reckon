@@ -11,6 +11,7 @@ import {
   type ExecutionDb,
   type ExecutorOptions,
   type FaultPoint,
+  getHandoff,
   getTask,
   listLeaseEvents,
   listUserVisibleMessages,
@@ -18,6 +19,7 @@ import {
   postCustomerMessage,
   readStepLog,
   type ScriptedStep,
+  wakeDueTasks,
 } from "./index.ts";
 import {
   bookingService,
@@ -27,6 +29,7 @@ import {
   type RunSettingsInput,
   startExecutionTestDatabase,
   sweepUntilExpired,
+  type VerificationFault,
 } from "./testing.ts";
 
 let database: ExecutionTestDatabase;
@@ -505,4 +508,123 @@ test("a run that names no arm runs call-level checkpoint recovery, which verifie
   expect(outcome).toEqual({ taskId, result: "waiting_user" });
   expect(service.sent.map((write) => write.operation)).toEqual(["hold_room", "issue_voucher"]);
   expect(service.verifications).toHaveLength(1);
+});
+
+const verificationFaults: VerificationFault[] = ["unavailable", "hang"];
+
+const quickTimeout = { retryPolicy: { ...defaultRetryPolicy, requestTimeoutMs: 100 } };
+
+async function wakeAfter(ms: number): Promise<string[]> {
+  return wakeDueTasks(db, { now: () => new Date(Date.now() + ms) });
+}
+
+const pastFirstProbe = 61_000;
+const pastLongestWait = 7 * 60 * 60_000;
+
+test.each(verificationFaults)(
+  "a verification the business service leaves unanswered once (%s) is asked again, and its later answer counts",
+  async (fault) => {
+    const service = bookingService({
+      delivery: lostHold,
+      verificationFault: (_operation, n) => (n === 1 ? fault : undefined),
+    });
+    const taskId = await confirmedTask(service.businessPackage, quickTimeout);
+
+    const { outcome } = await runTurnWith(
+      service.businessPackage,
+      [book, { content: "Booked." }],
+      quickVerification,
+    );
+
+    expect(outcome).toEqual({ taskId, result: "waiting_user" });
+    expect(service.verifications).toHaveLength(2);
+    expect((await listWriteIntents(db, taskId)).map((intent) => intent.state)).toEqual([
+      "VERIFIED_DONE",
+      "CONFIRMED",
+    ]);
+  },
+);
+
+test.each(verificationFaults)(
+  "a verification left unanswered through its retries (%s) waits for the service, then finds the write and never repeats it",
+  async (fault) => {
+    let down = true;
+    const service = bookingService({
+      delivery: lostHold,
+      verificationFault: () => (down ? fault : undefined),
+    });
+    const taskId = await confirmedTask(service.businessPackage, quickTimeout);
+
+    const waiting = await runTurnWith(service.businessPackage, [book], quickVerification);
+
+    expect(waiting.outcome).toEqual({ taskId, result: "waiting_external" });
+    expect(service.verifications).toHaveLength(3);
+    expect(await getTask(db, taskId)).toMatchObject({ state: "WAITING_EXTERNAL", owner: null });
+    expect(await listWriteIntents(db, taskId)).toMatchObject([
+      { operation: "hold_room", state: "UNKNOWN" },
+    ]);
+
+    expect(await wakeAfter(pastFirstProbe)).toContain(taskId);
+    const stillDown = await runTurnWith(service.businessPackage, [], quickVerification);
+    expect(stillDown.outcome).toEqual({ taskId, result: "waiting_external" });
+    const notices = (await listUserVisibleMessages(db, taskId)).filter(
+      (message) => message.payload?.kind === "waiting_external",
+    );
+    expect(notices).toHaveLength(1);
+
+    down = false;
+    expect(await wakeAfter(3 * pastFirstProbe)).toContain(taskId);
+    const resumed = await runTurnWith(
+      service.businessPackage,
+      [{ content: "Booked." }],
+      quickVerification,
+    );
+
+    expect(resumed.outcome).toEqual({ taskId, result: "waiting_user" });
+    expect(service.sent.map((write) => write.operation)).toEqual(["hold_room", "issue_voucher"]);
+    expect((await listWriteIntents(db, taskId)).map((intent) => intent.state)).toEqual([
+      "VERIFIED_DONE",
+      "CONFIRMED",
+    ]);
+  },
+);
+
+test("a verification still unanswered at the longest wait hands the task off with the write marked as unknown", async () => {
+  const service = bookingService({ delivery: lostHold, verificationFault: () => "unavailable" });
+  const taskId = await confirmedTask(service.businessPackage);
+  await runTurnWith(service.businessPackage, [book], quickVerification);
+  await wakeAfter(pastLongestWait);
+
+  const { outcome } = await runTurnWith(service.businessPackage, [], {
+    ...quickVerification,
+    now: () => new Date(Date.now() + pastLongestWait),
+  });
+
+  expect(outcome).toEqual({ taskId, result: "handed_off" });
+  expect((await getHandoff(db, taskId))?.info).toMatchObject({
+    reason: "EXTERNAL_WAIT_EXCEEDED",
+    trigger: "RETRIES_EXHAUSTED",
+    writeIntents: [{ operation: "hold_room", state: "UNKNOWN", tookEffect: null }],
+  });
+});
+
+test("a peer that takes over while the business service leaves verification unanswered waits for it instead of handing off", async () => {
+  const service = bookingService({ delivery: lostHold, verificationFault: () => "unavailable" });
+  const taskId = await confirmedTask(service.businessPackage);
+  const dropped = droppingAt("after_unknown");
+  await expect(
+    runTurnWith(service.businessPackage, [book], {
+      ...shortLease,
+      ...quickDeadline,
+      onFaultPoint: dropped.onFaultPoint,
+    }),
+  ).rejects.toThrow(dropped.crash);
+  await sweepUntilExpired(db, taskId);
+
+  const { outcome } = await runTurnWith(service.businessPackage, [], {
+    ...quickVerification,
+    owner: "executor-2",
+  });
+
+  expect(outcome).toEqual({ taskId, result: "waiting_external" });
 });

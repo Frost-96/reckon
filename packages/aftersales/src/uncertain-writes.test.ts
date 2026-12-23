@@ -164,7 +164,7 @@ test.each(["key", "none"] as const)(
   },
 );
 
-test("verification cannot tell when the business service does not answer", async () => {
+test("verification reports the business service as unavailable when it does not answer", async () => {
   const [createAftersales] = submitReturnOperations("http://127.0.0.1:1");
 
   const verified = await createAftersales?.verify({
@@ -173,5 +173,8 @@ test("verification cannot tell when the business service does not answer", async
     signal: new AbortController().signal,
   });
 
-  expect(verified).toEqual({ status: "inconclusive" });
+  expect(verified).toMatchObject({
+    status: "unavailable",
+    error: { code: "SERVICE_UNAVAILABLE" },
+  });
 });
