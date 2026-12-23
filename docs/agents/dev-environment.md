@@ -16,7 +16,7 @@ One container, `reckon-postgres-1` (compose project `reckon`), serves every chec
 `pnpm dev` and `pnpm experiment` run in the project `reckon`, so from a worktree their plain `up` recreates the shared PostgreSQL. In a worktree, start a project of your own, with every variable different from the other running stacks:
 
 ```sh
-export APP_IMAGE_TAG=<name> POSTGRES_PORT=<port> API_PORT=<port> BUSINESS_MOCK_PORT=<port>
+export APP_IMAGE_TAG=<name> POSTGRES_PORT=<port> API_PORT=<port> BUSINESS_MOCK_PORT=<port> WEB_PORT=<port>
 docker compose -p <name> --profile experiment up --build --detach --wait
 ```
 
