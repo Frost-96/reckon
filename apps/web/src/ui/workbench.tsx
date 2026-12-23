@@ -11,6 +11,7 @@ import { Chip } from "./chip.tsx";
 import { ConversationPanel } from "./conversation-panel.tsx";
 import { DemoBar } from "./demo-bar.tsx";
 import { PageHeader } from "./page-header.tsx";
+import { SplitLayout } from "./split-layout.tsx";
 import { TaskStateChip } from "./task-state-chip.tsx";
 import { TimelinePanel } from "./timeline-panel.tsx";
 import { ViewSwitch } from "./view-switch.tsx";
@@ -56,14 +57,8 @@ export function Workbench({ taskId }: { taskId: string }) {
       )}
       {failed && <Notice>任务 API 暂时连不上，请确认它在运行。</Notice>}
       {task === undefined && !missing && !failed && <Notice>正在加载任务…</Notice>}
-      {task !== undefined && (
-        <main
-          className={
-            view === "customer"
-              ? "flex min-h-0 flex-1 justify-center px-4 py-3"
-              : "grid min-h-0 flex-1 grid-cols-[minmax(22rem,36%)_1fr] gap-3 px-4 py-3"
-          }
-        >
+      {task !== undefined && !panels.has("timeline") && (
+        <main className="flex min-h-0 flex-1 justify-center px-4 py-3">
           <ConversationPanel
             view={view}
             task={task}
@@ -71,27 +66,45 @@ export function Workbench({ taskId }: { taskId: string }) {
             selectedTurn={selectedTurn}
             onSelectTurn={setSelectedTurn}
           />
-          {panels.has("timeline") && (
-            <div className="grid min-h-0 grid-rows-[1fr_auto] gap-3">
-              <TimelinePanel
-                groups={groups}
-                marks={marks}
-                latestTurn={task.turn}
-                selectedTurn={selectedTurn}
-                onSelectTurn={setSelectedTurn}
-                onFollow={() => setSelectedTurn(null)}
-              />
-              <div
-                className={`grid max-h-56 min-h-0 gap-3 ${panels.has("business") ? "grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)]" : "grid-cols-1"}`}
-              >
-                {panels.has("write_intents") && <WriteIntentPanel intents={intents} />}
-                {panels.has("business") && (
-                  <BusinessPanel taskId={taskId} timeline={timeline} taskState={task.state} />
-                )}
-              </div>
-            </div>
-          )}
         </main>
+      )}
+      {task !== undefined && panels.has("timeline") && (
+        <SplitLayout
+          conversation={(collapse) => (
+            <ConversationPanel
+              view={view}
+              task={task}
+              conversation={conversation}
+              selectedTurn={selectedTurn}
+              onSelectTurn={setSelectedTurn}
+              onCollapse={collapse}
+            />
+          )}
+          timeline={(collapse) => (
+            <TimelinePanel
+              groups={groups}
+              marks={marks}
+              latestTurn={task.turn}
+              selectedTurn={selectedTurn}
+              onSelectTurn={setSelectedTurn}
+              onFollow={() => setSelectedTurn(null)}
+              onCollapse={collapse}
+            />
+          )}
+          writeIntents={(collapse) => <WriteIntentPanel intents={intents} onCollapse={collapse} />}
+          business={
+            panels.has("business")
+              ? (collapse) => (
+                  <BusinessPanel
+                    taskId={taskId}
+                    timeline={timeline}
+                    taskState={task.state}
+                    onCollapse={collapse}
+                  />
+                )
+              : null
+          }
+        />
       )}
     </div>
   );

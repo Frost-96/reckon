@@ -145,14 +145,16 @@ interface BusinessPanelProps {
   taskId: string;
   timeline: readonly TimelineEvent[];
   taskState: TaskState;
+  onCollapse(): void;
 }
 
-export function BusinessPanel({ taskId, timeline, taskState }: BusinessPanelProps) {
+export function BusinessPanel({ taskId, timeline, taskState, onCollapse }: BusinessPanelProps) {
   const { records, error } = useBusinessRecords(taskId, taskState);
   const fenced = fencedLeaseCount(timeline);
   return (
     <Panel
       title="业务库"
+      onCollapse={onCollapse}
       badges={
         <>
           {records !== undefined && <ConsistencyBadge intents={records.intents} />}

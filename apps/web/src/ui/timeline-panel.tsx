@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import type { TimelineMark, TurnGroup } from "../timeline/timeline.ts";
+import { CollapseButton } from "./block.tsx";
 import { Button } from "./button.tsx";
 import type { Tone } from "./chip.tsx";
 import { Chip } from "./chip.tsx";
@@ -18,6 +19,7 @@ interface TimelinePanelProps {
   selectedTurn: number | null;
   onSelectTurn(turn: number): void;
   onFollow(): void;
+  onCollapse(): void;
 }
 
 const unmarked: TimelineMark = { instance: null, moment: null };
@@ -131,7 +133,7 @@ function MomentStrip({
   return (
     <nav
       aria-label="故障与接管"
-      className="flex flex-wrap items-center gap-1.5 border-b border-bad/30 bg-soft-bad/50 px-3.5 py-2"
+      className="flex max-h-24 shrink-0 flex-wrap items-center gap-1.5 overflow-y-auto border-b border-bad/30 bg-soft-bad/50 px-3.5 py-2"
     >
       <span className="mr-1 text-md font-bold text-bad-ink">故障与接管</span>
       {links.map((link, index) => (
@@ -159,6 +161,7 @@ export function TimelinePanel({
   selectedTurn,
   onSelectTurn,
   onFollow,
+  onCollapse,
 }: TimelinePanelProps) {
   const list = useRef<HTMLDivElement>(null);
   const sections = useRef(new Map<number, HTMLElement>());
@@ -215,7 +218,7 @@ export function TimelinePanel({
   }
 
   return (
-    <section className="flex min-h-0 flex-col overflow-hidden rounded-2xl border border-line bg-panel">
+    <section className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-2xl border border-line bg-panel">
       <header className="flex flex-wrap items-center gap-2 border-b border-line px-3.5 py-2">
         <h2 className="m-0 text-base font-semibold text-mute">单任务执行时间线 · 按轮次</h2>
         <Chip tone="mute">
@@ -227,6 +230,7 @@ export function TimelinePanel({
         ) : (
           <Button onClick={onFollow}>已定位第 {selectedTurn} 轮 · 回到最新</Button>
         )}
+        <CollapseButton onCollapse={onCollapse} />
       </header>
       <MomentStrip links={links} onJump={jump} />
       <div ref={list} className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-auto px-3 py-2.5">

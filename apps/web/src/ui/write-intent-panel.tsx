@@ -50,9 +50,15 @@ function WriteIntentCard({ intent }: { intent: WriteIntentView }) {
   );
 }
 
-export function WriteIntentPanel({ intents }: { intents: readonly WriteIntentView[] }) {
+export function WriteIntentPanel({
+  intents,
+  onCollapse,
+}: {
+  intents: readonly WriteIntentView[];
+  onCollapse(): void;
+}) {
   return (
-    <Panel title="写入意图">
+    <Panel title="写入意图" onCollapse={onCollapse}>
       {intents.length === 0 ? (
         <p className="m-0 text-md text-mute">还没有写入意图</p>
       ) : (
