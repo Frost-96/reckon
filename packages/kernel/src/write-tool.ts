@@ -12,7 +12,7 @@ import {
 import { hasValidConfirmation } from "./confirmations.ts";
 import type { FaultPointHook } from "./fault-points.ts";
 import { checkpoint } from "./lease.ts";
-import { backOff, type RetryPolicy, ServiceUnavailableError } from "./retry.ts";
+import { backOff, ServiceUnavailableError } from "./retry.ts";
 import { asStoredJson } from "./stored-json.ts";
 import type { VerificationContext } from "./verification.ts";
 import {
@@ -27,7 +27,6 @@ export interface WriteContext extends VerificationContext {
   operationNamespace: string;
   arm: ArmBehaviour;
   writeDeadlineMs: number;
-  retryPolicy: RetryPolicy;
   onFaultPoint: FaultPointHook;
 }
 
