@@ -27,6 +27,7 @@ import {
 import { hasUnknownOutcome, listWriteIntents, type WriteIntent } from "./write-intents.ts";
 
 export interface ArmBehaviour {
+  verifiesUnknownOutcomes: boolean;
   recover(context: RecoveryContext, steps: readonly NewStep[]): Promise<Recovery>;
   settleUnknownOutcome(
     context: VerificationContext,
@@ -90,6 +91,7 @@ const traitsOf: Record<Arm, Traits> = {
 export function behaviourOf(arm: Arm): ArmBehaviour {
   const traits = traitsOf[arm];
   return {
+    verifiesUnknownOutcomes: traits.unknownOutcome === "verify",
     recover: (context, steps) => recover(traits, context, steps),
     settleUnknownOutcome: (context, operation, intent, resend) =>
       settleUnknownOutcome(traits, context, operation, intent, resend),
@@ -186,7 +188,7 @@ async function recover(
   return { handedOff: false, steps: rerun === undefined ? [...steps] : keptSteps(steps, [rerun]) };
 }
 
-function operationOf(tools: ToolRegistry, intent: WriteIntent): WriteOperationDeclaration {
+export function operationOf(tools: ToolRegistry, intent: WriteIntent): WriteOperationDeclaration {
   const tool = tools.find(intent.tool);
   const operation =
     tool?.kind === "write"

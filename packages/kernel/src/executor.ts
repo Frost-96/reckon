@@ -8,6 +8,11 @@ import { claimTask, type Lease, LeaseLostError, renewLease } from "./lease.ts";
 import type { ModelClient } from "./model.ts";
 import { runSettings } from "./run-settings.ts";
 import { getRun, operationNamespaceOf } from "./runs.ts";
+import {
+  handOffOverTakeoverLimit,
+  isOverTakeoverLimit,
+  verifyUnknownOutcomesOnce,
+} from "./takeover-limit.ts";
 import { createToolRegistry } from "./tool-registry.ts";
 
 export type ModelForTask = (task: {
@@ -54,6 +59,11 @@ export function createExecutor(options: ExecutorOptions): Executor {
   const suggestNextStep =
     options.businessPackage.suggestNextStep?.bind(options.businessPackage) ?? checkWritesFirst;
 
+  const verificationTimings = {
+    verificationMarginMs: options.verificationMarginMs ?? 2000,
+    verificationRetryDelaysMs: options.verificationRetryDelaysMs ?? [2000, 4000],
+  };
+
   async function runClaimed(lease: Lease): Promise<TurnOutcome> {
     const controller = new AbortController();
     const heartbeat = startHeartbeat(
@@ -63,6 +73,9 @@ export function createExecutor(options: ExecutorOptions): Executor {
       onError,
     );
     try {
+      if (isOverTakeoverLimit(lease)) {
+        return { taskId: lease.taskId, result: await closeOut(lease, controller.signal) };
+      }
       const model =
         typeof options.model === "function"
           ? await options.model({
@@ -86,8 +99,7 @@ export function createExecutor(options: ExecutorOptions): Executor {
         signal: controller.signal,
         clock: businessClock(settings.clock, options.now),
         writeDeadlineMs: options.writeDeadlineMs ?? 5000,
-        verificationMarginMs: options.verificationMarginMs ?? 2000,
-        verificationRetryDelaysMs: options.verificationRetryDelaysMs ?? [2000, 4000],
+        ...verificationTimings,
         retryPolicy: settings.retryPolicy,
         externalWait: settings.externalWait,
         executionBudget: settings.executionBudget,
@@ -102,6 +114,25 @@ export function createExecutor(options: ExecutorOptions): Executor {
     } finally {
       await heartbeat.stop();
     }
+  }
+
+  function closeOut(lease: Lease, signal: AbortSignal): Promise<TurnEnd> {
+    const { db } = options;
+    return handOffOverTakeoverLimit({ db, lease, suggestNextStep, onError }, async () => {
+      const run = lease.runId === null ? undefined : await getRun(db, lease.runId);
+      const settings = runSettings(run?.config);
+      if (settings.arm.verifiesUnknownOutcomes) {
+        await verifyUnknownOutcomesOnce({
+          db,
+          lease,
+          signal,
+          tools,
+          clock: businessClock(settings.clock, options.now),
+          ...verificationTimings,
+          retryPolicy: settings.retryPolicy,
+        });
+      }
+    });
   }
 
   let previous: Promise<unknown> = Promise.resolve();
