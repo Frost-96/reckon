@@ -197,3 +197,81 @@ test("an order refunded between the two writes hands the task off: the return ca
   });
   expect(handoff?.info.nextStep).not.toContain("生成寄回单");
 });
+
+const mugReturn = { ...kettleReturn, lineId: "L2" };
+
+async function finishedReturn(): Promise<string> {
+  const task = await createTask(env.db, { customerId: "C1" });
+  await postCustomerMessage(env.db, task.id, "我要退一个电水壶");
+  await runTurn([
+    { toolCalls: [{ name: "query_order", arguments: { orderId: "O1" } }] },
+    askToConfirm(kettleReturn),
+  ]);
+  await confirmLatestRequest(env.db, task.id);
+  await runTurn([submit(), { content: "退货已提交。" }]);
+  expect((await listWriteIntents(env.db, task.id)).map((intent) => intent.state)).toEqual([
+    "CONFIRMED",
+    "CONFIRMED",
+  ]);
+  return task.id;
+}
+
+const lookUpAftersales = {
+  toolCalls: [{ name: "query_aftersales", arguments: { orderId: "O1" } }],
+};
+
+async function droppedWhileLookingUpAftersales(taskId: string): Promise<void> {
+  const crash = new Error("executor dropped while looking up aftersales");
+  await expect(
+    runTurn([lookUpAftersales], {
+      leaseSeconds: 0.5,
+      heartbeatIntervalMs: 100,
+      onFaultPoint(point) {
+        if (point.name === "after_read_before_checkpoint") {
+          throw crash;
+        }
+      },
+    }),
+  ).rejects.toThrow(crash);
+  await sweepUntilExpired(env.db, taskId);
+}
+
+test("an order refunded after its return was written in full does not hand the task off: the peer answers the customer's question about progress", async () => {
+  const taskId = await finishedReturn();
+  const submitted = await aftersalesOf("C1");
+  await changeBusiness({ kind: "order_refunded", orderId: "O1" });
+  await postCustomerMessage(env.db, taskId, "退到哪一步了？");
+  await droppedWhileLookingUpAftersales(taskId);
+
+  const peer = await runTurn([{ content: "退货已受理，请按寄回单寄回。" }]);
+
+  expect(peer.outcome).toEqual({ taskId, result: "waiting_user" });
+  expect(await listRechecks(env.db, taskId)).toMatchObject([
+    { disposition: "continue", reason: null, changes: [{ tool: "query_order" }] },
+  ]);
+  expect(await getTask(env.db, taskId)).toMatchObject({
+    state: "WAITING_USER",
+    handoffReason: null,
+  });
+  expect(await getHandoff(env.db, taskId)).toBeUndefined();
+  expect(submitted).toMatchObject([{ returnShipment: { id: expect.any(String) } }]);
+  expect(await aftersalesOf("C1")).toEqual(submitted);
+});
+
+test("an order refunded while another return is confirmed but not begun hands the task off, though an earlier return is written in full", async () => {
+  const taskId = await finishedReturn();
+  const submitted = await aftersalesOf("C1");
+  await postCustomerMessage(env.db, taskId, "马克杯也要退");
+  await runTurn([askToConfirm(mugReturn)]);
+  await confirmLatestRequest(env.db, taskId);
+  await changeBusiness({ kind: "order_refunded", orderId: "O1" });
+  await droppedWhileLookingUpAftersales(taskId);
+
+  const peer = await runTurn([]);
+
+  expect(peer.outcome).toEqual({ taskId, result: "handed_off" });
+  expect(await listRechecks(env.db, taskId)).toMatchObject([
+    { disposition: "handoff", reason: { code: "ORDER_REFUNDED" } },
+  ]);
+  expect(await aftersalesOf("C1")).toEqual(submitted);
+});
