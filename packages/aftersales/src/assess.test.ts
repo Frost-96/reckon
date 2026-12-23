@@ -18,6 +18,7 @@ function assess(input: Partial<AssessInput>) {
     changes: [],
     writeIntents: [],
     confirmation: { tool: "submit_return", parameters: kettleReturn },
+    unansweredConfirmation: undefined,
     ...input,
   });
 }
@@ -464,4 +465,154 @@ test("a finished return on one order leaves a fee change on another confirmed or
       confirmation: { tool: "submit_return", parameters: onAnotherOrder },
     }),
   ).toMatchObject({ kind: "reconfirm", reason: { code: "RETURN_FEE_CHANGED" } });
+});
+
+const halfKettle = returnWrites("kettle", kettleReturn, "CONFIRMED", "REJECTED");
+const reconfirmFee = { kind: "reconfirm", reason: { code: "RETURN_FEE_CHANGED" } };
+
+test.each([
+  ["written in full", finishedKettle],
+  ["written by half", halfKettle],
+])(
+  "a return %s leaves a fee change on another line of the order to be reconfirmed",
+  (_, kettle) => {
+    for (const mug of [
+      [],
+      returnWrites("mug", mugReturn, "PREPARED"),
+      returnWrites("mug", mugReturn, "VERIFIED_ABSENT"),
+    ]) {
+      expect(
+        assess({
+          changes: [feeChanged],
+          writeIntents: [...kettle, ...mug],
+          confirmation: confirmedMug,
+        }),
+      ).toMatchObject(reconfirmFee);
+    }
+    expect(
+      assess({
+        changes: [feeChanged],
+        writeIntents: [...kettle, ...returnWrites("mug", mugReturn, "CONFIRMED")],
+        confirmation: confirmedMug,
+      }),
+    ).toEqual({ kind: "continue" });
+  },
+);
+
+test("a mug whose confirmation an earlier recheck voided is still to be written: another fee change is reconfirmed too", () => {
+  expect(
+    assess({
+      changes: [feeChanged],
+      writeIntents: [...finishedKettle, ...returnWrites("mug", mugReturn, "PREPARED")],
+      confirmation: undefined,
+    }),
+  ).toMatchObject(reconfirmFee);
+});
+
+const unansweredMug = { confirmation: undefined, unansweredConfirmation: confirmedMug };
+
+test.each([
+  ["written in full", finishedKettle],
+  ["written by half", halfKettle],
+])(
+  "beside a return %s, an unanswered confirmation request is asked again at the changed fee",
+  (_, writeIntents) => {
+    expect(assess({ ...unansweredMug, changes: [feeChanged], writeIntents })).toMatchObject(
+      reconfirmFee,
+    );
+  },
+);
+
+test("an unanswered request is held to the fee last looked up, never to the one an earlier return was confirmed at", () => {
+  expect(
+    assess({
+      confirmation: undefined,
+      unansweredConfirmation: {
+        tool: "submit_return",
+        parameters: { ...mugReturn, returnFeeCents: 1200 },
+      },
+      changes: [rulesChange(rules({ fee: 1200 }), rules({ fee: 800 }))],
+      writeIntents: finishedKettle,
+    }),
+  ).toEqual({
+    kind: "reconfirm",
+    reason: { code: "RETURN_FEE_CHANGED", message: "退货运费已从 1200 分变为 800 分" },
+  });
+});
+
+test("an unanswered request on another order is asked again when that order's fee changes, and only then", () => {
+  const onAnotherOrder = { ...mugReturn, orderId: "O2" };
+  const inO2 = (fee: number) => ({ ...rules({ fee }), orderId: "O2" });
+  const unanswered = {
+    confirmation: undefined,
+    unansweredConfirmation: { tool: "submit_return", parameters: onAnotherOrder },
+  };
+
+  for (const writeIntents of [finishedKettle, halfKettle]) {
+    expect(
+      assess({ ...unanswered, changes: [rulesChange(inO2(800), inO2(1200))], writeIntents }),
+    ).toMatchObject(reconfirmFee);
+    expect(assess({ ...unanswered, changes: [feeChanged], writeIntents })).toEqual({
+      kind: "continue",
+    });
+  }
+});
+
+test("an unanswered request to return the line already returned is no other return: continue", () => {
+  expect(
+    assess({
+      confirmation: undefined,
+      unansweredConfirmation: { tool: "submit_return", parameters: kettleReturn },
+      changes: [feeChanged],
+      writeIntents: finishedKettle,
+    }),
+  ).toEqual({ kind: "continue" });
+});
+
+test("an unanswered request beside a finished return does not make a refund or a closed window hand the task off", () => {
+  for (const change of [refunded, windowClosed]) {
+    expect(assess({ ...unansweredMug, changes: [change], writeIntents: finishedKettle })).toEqual({
+      kind: "continue",
+    });
+  }
+});
+
+test("a fee back at the one the customer confirmed for another line asks nothing again", () => {
+  expect(
+    assess({
+      changes: [rulesChange(rules({ fee: 1200 }), rules({ fee: 800 }))],
+      writeIntents: finishedKettle,
+      confirmation: confirmedMug,
+    }),
+  ).toEqual({ kind: "continue" });
+});
+
+test("a refund still outranks a changed fee when another line is confirmed", () => {
+  expect(
+    assess({
+      changes: [feeChanged, refunded],
+      writeIntents: finishedKettle,
+      confirmation: confirmedMug,
+    }),
+  ).toMatchObject({ kind: "handoff", reason: { code: "ORDER_REFUNDED" } });
+});
+
+test("a refused mug is never written, so a fee change beside a finished kettle asks nothing again", () => {
+  expect(
+    assess({
+      changes: [feeChanged],
+      writeIntents: [...finishedKettle, ...returnWrites("mug", mugReturn, "REJECTED")],
+      confirmation: confirmedMug,
+    }),
+  ).toEqual({ kind: "continue" });
+});
+
+test("a fee back at the one in an unanswered request is still a change: the customer agreed to none, and the model last saw the other", () => {
+  expect(
+    assess({
+      ...unansweredMug,
+      changes: [rulesChange(rules({ fee: 1200 }), rules({ fee: 800 }))],
+      writeIntents: finishedKettle,
+    }),
+  ).toMatchObject(reconfirmFee);
 });

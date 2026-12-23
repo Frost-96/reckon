@@ -134,6 +134,7 @@ export interface AssessInput {
   changes: readonly ReadChange[];
   writeIntents: readonly WriteIntentView[];
   confirmation: { tool: string; parameters: unknown } | undefined;
+  unansweredConfirmation: { tool: string; parameters: unknown } | undefined;
 }
 
 export type Disposition =

@@ -20,17 +20,32 @@ export async function listConfirmations(
     .orderBy(asc(confirmations.seq));
 }
 
-export async function customerConfirmation(
+export function customerConfirmation(
   db: ExecutionQueries,
   taskId: string,
 ): Promise<Confirmation | undefined> {
-  const [confirmed] = await db
+  return latestConfirmation(db, taskId, "CONFIRMED");
+}
+
+export function unansweredConfirmation(
+  db: ExecutionQueries,
+  taskId: string,
+): Promise<Confirmation | undefined> {
+  return latestConfirmation(db, taskId, "REQUESTED");
+}
+
+async function latestConfirmation(
+  db: ExecutionQueries,
+  taskId: string,
+  status: Confirmation["status"],
+): Promise<Confirmation | undefined> {
+  const [latest] = await db
     .select()
     .from(confirmations)
-    .where(and(eq(confirmations.taskId, taskId), eq(confirmations.status, "CONFIRMED")))
+    .where(and(eq(confirmations.taskId, taskId), eq(confirmations.status, status)))
     .orderBy(desc(confirmations.seq))
     .limit(1);
-  return confirmed;
+  return latest;
 }
 
 export async function hasValidConfirmation(

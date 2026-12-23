@@ -57,10 +57,12 @@ type Finding = { level: "stop" | "reconfirm"; reason: ToolError };
 
 export function assessAftersales(input: AssessInput): Disposition {
   const facts = new TaskFacts(input);
-  if (facts.returnsWrittenInFull) {
+  if (facts.returnsWrittenInFull && facts.unansweredReturn === undefined) {
     return { kind: "continue" };
   }
-  const findings = input.changes.flatMap((change) => findingsOf(change, facts));
+  const findings = input.changes.flatMap((change) =>
+    facts.returnsWrittenInFull ? feeFindings(change, facts) : findingsOf(change, facts),
+  );
   const stop = findings.find((finding) => finding.level === "stop");
   if (stop !== undefined) {
     if (facts.anyWriteInEffect) {
@@ -88,6 +90,8 @@ interface OwnAftersales {
 
 class TaskFacts {
   readonly subject: Subject | undefined;
+  readonly unansweredReturn: Subject | undefined;
+  readonly nextReturn: Subject | undefined;
   readonly ownRefs: ReadonlySet<string>;
   readonly anyWriteInEffect: boolean;
   readonly returnsWrittenInFull: boolean;
@@ -95,10 +99,20 @@ class TaskFacts {
   private readonly ownAftersalesIds = new Map<string, string>();
   private readonly shippedAftersalesIds = new Set<string>();
 
-  constructor({ customerId, writeIntents, confirmation, changes }: AssessInput) {
+  constructor({
+    customerId,
+    writeIntents,
+    confirmation,
+    unansweredConfirmation,
+    changes,
+  }: AssessInput) {
     const confirmed = confirmation?.tool === "submit_return" ? confirmation.parameters : undefined;
-    const creating = writeIntents.find((intent) => intent.operation === "create_aftersales");
-    this.subject = subjectSchema.safeParse(confirmed ?? creating?.parameters).data;
+    const returns = writeIntents.filter((intent) => intent.operation === "create_aftersales");
+    this.subject = subjectSchema.safeParse(confirmed ?? returns[0]?.parameters).data;
+    this.unansweredReturn =
+      unansweredConfirmation?.tool === "submit_return"
+        ? subjectSchema.safeParse(unansweredConfirmation.parameters).data
+        : undefined;
     this.ownRefs = new Set(writeIntents.map((intent) => intent.operationId));
     for (const change of changes) {
       if (change.tool !== "query_aftersales") {
@@ -130,11 +144,19 @@ class TaskFacts {
         this.ownAftersales.set(intent.operationId, { ...written, quantity: written.quantity ?? 0 });
       }
     }
+    const unwritten = returns.find(
+      (intent) => !this.ownAftersales.has(intent.operationId) && !refusedForGood.has(intent.state),
+    );
+    this.nextReturn =
+      confirmed === undefined
+        ? (this.unansweredReturn ??
+          subjectSchema.safeParse(unwritten?.parameters).data ??
+          this.subject)
+        : this.subject;
     this.anyWriteInEffect =
       this.shippedAftersalesIds.size > 0 ||
       this.ownAftersales.size > 0 ||
       writeIntents.some((intent) => intent.tookEffect === true);
-    const returns = writeIntents.filter((intent) => intent.operation === "create_aftersales");
     const confirmedReturnBegun =
       confirmed === undefined ||
       returns.some((intent) =>
@@ -185,8 +207,10 @@ class TaskFacts {
       .reduce((sum, own) => sum + own.quantity, 0);
   }
 
-  aftersalesCreated(orderId: string): boolean {
-    return [...this.ownAftersales.values()].some((own) => own.orderId === orderId);
+  aftersalesCreated({ orderId, lineId }: Subject): boolean {
+    return [...this.ownAftersales.values()].some(
+      (own) => own.orderId === orderId && own.lineId === lineId,
+    );
   }
 }
 
@@ -203,7 +227,7 @@ function findingsOf(change: ReadChange, facts: TaskFacts): Finding[] {
     case "query_aftersales":
       return aftersalesFindings(change, facts);
     case "query_aftersales_rules":
-      return rulesFindings(change, facts);
+      return [...windowFindings(change, facts), ...feeFindings(change, facts)];
     default:
       return [];
   }
@@ -271,7 +295,7 @@ function aftersalesFindings(change: ReadChange, facts: TaskFacts): Finding[] {
       ];
 }
 
-function rulesFindings(change: ReadChange, facts: TaskFacts): Finding[] {
+function windowFindings(change: ReadChange, facts: TaskFacts): Finding[] {
   const before = rulesResult.safeParse(change.before).data;
   const after = rulesResult.safeParse(change.after).data;
   if (before === undefined || after === undefined || !facts.concernsOrder(after.orderId, change)) {
@@ -280,23 +304,38 @@ function rulesFindings(change: ReadChange, facts: TaskFacts): Finding[] {
   if (before.withinReturnWindow && !after.withinReturnWindow) {
     return [stop("AFTERSALES_WINDOW_EXPIRED", `订单 ${after.orderId} 已超过售后期限`)];
   }
-  const feeAsConfirmed = facts.subject?.returnFeeCents ?? before.returnFeeCents;
-  if (
-    after.returnFeeCents !== before.returnFeeCents &&
-    after.returnFeeCents !== feeAsConfirmed &&
-    !facts.aftersalesCreated(after.orderId)
-  ) {
-    return [
-      {
-        level: "reconfirm",
-        reason: {
-          code: "RETURN_FEE_CHANGED",
-          message: `退货运费已从 ${feeAsConfirmed} 分变为 ${after.returnFeeCents} 分`,
-        },
-      },
-    ];
-  }
   return [];
+}
+
+function feeFindings(change: ReadChange, facts: TaskFacts): Finding[] {
+  if (change.tool !== "query_aftersales_rules") {
+    return [];
+  }
+  const before = rulesResult.safeParse(change.before).data;
+  const after = rulesResult.safeParse(change.after).data;
+  if (before === undefined || after === undefined) {
+    return [];
+  }
+  const { nextReturn, unansweredReturn } = facts;
+  const feeAsConfirmed = nextReturn === unansweredReturn ? undefined : nextReturn?.returnFeeCents;
+  const feeBefore = feeAsConfirmed ?? before.returnFeeCents;
+  if (
+    after.orderId !== (nextReturn?.orderId ?? orderNamedBy(change)) ||
+    after.returnFeeCents === before.returnFeeCents ||
+    after.returnFeeCents === feeBefore ||
+    (nextReturn !== undefined && facts.aftersalesCreated(nextReturn))
+  ) {
+    return [];
+  }
+  return [
+    {
+      level: "reconfirm",
+      reason: {
+        code: "RETURN_FEE_CHANGED",
+        message: `退货运费已从 ${feeBefore} 分变为 ${after.returnFeeCents} 分`,
+      },
+    },
+  ];
 }
 
 function stop(code: string, message: string): Finding {

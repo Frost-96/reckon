@@ -3,6 +3,7 @@ import { z } from "zod";
 import {
   type AssessInput,
   type BusinessPackage,
+  ConfirmationNotPendingError,
   createExecutor,
   createScriptedModel,
   createTask,
@@ -275,6 +276,40 @@ test("after reconfirm, the timeline shows the hold prepared with the first param
     { from: "PREPARED", to: "PREPARED", parameters: { customerId: "C1", ...threeNights }, turn: 3 },
     { from: "PREPARED", to: "SENT", parameters: { customerId: "C1", ...threeNights }, turn: 3 },
   ]);
+});
+
+test("a confirmation request the customer answered with something else goes to assess as unanswered, and reconfirm voids it", async () => {
+  const rooms = roomPackage({ disposition: { kind: "reconfirm", reason: rateChanged } });
+  const taskId = await taskWithMessage(db, "book R7 for two nights");
+  await runTurnWith(rooms.businessPackage, [lookUpRate, askToConfirm(booking)]);
+  const request = (await listUserVisibleMessages(db, taskId)).at(-1);
+  await postCustomerMessage(db, taskId, "is breakfast included?");
+  const crash = new Error("executor dropped after a read");
+  await expect(
+    runTurnWith(rooms.businessPackage, [lookUpRate], {
+      ...shortLease,
+      onFaultPoint() {
+        throw crash;
+      },
+    }),
+  ).rejects.toThrow(crash);
+  await sweepUntilExpired(db, taskId);
+  rooms.rates.R7 = 120;
+
+  await runTurnWith(rooms.businessPackage, [{ content: "The rate went up." }]);
+
+  expect(rooms.assessed).toEqual([
+    {
+      customerId: "C1",
+      changes: [rateChange],
+      writeIntents: [],
+      confirmation: undefined,
+      unansweredConfirmation: { tool: "book_room", parameters: booking },
+    },
+  ]);
+  await expect(
+    postCustomerMessage(db, taskId, "yes", { confirms: request?.seq ?? 0 }),
+  ).rejects.toThrow(ConfirmationNotPendingError);
 });
 
 test("stop cancels the writes not yet sent and invalidates the confirmation: the model is told, and nothing is ever written", async () => {

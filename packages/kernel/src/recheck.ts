@@ -7,7 +7,12 @@ import type {
   ReadChange,
   ReadToolDeclaration,
 } from "./business-package.ts";
-import { customerConfirmation, invalidateConfirmations } from "./confirmations.ts";
+import {
+  type Confirmation,
+  customerConfirmation,
+  invalidateConfirmations,
+  unansweredConfirmation,
+} from "./confirmations.ts";
 import type { ExecutionDb, ExecutionQueries, ExecutionTx } from "./db/database.ts";
 import { rechecks } from "./db/schema.ts";
 import { type HandoffContext, handOff, recheckHandoff, recoveryTrigger } from "./handoff.ts";
@@ -106,19 +111,24 @@ async function assessInput(
   lease: Lease,
   changes: readonly ReadChange[],
 ): Promise<AssessInput> {
-  const [intents, confirmation] = await Promise.all([
+  const [intents, confirmation, unanswered] = await Promise.all([
     listWriteIntents(db, lease.taskId),
     customerConfirmation(db, lease.taskId),
+    unansweredConfirmation(db, lease.taskId),
   ]);
   return {
     customerId: lease.customerId,
     changes,
     writeIntents: intents.map(writeIntentView),
-    confirmation:
-      confirmation === undefined
-        ? undefined
-        : { tool: confirmation.tool, parameters: confirmation.parameters },
+    confirmation: toolAndParameters(confirmation),
+    unansweredConfirmation: toolAndParameters(unanswered),
   };
+}
+
+function toolAndParameters(confirmation: Confirmation | undefined): AssessInput["confirmation"] {
+  return confirmation === undefined
+    ? undefined
+    : { tool: confirmation.tool, parameters: confirmation.parameters };
 }
 
 function cancellable(
@@ -174,7 +184,8 @@ export interface RecheckNotice {
 }
 
 const instructions: Record<Exclude<DispositionKind, "continue">, string> = {
-  reconfirm: "顾客此前的确认已作废：按变化后的条件重新请顾客确认，确认前不能提交写入。",
+  reconfirm:
+    "顾客此前的确认和尚未答复的确认请求（如有）已作废：按变化后的条件重新请顾客确认，确认前不能提交写入。",
   stop: "尚未生效的写入已作废，不会再提交：向顾客说明原因，不要再提交。",
   handoff: "任务已转人工。",
 };
