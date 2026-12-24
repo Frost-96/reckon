@@ -1,6 +1,5 @@
 import { canonicalHash, canonicalJson } from "@reckon/shared";
-import { z } from "zod";
-import { normalizedParameters, type ToolError, type ToolOutcome } from "./business-package.ts";
+import type { ToolError, ToolOutcome } from "./business-package.ts";
 import type { ExecutionDb, ExecutionTx } from "./db/database.ts";
 import { type ExternalWaitContext, waitForBusinessService } from "./external-wait.ts";
 import {
@@ -11,7 +10,7 @@ import {
   retriesExhausted,
   writeOutcomeUnknown,
 } from "./handoff.ts";
-import { notExecuted, type Question } from "./interaction.ts";
+import { notExecuted, type Question, withheldFromCustomer } from "./interaction.ts";
 import { checkpoint, type Lease, releaseLeases, releaseToCustomer } from "./lease.ts";
 import type {
   ModelClient,
@@ -20,6 +19,7 @@ import type {
   ModelResponse,
   ModelToolCall,
 } from "./model.ts";
+import { type PendingToolCalls, parseToolCall, pendingToolCalls } from "./pending-tool-calls.ts";
 import { runReadTool } from "./read-tool.ts";
 import { listRecheckNotices, type RecheckContext, type RecheckNotice } from "./recheck.ts";
 import { ReplayDivergenceError } from "./replay.ts";
@@ -40,7 +40,7 @@ import {
   listUserVisibleMessages,
   type UserVisibleMessage,
 } from "./tasks.ts";
-import type { RegisteredTool, ToolRegistry } from "./tool-registry.ts";
+import type { ToolRegistry } from "./tool-registry.ts";
 import { keptSteps, readTurnReruns } from "./turn-reruns.ts";
 import { inconclusive } from "./verification.ts";
 import { runWriteTool, type WriteContext } from "./write-tool.ts";
@@ -94,9 +94,12 @@ async function continueTurn(context: TurnContext, history: TaskHistory): Promise
   };
   for (;;) {
     signal.throwIfAborted();
-    const [pendingCall, ...laterCalls] = nextPendingToolCalls(history.steps, lease.turn);
+    const pending = pendingToolCalls(history.steps, lease.turn);
+    const [pendingCall, ...laterCalls] = pending.calls;
     if (pendingCall !== undefined) {
-      const executed = await runToolCall(context, pendingCall, history.nextSeq);
+      const executed = await runToolCall(context, pendingCall, history.nextSeq, {
+        reachesCustomer: !overtakenByRecheck(history.notices, pending),
+      });
       const { step, question } = executed;
       if (executed.handOff !== undefined) {
         const { reason, trigger } = executed.handOff;
@@ -253,14 +256,11 @@ function modelCallsOfTurn(steps: readonly NewStep[], turn: number): number {
   return steps.filter((step) => step.turn === turn && step.kind === "model").length;
 }
 
-function nextPendingToolCalls(steps: NewStep[], turn: number): ModelToolCall[] {
-  const turnSteps = steps.filter((step) => step.turn === turn);
-  const modelIndex = turnSteps.findLastIndex((step) => step.kind === "model");
-  const modelStep = turnSteps[modelIndex];
-  if (modelStep?.kind !== "model") {
-    return [];
-  }
-  return modelStep.output.toolCalls.slice(turnSteps.length - 1 - modelIndex);
+function overtakenByRecheck(
+  notices: readonly RecheckNotice[],
+  { decidedAtSeq }: PendingToolCalls,
+): boolean {
+  return notices.some((notice) => decidedAtSeq <= notice.afterSeq);
 }
 
 interface ExecutedToolCall {
@@ -282,6 +282,7 @@ async function runToolCall(
   context: TurnContext,
   call: ModelToolCall,
   seq: number,
+  { reachesCustomer }: { reachesCustomer: boolean },
 ): Promise<ExecutedToolCall> {
   const { lease } = context;
   const parsed = parseToolCall(context.tools, call);
@@ -290,6 +291,10 @@ async function runToolCall(
   }
   const { tool, parameters } = parsed;
   if (tool.kind === "interaction") {
+    if (!reachesCustomer) {
+      const outcome: ToolOutcome = { ok: false, error: withheldFromCustomer };
+      return { step: toolStep(lease, call, seq, parameters, outcome) };
+    }
     const question = await tool.ask(parameters, {
       taskId: lease.taskId,
       customerId: lease.customerId,
@@ -360,32 +365,6 @@ function toolStep(
 
 function notExecutedStep(lease: Lease, call: ModelToolCall, seq: number): ToolStep {
   return toolStep(lease, call, seq, call.arguments, { ok: false, error: notExecuted });
-}
-
-type ParsedToolCall =
-  | { ok: true; tool: RegisteredTool; parameters: unknown }
-  | { ok: false; error: ToolError };
-
-function parseToolCall(tools: ToolRegistry, call: ModelToolCall): ParsedToolCall {
-  const tool = tools.find(call.name);
-  if (tool === undefined) {
-    return { ok: false, error: { code: "UNKNOWN_TOOL", message: `No tool named ${call.name}` } };
-  }
-  let json: unknown;
-  try {
-    json = JSON.parse(call.arguments);
-  } catch {
-    return { ok: false, error: { code: "INVALID_ARGUMENTS", message: "Arguments are not JSON" } };
-  }
-  const result = tool.parameters.safeParse(json);
-  if (!result.success) {
-    return {
-      ok: false,
-      error: { code: "INVALID_ARGUMENTS", message: z.prettifyError(result.error) },
-    };
-  }
-  const parameters = tool.kind === "write" ? normalizedParameters(tool, result.data) : result.data;
-  return { ok: true, tool, parameters };
 }
 
 function buildModelRequest(context: TurnContext, history: TaskHistory): ModelRequest {

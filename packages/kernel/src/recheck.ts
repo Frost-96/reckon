@@ -2,6 +2,7 @@ import { canonicalHash, canonicalJson } from "@reckon/shared";
 import { and, asc, eq, ne } from "drizzle-orm";
 import type {
   AssessInput,
+  ConfirmationSubject,
   Disposition,
   DispositionKind,
   ReadChange,
@@ -16,8 +17,9 @@ import {
 import type { ExecutionDb, ExecutionQueries, ExecutionTx } from "./db/database.ts";
 import { rechecks } from "./db/schema.ts";
 import { type HandoffContext, handOff, recheckHandoff, recoveryTrigger } from "./handoff.ts";
-import { checkpoint, type Lease } from "./lease.ts";
+import { checkpoint } from "./lease.ts";
 import type { ModelMessage } from "./model.ts";
+import { unexecutedConfirmation } from "./pending-tool-calls.ts";
 import { type ReadContext, runReadTool } from "./read-tool.ts";
 import type { NewStep, ToolStep } from "./step-log.ts";
 import { asStoredJson } from "./stored-json.ts";
@@ -66,7 +68,7 @@ export async function recheck(
   const disposition: Disposition =
     changes.length === 0 || context.assess === undefined
       ? { kind: "continue" }
-      : context.assess(await assessInput(db, lease, changes));
+      : context.assess(await assessInput(context, steps, changes));
   const record = {
     version: lease.version,
     turn: lease.turn,
@@ -107,8 +109,8 @@ function volatileReads(tools: ToolRegistry, steps: readonly NewStep[]): Volatile
 }
 
 async function assessInput(
-  db: ExecutionDb,
-  lease: Lease,
+  { db, lease, tools }: RecheckContext,
+  steps: readonly NewStep[],
   changes: readonly ReadChange[],
 ): Promise<AssessInput> {
   const [intents, confirmation, unanswered] = await Promise.all([
@@ -122,10 +124,13 @@ async function assessInput(
     writeIntents: intents.map(writeIntentView),
     confirmation: toolAndParameters(confirmation),
     unansweredConfirmation: toolAndParameters(unanswered),
+    unexecutedConfirmation: unexecutedConfirmation(tools, steps, lease.turn),
   };
 }
 
-function toolAndParameters(confirmation: Confirmation | undefined): AssessInput["confirmation"] {
+function toolAndParameters(
+  confirmation: Confirmation | undefined,
+): ConfirmationSubject | undefined {
   return confirmation === undefined
     ? undefined
     : { tool: confirmation.tool, parameters: confirmation.parameters };

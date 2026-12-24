@@ -25,6 +25,7 @@ import {
   type ScriptedStep,
 } from "./index.ts";
 import {
+  type BookingServiceOptions,
   bookingService,
   type Delivery,
   type ExecutionTestDatabase,
@@ -52,14 +53,16 @@ function roomPackage(
     disposition?: Disposition;
     withAssess?: boolean;
     delivery?: (operation: string, n: number) => Delivery;
+    tool?: BookingServiceOptions["tool"];
   } = {},
 ) {
   const rates: Record<string, number> = { R7: 100 };
   const rateLookups: string[] = [];
   const assessed: AssessInput[] = [];
-  const service = bookingService(
-    options.delivery === undefined ? {} : { delivery: options.delivery },
-  );
+  const service = bookingService({
+    ...(options.delivery === undefined ? {} : { delivery: options.delivery }),
+    ...(options.tool === undefined ? {} : { tool: options.tool }),
+  });
   const businessPackage: BusinessPackage = {
     ...service.businessPackage,
     tools: [
@@ -311,6 +314,81 @@ test("a confirmation request the customer answered with something else goes to a
     postCustomerMessage(db, taskId, "yes", { confirms: request?.seq ?? 0 }),
   ).rejects.toThrow(ConfirmationNotPendingError);
 });
+
+const requestFor = (parameters: unknown) => ({
+  name: "request_confirmation",
+  arguments: { tool: "book_room", parameters, message: "Book R7?" },
+});
+
+test.each([
+  {
+    decided: "a request after a question",
+    calls: [
+      { name: "ask_user", arguments: { question: "Which nights?", slot: "nights" } },
+      requestFor({ ...booking, guest: "ada" }),
+    ],
+    unexecuted: { tool: "book_room", parameters: { ...booking, guest: "ADA" } },
+    outputs: ["WITHHELD_FROM_CUSTOMER", "WITHHELD_FROM_CUSTOMER"],
+  },
+  {
+    decided: "a request that does not parse",
+    calls: [requestFor({ roomId: 7 })],
+    unexecuted: undefined,
+    outputs: ["INVALID_ARGUMENTS"],
+  },
+  {
+    decided: "the write itself",
+    calls: [{ name: "book_room", arguments: booking }],
+    unexecuted: undefined,
+    outputs: ["CONFIRMATION_REQUIRED"],
+  },
+])(
+  "assess sees the confirmation request the last model step left unexecuted, normalized, when it decided $decided",
+  async ({ calls, unexecuted, outputs }) => {
+    const rooms = roomPackage({
+      disposition: { kind: "reconfirm", reason: rateChanged },
+      tool: {
+        normalize: ({ guest, ...rest }) =>
+          guest === undefined ? rest : { ...rest, guest: guest.toUpperCase() },
+      },
+    });
+    const taskId = await taskWithMessage(db, "book R7 for two nights");
+    const crash = new Error("executor dropped after a read");
+    let reads = 0;
+    await expect(
+      runTurnWith(
+        rooms.businessPackage,
+        [lookUpRate, { toolCalls: [...lookUpRate.toolCalls, ...calls] }],
+        {
+          ...shortLease,
+          onFaultPoint() {
+            reads += 1;
+            if (reads === 2) {
+              throw crash;
+            }
+          },
+        },
+      ),
+    ).rejects.toThrow(crash);
+    await sweepUntilExpired(db, taskId);
+    rooms.rates.R7 = 120;
+
+    const peer = await runTurnWith(rooms.businessPackage, [{ content: "The rate went up." }]);
+
+    expect(rooms.assessed).toHaveLength(1);
+    expect(rooms.assessed[0]?.unexecutedConfirmation).toEqual(unexecuted);
+    const messages = peer.model.requests[0]?.messages ?? [];
+    expect(
+      messages
+        .slice(-1 - outputs.length, -1)
+        .map(({ content }) => JSON.parse(content ?? "null").error.code),
+    ).toEqual(outputs);
+    expect(parsedNotice(messages.at(-1))).toEqual(notice("reconfirm", rateChanged));
+    expect(
+      (await listUserVisibleMessages(db, taskId)).filter(({ role }) => role === "agent"),
+    ).toMatchObject([{ content: "The rate went up." }]);
+  },
+);
 
 test("stop cancels the writes not yet sent and invalidates the confirmation: the model is told, and nothing is ever written", async () => {
   const stopped = { code: "ROOM_WITHDRAWN", message: "The room is no longer offered" };

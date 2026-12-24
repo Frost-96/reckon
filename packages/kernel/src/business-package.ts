@@ -129,12 +129,18 @@ export interface ReadChange {
   after: unknown;
 }
 
+export interface ConfirmationSubject {
+  tool: string;
+  parameters: unknown;
+}
+
 export interface AssessInput {
   customerId: string;
   changes: readonly ReadChange[];
   writeIntents: readonly WriteIntentView[];
-  confirmation: { tool: string; parameters: unknown } | undefined;
-  unansweredConfirmation: { tool: string; parameters: unknown } | undefined;
+  confirmation: ConfirmationSubject | undefined;
+  unansweredConfirmation: ConfirmationSubject | undefined;
+  unexecutedConfirmation: ConfirmationSubject | undefined;
 }
 
 export type Disposition =
