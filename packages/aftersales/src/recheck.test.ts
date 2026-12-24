@@ -4,6 +4,7 @@ import {
   getHandoff,
   getTask,
   listRechecks,
+  listUserVisibleMessages,
   listWriteIntents,
   postCustomerMessage,
 } from "@reckon/kernel";
@@ -218,7 +219,7 @@ test("an order refunded after its return was written in full does not hand the t
   expect(await aftersalesOf("C1")).toEqual(submitted);
 });
 
-test("an order refunded while another return is confirmed but not begun hands the task off, though an earlier return is written in full", async () => {
+test("an order refunded while another return is confirmed but not begun stops that return: the earlier one, written in full, is no reason to hand the task off", async () => {
   const taskId = await finishedReturn();
   const submitted = await aftersalesOf("C1");
   await postCustomerMessage(env.db, taskId, "马克杯也要退");
@@ -227,11 +228,65 @@ test("an order refunded while another return is confirmed but not begun hands th
   await changeBusiness({ kind: "order_refunded", orderId: "O1" });
   await droppedWhileLookingUpAftersales(taskId);
 
-  const peer = await env.runTurn([]);
+  const peer = await env.runTurn([{ content: "订单已退款，马克杯无法再办理退货。" }]);
 
-  expect(peer.outcome).toEqual({ taskId, result: "handed_off" });
+  expect(peer.outcome).toEqual({ taskId, result: "waiting_user" });
   expect(await listRechecks(env.db, taskId)).toMatchObject([
-    { disposition: "handoff", reason: { code: "ORDER_REFUNDED" } },
+    { disposition: "stop", reason: { code: "ORDER_REFUNDED" } },
   ]);
   expect(await aftersalesOf("C1")).toEqual(submitted);
+});
+
+async function returnsAskedOf(taskId: string): Promise<unknown[]> {
+  return (await listUserVisibleMessages(env.db, taskId)).flatMap(({ payload }) =>
+    payload?.kind === "confirmation_request" ? [payload.parameters] : [],
+  );
+}
+
+test("a fee back at the first one, after its confirmation was voided and the model looked up the other, is reconfirmed: the customer is not asked at the fee the model last saw", async () => {
+  const taskId = await droppedWhileReturning("after_prepared");
+  await changeBusiness({ kind: "return_fee", returnFeeCents: 1200 });
+  await env.crashTurn(
+    [
+      { toolCalls: [{ name: "query_aftersales_rules", arguments: { orderId: "O1" } }] },
+      lookUpAftersales,
+    ],
+    { taskId, at: { point: "after_read_before_checkpoint", target: "query_aftersales" } },
+  );
+  await changeBusiness({ kind: "return_fee", returnFeeCents: 800 });
+
+  const peer = await env.runTurn([askToConfirm(kettleReturn)]);
+
+  expect(peer.outcome).toEqual({ taskId, result: "waiting_user" });
+  const feeChanged = (before: number, after: number) => ({
+    disposition: "reconfirm",
+    reason: {
+      code: "RETURN_FEE_CHANGED",
+      message: `退货运费已从 ${before} 分变为 ${after} 分`,
+    },
+    changes: [
+      {
+        tool: "query_aftersales_rules",
+        before: { returnFeeCents: before },
+        after: { returnFeeCents: after },
+      },
+    ],
+  });
+  expect(await listRechecks(env.db, taskId)).toMatchObject([
+    feeChanged(800, 1200),
+    feeChanged(1200, 800),
+  ]);
+  const notice = peer.model.requests[0]?.messages.at(-1);
+  expect(notice).toMatchObject({
+    role: "system",
+    content: expect.stringContaining("退货运费已从 1200 分变为 800 分"),
+  });
+  expect(await returnsAskedOf(taskId)).toEqual([kettleReturn, kettleReturn]);
+
+  await confirmLatestRequest(env.db, taskId);
+  await env.runTurn([submit(), { content: "退货已提交。" }]);
+
+  expect(await aftersalesOf("C1")).toMatchObject([
+    { returnFeeCents: 800, returnShipment: { id: expect.any(String) } },
+  ]);
 });

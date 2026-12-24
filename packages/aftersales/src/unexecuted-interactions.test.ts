@@ -215,6 +215,83 @@ test.each(entries.flatMap((entry) => interactions.map((asked) => ({ entry, ...as
 );
 
 test.each(entries)(
+  "after a %s finds an order refunded that the model only saw in the list, the request for it decided before is withheld, though nothing was ever confirmed",
+  async (entry) => {
+    const taskId = await newTask();
+    await interruptAtRules(entry, taskId, [
+      step(["query_order", {}], lookUpRules),
+      step(lookUpRules, requestFor(kettle)),
+    ]);
+    await changeBusiness(orderRefunded);
+
+    const peer = await env.runTurn([{ content: "订单已退款，无法再办理退货。" }]);
+
+    expect(peer.outcome).toEqual({ taskId, result: "waiting_user" });
+    expect(await listRechecks(env.db, taskId)).toMatchObject([
+      {
+        disposition: "stop",
+        reason: { code: "ORDER_REFUNDED" },
+        changes: [
+          {
+            tool: "query_order",
+            parameters: {},
+            before: { orders: [{ id: "O1", status: "delivered" }] },
+            after: { orders: [{ id: "O1", status: "refunded" }] },
+          },
+        ],
+      },
+    ]);
+    expect(endOf(peer.model.requests[0], 2)).toMatchObject([
+      withheld,
+      notice("stop", "ORDER_REFUNDED"),
+    ]);
+    expect(await shownToCustomer(taskId)).toEqual(["订单已退款，无法再办理退货。"]);
+    expect(await listWriteIntents(env.db, taskId)).toEqual([]);
+  },
+);
+
+test.each(entries)(
+  "with the kettle confirmed but not begun, a %s that finds the fee raised on another order withholds the request decided for that order",
+  async (entry) => {
+    const { policy, orders } = defaultFixture();
+    await env.mock.reset("seed-1", {
+      policy,
+      orders: orders.map((order) => ({ ...order, customerId: "C1" })),
+    });
+    const lamp = { ...kettle, orderId: "O2" };
+    const lookUpLampRules: [string, unknown] = ["query_aftersales_rules", { orderId: "O2" }];
+    const taskId = await newTask();
+    await env.runTurn([step(["query_order", onO1]), step(requestFor(kettle))]);
+    await confirmLatestRequest(env.db, taskId);
+    const before = await shownToCustomer(taskId);
+    await interruptAtRules(entry, taskId, [
+      step(["query_order", { orderId: "O2" }], lookUpLampRules),
+      step(lookUpLampRules, requestFor(lamp)),
+    ]);
+    await changeBusiness(feeRaised);
+
+    const peer = await env.runTurn([step(requestFor(atNewFee(lamp)))]);
+
+    expect(peer.outcome).toEqual({ taskId, result: "waiting_user" });
+    expect(await listRechecks(env.db, taskId)).toMatchObject([
+      {
+        ...feeFoundRaised,
+        changes: [{ ...feeFoundRaised.changes[0], parameters: { orderId: "O2" } }],
+      },
+    ]);
+    expect(endOf(peer.model.requests[0], 2)).toMatchObject([
+      withheld,
+      notice("reconfirm", "RETURN_FEE_CHANGED"),
+    ]);
+    expect(before).toEqual([confirmationRequest(kettle)]);
+    expect((await shownToCustomer(taskId)).slice(before.length)).toEqual([
+      confirmationRequest(atNewFee(lamp)),
+    ]);
+    expect(await listWriteIntents(env.db, taskId)).toEqual([]);
+  },
+);
+
+test.each(entries)(
   "after a %s finds the fee raised, the question decided before is withheld too: the model asks again knowing the new fee",
   async (entry) => {
     const taskId = await newTask();
