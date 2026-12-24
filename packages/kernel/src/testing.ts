@@ -14,8 +14,11 @@ import {
   type WriteToolDeclaration,
 } from "./business-package.ts";
 import { connectExecutionDb, type ExecutionDb, migrateExecutionDatabase } from "./db/database.ts";
+import { createExecutor, type ExecutorOptions, type TurnOutcome } from "./executor.ts";
+import { faultPointLabel, type PlannedFault, reachesPlannedFault } from "./fault-points.ts";
 import type { ModelRequest } from "./model.ts";
 import { createRun, type RunConfigInput } from "./runs.ts";
+import { createScriptedModel, type ScriptedModel, type ScriptedStep } from "./scripted-model.ts";
 import { createTask, postCustomerMessage } from "./tasks.ts";
 import { expireLeases } from "./watchdog.ts";
 
@@ -51,6 +54,68 @@ export async function sweepUntilExpired(
     }
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
+}
+
+export type TurnOptions = Partial<Omit<ExecutorOptions, "db" | "businessPackage" | "model">>;
+
+function scriptedExecutor(
+  db: ExecutionDb,
+  businessPackage: BusinessPackage,
+  script: readonly ScriptedStep[],
+  options: TurnOptions,
+) {
+  const model = createScriptedModel(script);
+  const executor = createExecutor({ db, owner: "executor-1", businessPackage, model, ...options });
+  return { model, executor };
+}
+
+export async function runTurnWith(
+  db: ExecutionDb,
+  businessPackage: BusinessPackage,
+  script: readonly ScriptedStep[],
+  options: TurnOptions = {},
+): Promise<{ model: ScriptedModel; outcome: TurnOutcome | undefined }> {
+  const { model, executor } = scriptedExecutor(db, businessPackage, script, options);
+  const outcome = await executor.runOnce();
+  return { model, outcome };
+}
+
+export interface CrashPoint extends Omit<PlannedFault, "effect"> {
+  nth?: number;
+}
+
+export interface TurnCrash
+  extends Omit<TurnOptions, "leaseSeconds" | "heartbeatIntervalMs" | "onFaultPoint"> {
+  taskId: string;
+  at: CrashPoint;
+}
+
+export async function crashTurnWith(
+  db: ExecutionDb,
+  businessPackage: BusinessPackage,
+  script: readonly ScriptedStep[],
+  { taskId, at: { nth = 1, ...fault }, ...options }: TurnCrash,
+): Promise<{ model: ScriptedModel }> {
+  const crash = new Error(`executor dropped at ${faultPointLabel(fault)}`);
+  let reached = 0;
+  const { model, executor } = scriptedExecutor(db, businessPackage, script, {
+    ...options,
+    leaseSeconds: 0.5,
+    heartbeatIntervalMs: 100,
+    onFaultPoint(point) {
+      if (reachesPlannedFault(point, fault) && ++reached === nth) {
+        throw crash;
+      }
+    },
+  });
+  const ending: unknown = await executor.runOnce().catch((error: unknown) => error);
+  if (ending !== crash) {
+    throw new Error(`The turn ended before it crashed at ${faultPointLabel(fault)} (#${nth})`, {
+      cause: ending,
+    });
+  }
+  await sweepUntilExpired(db, taskId);
+  return { model };
 }
 
 export type RunSettingsInput = Omit<RunConfigInput, "model" | "faultPlan" | "businessService">;

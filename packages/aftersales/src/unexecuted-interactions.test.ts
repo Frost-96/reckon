@@ -1,8 +1,5 @@
 import { defaultFixture } from "@reckon/business-mock/test-support";
 import {
-  createExecutor,
-  createScriptedModel,
-  type ExecutorOptions,
   listRechecks,
   listUserVisibleMessages,
   listWriteIntents,
@@ -12,9 +9,8 @@ import {
   type ScriptedStep,
   wakeDueTasks,
 } from "@reckon/kernel";
-import { type RunSettingsInput, sweepUntilExpired, taskInRun } from "@reckon/kernel/testing";
+import { type RunSettingsInput, taskInRun } from "@reckon/kernel/testing";
 import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
-import { createAftersalesPackage } from "./index.ts";
 import {
   type AftersalesUnderTest,
   confirmLatestRequest,
@@ -24,7 +20,9 @@ import {
 let env: AftersalesUnderTest;
 
 beforeAll(async () => {
-  env = await startAftersalesUnderTest();
+  env = await startAftersalesUnderTest({
+    executor: { writeDeadlineMs: 200, verificationMarginMs: 100 },
+  });
 });
 
 afterAll(async () => {
@@ -61,20 +59,6 @@ const question: [string, unknown] = [
 ];
 const submit = (parameters: unknown) => step(["submit_return", parameters]);
 
-async function runTurn(script: ScriptedStep[], options: Partial<ExecutorOptions> = {}) {
-  const model = createScriptedModel(script);
-  const executor = createExecutor({
-    db: env.db,
-    owner: "executor-1",
-    businessPackage: createAftersalesPackage({ businessServiceUrl: env.businessServiceUrl }),
-    model,
-    writeDeadlineMs: 200,
-    verificationMarginMs: 100,
-    ...options,
-  });
-  return { model, outcome: await executor.runOnce() };
-}
-
 type BusinessChange =
   | { kind: "return_fee"; returnFeeCents: number }
   | { kind: "order_refunded"; orderId: string };
@@ -90,36 +74,9 @@ async function changeBusiness(change: BusinessChange): Promise<void> {
   expect(response.statusCode).toBe(204);
 }
 
-async function crashAt(taskId: string, tool: string, script: ScriptedStep[]): Promise<void> {
-  const crash = new Error(`executor dropped at ${tool}`);
-  let modelCalls = 0;
-  const counted = script.map((response): ScriptedStep => {
-    return (request, options) => {
-      modelCalls += 1;
-      return typeof response === "function" ? response(request, options) : response;
-    };
-  });
-  await expect(
-    runTurn(counted, {
-      leaseSeconds: 0.5,
-      heartbeatIntervalMs: 100,
-      onFaultPoint(point) {
-        if (
-          modelCalls === script.length &&
-          point.name === "after_read_before_checkpoint" &&
-          point.tool === tool
-        ) {
-          throw crash;
-        }
-      },
-    }),
-  ).rejects.toThrow(crash);
-  await sweepUntilExpired(env.db, taskId);
-}
-
 async function waitAtLastStep(script: ScriptedStep[]): Promise<void> {
   const last = script.at(-1) as ScriptedResponse;
-  const { outcome } = await runTurn([
+  const { outcome } = await env.runTurn([
     ...script.slice(0, -1),
     async () => {
       await env.mock.configure({ unavailability: { scope: "reads", durationMs: 60_000 } });
@@ -140,7 +97,10 @@ async function interruptAtRules(
   script: ScriptedStep[],
 ): Promise<void> {
   await (entry === "takeover"
-    ? crashAt(taskId, "query_aftersales_rules", script)
+    ? env.crashTurn(script, {
+        taskId,
+        at: { point: "after_read_before_checkpoint", target: "query_aftersales_rules", nth: 2 },
+      })
     : waitAtLastStep(script));
 }
 
@@ -209,7 +169,7 @@ test.each(entries.flatMap((entry) => [true, false].map((checkFee) => ({ entry, c
     await interruptAtRules(entry, taskId, [lookUp, step(lookUpRules, requestFor(kettle))]);
     await changeBusiness(feeRaised);
 
-    const peer = await runTurn([step(requestFor(atNewFee(kettle)))]);
+    const peer = await env.runTurn([step(requestFor(atNewFee(kettle)))]);
 
     expect(peer.outcome).toEqual({ taskId, result: "waiting_user" });
     expect(await listRechecks(env.db, taskId)).toMatchObject([feeFoundRaised]);
@@ -221,7 +181,7 @@ test.each(entries.flatMap((entry) => [true, false].map((checkFee) => ({ entry, c
     expect(await shownToCustomer(taskId)).toEqual([confirmationRequest(atNewFee(kettle))]);
 
     await confirmLatestRequest(env.db, taskId);
-    await runTurn([submit(atNewFee(kettle)), { content: "退货已提交。" }]);
+    await env.runTurn([submit(atNewFee(kettle)), { content: "退货已提交。" }]);
 
     expect(await aftersalesOf("L1")).toMatchObject([returnedAtNewFee]);
   },
@@ -239,7 +199,7 @@ test.each(entries.flatMap((entry) => interactions.map((asked) => ({ entry, ...as
     await interruptAtRules(entry, taskId, [lookUp, step(lookUpRules, call)]);
     await changeBusiness(orderRefunded);
 
-    const peer = await runTurn([{ content: "订单已退款，无法再办理退货。" }]);
+    const peer = await env.runTurn([{ content: "订单已退款，无法再办理退货。" }]);
 
     expect(peer.outcome).toEqual({ taskId, result: "waiting_user" });
     expect(await listRechecks(env.db, taskId)).toMatchObject([
@@ -262,7 +222,7 @@ test.each(entries)(
     await changeBusiness(feeRaised);
     const askedAgain = { question: "运费已变为 12 元，请问退货原因是什么？", slot: "reason" };
 
-    const peer = await runTurn([step(["ask_user", askedAgain])]);
+    const peer = await env.runTurn([step(["ask_user", askedAgain])]);
 
     expect(await listRechecks(env.db, taskId)).toMatchObject([feeFoundRaised]);
     expect(endOf(peer.model.requests[0], 2)).toMatchObject([
@@ -282,14 +242,17 @@ test.each([
   "a peer that crashes at $crashedAt after its recheck, so that the next recheck says $second, changes nothing for the customer",
   async ({ crashedAt, second }) => {
     const taskId = await newTask();
-    await crashAt(taskId, "query_aftersales_rules", [
-      lookUp,
-      step(lookUpRules, lookUpAftersales, requestFor(kettle)),
-    ]);
+    await env.crashTurn([lookUp, step(lookUpRules, lookUpAftersales, requestFor(kettle))], {
+      taskId,
+      at: { point: "after_read_before_checkpoint", target: "query_aftersales_rules", nth: 2 },
+    });
     await changeBusiness(feeRaised);
-    await crashAt(taskId, crashedAt, []);
+    await env.crashTurn([], {
+      taskId,
+      at: { point: "after_read_before_checkpoint", target: crashedAt },
+    });
 
-    const peer = await runTurn([step(requestFor(atNewFee(kettle)))]);
+    const peer = await env.runTurn([step(requestFor(atNewFee(kettle)))]);
 
     const rechecks = await listRechecks(env.db, taskId);
     expect(rechecks).toHaveLength(2);
@@ -303,7 +266,7 @@ test.each([
     expect(await shownToCustomer(taskId)).toEqual([confirmationRequest(atNewFee(kettle))]);
 
     await confirmLatestRequest(env.db, taskId);
-    await runTurn([submit(atNewFee(kettle)), { content: "退货已提交。" }]);
+    await env.runTurn([submit(atNewFee(kettle)), { content: "退货已提交。" }]);
     expect(await aftersalesOf("L1")).toMatchObject([returnedAtNewFee]);
   },
 );
@@ -316,9 +279,12 @@ test("a question withheld by a stop after an external wait stays withheld when t
     step(lookUpOrder, lookUpAftersales, question),
   ]);
   await changeBusiness(orderRefunded);
-  await crashAt(taskId, "query_aftersales", []);
+  await env.crashTurn([], {
+    taskId,
+    at: { point: "after_read_before_checkpoint", target: "query_aftersales" },
+  });
 
-  const peer = await runTurn([{ content: "订单已退款，无法再办理退货。" }]);
+  const peer = await env.runTurn([{ content: "订单已退款，无法再办理退货。" }]);
 
   expect(await listRechecks(env.db, taskId)).toMatchObject([
     { disposition: "stop", reason: { code: "ORDER_REFUNDED" } },
@@ -356,10 +322,10 @@ test.each(
     const nextRequest = async (taskId: string) => {
       expect(await shownToCustomer(taskId)).toEqual([confirmationRequest(kettle)]);
       await confirmLatestRequest(env.db, taskId);
-      return (await runTurn([{ content: "好的。" }])).model.requests;
+      return (await env.runTurn([{ content: "好的。" }])).model.requests;
     };
     const undisturbed = await newTask();
-    await runTurn(script);
+    await env.runTurn(script);
     const expected = await nextRequest(undisturbed);
     const taskId = await newTask();
     await interruptAtRules(entry, taskId, script);
@@ -367,7 +333,7 @@ test.each(
       await changeBusiness(change);
     }
 
-    const peer = await runTurn([]);
+    const peer = await env.runTurn([]);
 
     expect(peer.outcome).toEqual({ taskId, result: "waiting_user" });
     expect(await listRechecks(env.db, taskId)).toMatchObject([
@@ -382,7 +348,7 @@ test("without the recheck, the old confirmation request still goes out: that is 
   await interruptAtRules("takeover", taskId, [lookUp, step(lookUpRules, requestFor(kettle))]);
   await changeBusiness(feeRaised);
 
-  const peer = await runTurn([]);
+  const peer = await env.runTurn([]);
 
   expect(peer.outcome).toEqual({ taskId, result: "waiting_user" });
   expect(await listRechecks(env.db, taskId)).toEqual([]);
@@ -394,7 +360,7 @@ test("a rerun turn drops the calls decided before the crash and decides afresh, 
   await interruptAtRules("takeover", taskId, [lookUp, step(lookUpRules, requestFor(kettle))]);
   await changeBusiness(feeRaised);
 
-  const peer = await runTurn([lookUp, step(requestFor(atNewFee(kettle)))]);
+  const peer = await env.runTurn([lookUp, step(requestFor(atNewFee(kettle)))]);
 
   expect(peer.outcome).toEqual({ taskId, result: "waiting_user" });
   expect(await listRechecks(env.db, taskId)).toEqual([]);
@@ -409,9 +375,9 @@ test.each(entries.flatMap((entry) => [true, false].map((checkFee) => ({ entry, c
   async ({ entry, checkFee }) => {
     await env.mock.configure({ checkFee });
     const taskId = await newTask();
-    await runTurn([lookUp, step(requestFor(kettle))]);
+    await env.runTurn([lookUp, step(requestFor(kettle))]);
     await confirmLatestRequest(env.db, taskId);
-    await runTurn([submit(kettle), { content: "电水壶已处理。" }]);
+    await env.runTurn([submit(kettle), { content: "电水壶已处理。" }]);
     expect((await listWriteIntents(env.db, taskId)).map(({ state }) => state)).toEqual([
       "CONFIRMED",
       "CONFIRMED",
@@ -421,7 +387,7 @@ test.each(entries.flatMap((entry) => [true, false].map((checkFee) => ({ entry, c
     await interruptAtRules(entry, taskId, [lookUp, step(lookUpRules, requestFor(mug))]);
     await changeBusiness(feeRaised);
 
-    const peer = await runTurn([step(requestFor(atNewFee(mug)))]);
+    const peer = await env.runTurn([step(requestFor(atNewFee(mug)))]);
 
     expect(await listRechecks(env.db, taskId)).toMatchObject([feeFoundRaised]);
     expect(endOf(peer.model.requests[0], 2)).toMatchObject([
@@ -433,7 +399,7 @@ test.each(entries.flatMap((entry) => [true, false].map((checkFee) => ({ entry, c
     ]);
 
     await confirmLatestRequest(env.db, taskId);
-    await runTurn([submit(atNewFee(mug)), { content: "退货已提交。" }]);
+    await env.runTurn([submit(atNewFee(mug)), { content: "退货已提交。" }]);
 
     expect(await aftersalesOf("L2")).toMatchObject([returnedAtNewFee]);
   },

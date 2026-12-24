@@ -56,7 +56,7 @@ test("an aftersales order whose response was lost is found by its client ref and
   await env.mock.configure({ dropConnectionAfterCommit: ["create_aftersales"] });
   const taskId = await env.confirmedReturn("C1", kettleReturn);
 
-  const model = await env.runTurn([submit, { content: "退货已提交。" }]);
+  const { model } = await env.runTurn([submit, { content: "退货已提交。" }]);
 
   const [record, ...others] = await aftersalesOf("C1");
   expect(others).toEqual([]);
@@ -75,7 +75,7 @@ test("a return shipment whose response was lost is found by its client ref, and 
   await env.mock.configure({ dropConnectionAfterCommit: ["create_return_shipment"] });
   const taskId = await env.confirmedReturn("C1", kettleReturn);
 
-  const model = await env.runTurn([submit, { content: "退货已提交。" }]);
+  const { model } = await env.runTurn([submit, { content: "退货已提交。" }]);
 
   const [record, ...others] = await aftersalesOf("C1");
   expect(others).toEqual([]);

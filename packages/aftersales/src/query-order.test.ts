@@ -28,7 +28,7 @@ beforeEach(async () => {
 async function askAgent(customerId: string, message: string, script: ScriptedStep[]) {
   const task = await createTask(env.db, { customerId });
   await postCustomerMessage(env.db, task.id, message);
-  const model = await env.runTurn(script);
+  const { model } = await env.runTurn(script);
   return { model, messages: await listUserVisibleMessages(env.db, task.id) };
 }
 

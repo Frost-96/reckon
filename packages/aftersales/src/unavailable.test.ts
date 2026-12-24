@@ -50,7 +50,7 @@ const kettleReturn = {
 async function lookUpOrder() {
   const taskId = await env.newTask("C1");
   await postCustomerMessage(env.db, taskId, "订单 O1 还能退吗？");
-  const model = await env.runTurn([
+  const { model } = await env.runTurn([
     { toolCalls: [{ name: "query_order", arguments: { orderId: "O1" } }] },
     { content: "还可以退。" },
   ]);

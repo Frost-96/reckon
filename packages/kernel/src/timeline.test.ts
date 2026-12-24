@@ -15,6 +15,7 @@ import {
 } from "./index.ts";
 import {
   bookingService,
+  crashTurnWith,
   type ExecutionTestDatabase,
   startExecutionTestDatabase,
   sweepUntilExpired,
@@ -108,21 +109,11 @@ test("a task's timeline lists, in database time order, its steps, each write int
   );
   const request = (await listUserVisibleMessages(db, taskId)).at(-1);
   await postCustomerMessage(db, taskId, "yes", { confirms: request?.seq ?? -1 });
-  const crash = new Error("executor dropped after the hold");
-  await expect(
-    runTurn(rooms, [{ toolCalls: [{ name: "book_room", arguments: booking }] }], {
-      owner: "executor-1",
-      leaseSeconds: 0.5,
-      heartbeatIntervalMs: 100,
-      writeDeadlineMs: 0,
-      onFaultPoint(point) {
-        if (point.name === "after_write_confirmed") {
-          throw crash;
-        }
-      },
-    }),
-  ).rejects.toThrow(crash);
-  await sweepUntilExpired(db, taskId);
+  await crashTurnWith(db, rooms, [{ toolCalls: [{ name: "book_room", arguments: booking }] }], {
+    taskId,
+    at: { point: "after_write_confirmed", target: "hold_room" },
+    writeDeadlineMs: 0,
+  });
   rates.R7 = 120;
 
   expect(await runTurn(rooms, [], { owner: "executor-2" })).toEqual({

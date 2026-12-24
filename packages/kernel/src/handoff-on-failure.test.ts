@@ -1,13 +1,9 @@
 import { afterAll, beforeAll, expect, test } from "vitest";
 import {
   type BusinessPackage,
-  createExecutor,
   createRun,
-  createScriptedModel,
   createTask,
   type ExecutionDb,
-  type ExecutorOptions,
-  type FaultPoint,
   getHandoff,
   getTask,
   type HandoffSituation,
@@ -16,15 +12,15 @@ import {
   postCustomerMessage,
   type RunConfigInput,
   readStepLog,
-  type ScriptedStep,
 } from "./index.ts";
 import {
   type BookingServiceOptions,
   bookingService,
+  crashTurnWith,
   type Delivery,
   type ExecutionTestDatabase,
+  runTurnWith,
   startExecutionTestDatabase,
-  sweepUntilExpired,
 } from "./testing.ts";
 
 let database: ExecutionTestDatabase;
@@ -42,7 +38,6 @@ afterAll(async () => {
 const scripted = { kind: "scripted" as const, turns: [] };
 const booking = { roomId: "R7", nights: 2 };
 const book = { toolCalls: [{ name: "book_room", arguments: booking }] };
-const shortLease = { leaseSeconds: 0.5, heartbeatIntervalMs: 100 };
 const quickDeadline = { writeDeadlineMs: 100, verificationMarginMs: 100 };
 
 const lostHold = (operation: string, n: number): Delivery =>
@@ -62,17 +57,6 @@ function bookingWithHook(options: BookingServiceOptions = {}) {
   return { ...service, businessPackage, situations };
 }
 
-async function runTurnWith(
-  businessPackage: BusinessPackage,
-  script: ScriptedStep[],
-  options: Partial<ExecutorOptions> = {},
-) {
-  const model = createScriptedModel(script);
-  const executor = createExecutor({ db, owner: "executor-1", businessPackage, model, ...options });
-  const outcome = await executor.runOnce();
-  return { model, outcome };
-}
-
 async function confirmedTask(
   businessPackage: BusinessPackage,
   runConfig: Omit<RunConfigInput, "model" | "arm"> = {},
@@ -83,7 +67,7 @@ async function confirmedTask(
   });
   const task = await createTask(db, { customerId: "C1", runId: run.id });
   await postCustomerMessage(db, task.id, "book R7 for two nights");
-  await runTurnWith(businessPackage, [
+  await runTurnWith(db, businessPackage, [
     {
       toolCalls: [
         {
@@ -106,6 +90,7 @@ test("a write whose response was lost is verified once its deadline and the marg
   const taskId = await confirmedTask(service.businessPackage);
 
   const { model, outcome } = await runTurnWith(
+    db,
     service.businessPackage,
     [book, { content: "Booked." }],
     quickDeadline,
@@ -161,34 +146,20 @@ test("a write whose response was lost is verified once its deadline and the marg
   });
 });
 
-function droppingAt(name: FaultPoint["name"], target?: string) {
-  const crash = new Error(`executor dropped at ${name}`);
-  return {
-    crash,
-    onFaultPoint(point: FaultPoint) {
-      const at = "operation" in point ? point.operation : "tool" in point ? point.tool : undefined;
-      if (point.name === name && (target === undefined || at === target)) {
-        throw crash;
-      }
-    },
-  };
-}
-
 test("a peer taking over from an executor that died between the two writes hands the task off at once, telling what was written, without calling the model", async () => {
   const service = bookingWithHook();
   const taskId = await confirmedTask(service.businessPackage);
-  const dropped = droppingAt("after_write_confirmed", "hold_room");
-  await expect(
-    runTurnWith(service.businessPackage, [book], {
-      ...shortLease,
-      onFaultPoint: dropped.onFaultPoint,
-    }),
-  ).rejects.toThrow(dropped.crash);
-  await sweepUntilExpired(db, taskId);
-
-  const { model, outcome } = await runTurnWith(service.businessPackage, [{ content: "Booked." }], {
-    owner: "executor-2",
+  await crashTurnWith(db, service.businessPackage, [book], {
+    taskId,
+    at: { point: "after_write_confirmed", target: "hold_room" },
   });
+
+  const { model, outcome } = await runTurnWith(
+    db,
+    service.businessPackage,
+    [{ content: "Booked." }],
+    { owner: "executor-2" },
+  );
 
   expect(outcome).toEqual({ taskId, result: "handed_off" });
   expect(model.requests).toEqual([]);
@@ -220,20 +191,18 @@ test("a peer taking over from an executor that died between the two writes hands
 test("a peer taking over a write left without an answer verifies it only once its deadline and the margin have passed, then hands the task off with the verified result", async () => {
   const service = bookingWithHook({ delivery: lostHold });
   const taskId = await confirmedTask(service.businessPackage);
-  const dropped = droppingAt("after_unknown");
-  await expect(
-    runTurnWith(service.businessPackage, [book], {
-      ...shortLease,
-      ...quickDeadline,
-      onFaultPoint: dropped.onFaultPoint,
-    }),
-  ).rejects.toThrow(dropped.crash);
-  await sweepUntilExpired(db, taskId);
-
-  const { model, outcome } = await runTurnWith(service.businessPackage, [{ content: "Booked." }], {
+  await crashTurnWith(db, service.businessPackage, [book], {
+    taskId,
+    at: { point: "after_unknown" },
     ...quickDeadline,
-    owner: "executor-2",
   });
+
+  const { model, outcome } = await runTurnWith(
+    db,
+    service.businessPackage,
+    [{ content: "Booked." }],
+    { ...quickDeadline, owner: "executor-2" },
+  );
 
   expect(outcome).toEqual({ taskId, result: "handed_off" });
   expect(model.requests).toEqual([]);
@@ -267,7 +236,7 @@ test("when verification cannot tell, the task is handed off with the write marke
   const service = bookingWithHook({ delivery: lostHold, cannotTell: () => true });
   const taskId = await confirmedTask(service.businessPackage);
 
-  const { outcome } = await runTurnWith(service.businessPackage, [book], cannotTellQuickly);
+  const { outcome } = await runTurnWith(db, service.businessPackage, [book], cannotTellQuickly);
 
   expect(outcome).toEqual({ taskId, result: "handed_off" });
   const handoff = await getHandoff(db, taskId);
@@ -289,7 +258,7 @@ test.each(["unavailable", "hang"] as const)(
       retryPolicy: { requestTimeoutMs: 50 },
     });
 
-    const { outcome } = await runTurnWith(service.businessPackage, [book], cannotTellQuickly);
+    const { outcome } = await runTurnWith(db, service.businessPackage, [book], cannotTellQuickly);
 
     expect(outcome).toEqual({ taskId, result: "handed_off" });
     expect(service.verifications).toHaveLength(2);
@@ -304,17 +273,13 @@ test.each(["unavailable", "hang"] as const)(
 test("when a peer's verification cannot tell, the handoff keeps the lease expiry that set it off", async () => {
   const service = bookingWithHook({ delivery: lostHold, cannotTell: () => true });
   const taskId = await confirmedTask(service.businessPackage);
-  const dropped = droppingAt("after_unknown");
-  await expect(
-    runTurnWith(service.businessPackage, [book], {
-      ...shortLease,
-      ...cannotTellQuickly,
-      onFaultPoint: dropped.onFaultPoint,
-    }),
-  ).rejects.toThrow(dropped.crash);
-  await sweepUntilExpired(db, taskId);
+  await crashTurnWith(db, service.businessPackage, [book], {
+    taskId,
+    at: { point: "after_unknown" },
+    ...cannotTellQuickly,
+  });
 
-  const { outcome } = await runTurnWith(service.businessPackage, [], {
+  const { outcome } = await runTurnWith(db, service.businessPackage, [], {
     ...cannotTellQuickly,
     owner: "executor-2",
   });
@@ -335,13 +300,12 @@ test("a handoff hook that throws does not keep the task from a human: the kernel
     },
   };
   const taskId = await confirmedTask(businessPackage);
-  const dropped = droppingAt("after_write_confirmed", "hold_room");
-  await expect(
-    runTurnWith(businessPackage, [book], { ...shortLease, onFaultPoint: dropped.onFaultPoint }),
-  ).rejects.toThrow(dropped.crash);
-  await sweepUntilExpired(db, taskId);
+  await crashTurnWith(db, businessPackage, [book], {
+    taskId,
+    at: { point: "after_write_confirmed", target: "hold_room" },
+  });
 
-  const { outcome } = await runTurnWith(businessPackage, [], { owner: "executor-2" });
+  const { outcome } = await runTurnWith(db, businessPackage, [], { owner: "executor-2" });
 
   expect(outcome).toEqual({ taskId, result: "handed_off" });
   expect(await getTask(db, taskId)).toMatchObject({ state: "HANDED_OFF" });
@@ -356,7 +320,7 @@ test("once the business service has turned a write away through every attempt of
     retryPolicy: { maxAttempts: 2, initialBackoffMs: 10 },
   });
 
-  const { model, outcome } = await runTurnWith(service.businessPackage, [
+  const { model, outcome } = await runTurnWith(db, service.businessPackage, [
     book,
     { content: "Booked." },
   ]);

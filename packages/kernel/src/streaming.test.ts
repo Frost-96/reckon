@@ -13,9 +13,9 @@ import {
   type TaskNotificationListener,
 } from "./index.ts";
 import {
+  crashTurnWith,
   type ExecutionTestDatabase,
   startExecutionTestDatabase,
-  sweepUntilExpired,
   taskWithMessage,
 } from "./testing.ts";
 
@@ -121,16 +121,10 @@ test("while the reply is still streaming only drafts are out: neither its step n
 test("a crash mid-stream leaves only drafts behind; the peer calls the model again under a new attempt and the reply is written once", async () => {
   const taskId = await taskWithMessage(db, "hi");
   const reply = "您好，请问是哪一笔订单？";
-  const crashed = executor([{ content: reply }], {
-    leaseSeconds: 0.5,
-    onFaultPoint(point) {
-      if (point.name === "mid_model_stream") {
-        throw new Error("executor dropped mid-stream");
-      }
-    },
+  await crashTurnWith(db, noTools, [{ content: reply }], {
+    taskId,
+    at: { point: "mid_model_stream" },
   });
-  await expect(crashed.runOnce()).rejects.toThrow("executor dropped mid-stream");
-  await sweepUntilExpired(db, taskId);
 
   const peer = executor([{ content: reply }], { owner: "executor-2" });
   expect(await peer.runOnce()).toEqual({ taskId, result: "waiting_user" });

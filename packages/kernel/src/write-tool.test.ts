@@ -7,22 +7,22 @@ import {
   createScriptedModel,
   defaultExternalWait,
   type ExecutionDb,
-  type ExecutorOptions,
   getTask,
   listLeaseEvents,
   listUserVisibleMessages,
   listWriteIntents,
   postCustomerMessage,
   readStepLog,
-  type ScriptedStep,
   type WriteIntent,
   wakeDueTasks,
 } from "./index.ts";
 import {
   bookingService,
+  crashTurnWith,
   type ExecutionTestDatabase,
   lastToolResult,
   type RunSettingsInput,
+  runTurnWith,
   type SentWrite,
   startExecutionTestDatabase,
   sweepUntilExpired,
@@ -40,17 +40,6 @@ beforeAll(async () => {
 afterAll(async () => {
   await database.close();
 });
-
-async function runTurnWith(
-  businessPackage: BusinessPackage,
-  script: ScriptedStep[],
-  options: Partial<ExecutorOptions> = {},
-) {
-  const model = createScriptedModel(script);
-  const executor = createExecutor({ db, owner: "executor-1", businessPackage, model, ...options });
-  const outcome = await executor.runOnce();
-  return { model, outcome };
-}
 
 const booking = { roomId: "R7", nights: 2, guest: "Ada" };
 
@@ -75,7 +64,7 @@ async function confirmedTask(
   settings?: RunSettingsInput,
 ) {
   const taskId = await taskWithMessage(db, "book R7 for two nights for Ada", settings);
-  await runTurnWith(businessPackage, [{ toolCalls: [requestConfirmation(parameters)] }]);
+  await runTurnWith(db, businessPackage, [{ toolCalls: [requestConfirmation(parameters)] }]);
   await postCustomerMessage(db, taskId, "yes", { confirms: await requestedConfirmation(taskId) });
   return taskId;
 }
@@ -84,7 +73,7 @@ test("request_confirmation ends the turn and shows the customer the normalized p
   const { sent, businessPackage } = bookingService();
   const taskId = await taskWithMessage(db, "book R7 for two nights for Ada");
 
-  const { model } = await runTurnWith(businessPackage, [
+  const { model } = await runTurnWith(db, businessPackage, [
     {
       toolCalls: [
         requestConfirmation({ ...booking, guest: "  Ada " }),
@@ -112,7 +101,7 @@ test("a write tool call without the customer's confirmation is refused before an
   const { sent, businessPackage } = bookingService();
   const taskId = await taskWithMessage(db, "book R7 for two nights for Ada");
 
-  const { model } = await runTurnWith(businessPackage, [
+  const { model } = await runTurnWith(db, businessPackage, [
     { toolCalls: [{ name: "book_room", arguments: booking }] },
     { content: "Please confirm the booking first." },
   ]);
@@ -138,6 +127,7 @@ test("once the customer confirms, one call writes through both operations in ord
   taskId = await confirmedTask(businessPackage, booking);
 
   const { model } = await runTurnWith(
+    db,
     businessPackage,
     [{ toolCalls: [{ name: "book_room", arguments: booking }] }, { content: "Booked." }],
     { now: () => new Date("2030-01-01T00:00:00.000Z"), writeDeadlineMs: 5000 },
@@ -178,7 +168,7 @@ test("a confirmation covers only the parameters the customer confirmed", async (
   const { sent, businessPackage } = bookingService();
   const taskId = await confirmedTask(businessPackage, booking);
 
-  const { model } = await runTurnWith(businessPackage, [
+  const { model } = await runTurnWith(db, businessPackage, [
     { toolCalls: [{ name: "book_room", arguments: { ...booking, nights: 3 } }] },
     { content: "Three nights need your confirmation first." },
   ]);
@@ -194,12 +184,12 @@ test("asking to confirm changed parameters makes the earlier confirmation lapse"
   const { sent, businessPackage } = bookingService();
   const taskId = await confirmedTask(businessPackage, booking);
   const earlier = await requestedConfirmation(taskId);
-  await runTurnWith(businessPackage, [
+  await runTurnWith(db, businessPackage, [
     { toolCalls: [requestConfirmation({ ...booking, nights: 3 }, "Three nights then?")] },
   ]);
   await postCustomerMessage(db, taskId, "let me think");
 
-  const { model } = await runTurnWith(businessPackage, [
+  const { model } = await runTurnWith(db, businessPackage, [
     { toolCalls: [{ name: "book_room", arguments: booking }] },
     { content: "Shall I book two nights after all?" },
   ]);
@@ -224,7 +214,7 @@ test("the write tool's normalization is what the customer confirms, and a call w
   const { sent, businessPackage } = bookingService({ tool: capitalRoom });
   const taskId = await taskWithMessage(db, "book r7 for two nights");
 
-  await runTurnWith(businessPackage, [
+  await runTurnWith(db, businessPackage, [
     { toolCalls: [requestConfirmation({ roomId: "r7", nights: 2 })] },
   ]);
   expect((await listUserVisibleMessages(db, taskId)).at(-1)?.payload).toEqual({
@@ -237,7 +227,7 @@ test("the write tool's normalization is what the customer confirms, and a call w
     ],
   });
   await postCustomerMessage(db, taskId, "yes", { confirms: await requestedConfirmation(taskId) });
-  const { model } = await runTurnWith(businessPackage, [
+  const { model } = await runTurnWith(db, businessPackage, [
     { toolCalls: [{ name: "book_room", arguments: { roomId: "r7", nights: 2 } }] },
     { toolCalls: [{ name: "book_room", arguments: { roomId: "R7", nights: 2 } }] },
     { content: "Booked." },
@@ -255,7 +245,7 @@ test("a write tool declared as needing no confirmation writes at once, and no co
   const { sent, businessPackage } = bookingService({ tool: { requiresConfirmation: false } });
   await taskWithMessage(db, "book R7");
 
-  const { model } = await runTurnWith(businessPackage, [
+  const { model } = await runTurnWith(db, businessPackage, [
     { toolCalls: [{ name: "book_room", arguments: { roomId: "R7" } }] },
     { content: "Booked." },
   ]);
@@ -270,7 +260,7 @@ test("a business rejection ends the write: the intent is REJECTED and the model 
   const { sent, businessPackage } = bookingService({ rejections: { hold_room: rejection } });
   const taskId = await confirmedTask(businessPackage, booking);
 
-  const { model } = await runTurnWith(businessPackage, [
+  const { model } = await runTurnWith(db, businessPackage, [
     { toolCalls: [{ name: "book_room", arguments: booking }] },
     { toolCalls: [{ name: "book_room", arguments: booking }] },
     { content: "Sorry, R7 is taken." },
@@ -303,7 +293,7 @@ test("a write turned away with 503 is resent under the same operation ID with a 
   const { sent, businessPackage } = bookingService({ unavailable: { hold_room: 2 } });
   const taskId = await confirmedTask(businessPackage, booking, { retryPolicy: quickRetries });
 
-  const { model } = await runTurnWith(businessPackage, [
+  const { model } = await runTurnWith(db, businessPackage, [
     { toolCalls: [{ name: "book_room", arguments: booking }] },
     { content: "Booked." },
   ]);
@@ -351,7 +341,7 @@ test("a write still turned away at its last attempt leaves the task waiting for 
 
   await sleep(5);
   expect(await wakeDueTasks(db)).toContain(taskId);
-  await runTurnWith(businessPackage, [{ content: "Booked." }], { owner: "executor-2" });
+  await runTurnWith(db, businessPackage, [{ content: "Booked." }], { owner: "executor-2" });
 
   expect(sent.map((write) => write.operation)).toEqual([
     "hold_room",
@@ -373,7 +363,7 @@ test("a write refused for arriving past its deadline is resent under the same op
   });
   const taskId = await confirmedTask(businessPackage, booking, { retryPolicy: quickRetries });
 
-  await runTurnWith(businessPackage, [
+  await runTurnWith(db, businessPackage, [
     { toolCalls: [{ name: "book_room", arguments: booking }] },
     { content: "Booked." },
   ]);
@@ -413,7 +403,7 @@ test("a write refused past its deadline at every attempt waits for the service s
 
   await sleep(5);
   expect(await wakeDueTasks(db)).toContain(taskId);
-  await runTurnWith(businessPackage, [{ content: "Booked." }], {
+  await runTurnWith(db, businessPackage, [{ content: "Booked." }], {
     owner: "executor-2",
     writeDeadlineMs: 50,
     verificationMarginMs: 10,
@@ -436,29 +426,21 @@ test("a write refused past its deadline at every attempt waits for the service s
 test("an intent still PREPARED is sent with newly confirmed parameters under its original operation ID", async () => {
   const { sent, businessPackage } = bookingService();
   const taskId = await confirmedTask(businessPackage, booking);
-  const crash = new Error("executor dropped right after PREPARED");
-  const crashing = createExecutor({
+  await crashTurnWith(
     db,
-    owner: "executor-1",
     businessPackage,
-    model: createScriptedModel([{ toolCalls: [{ name: "book_room", arguments: booking }] }]),
-    ...shortLease,
-    onFaultPoint(point) {
-      if (point.name === "after_prepared") {
-        throw crash;
-      }
-    },
-  });
-  await expect(crashing.runOnce()).rejects.toThrow(crash);
+    [{ toolCalls: [{ name: "book_room", arguments: booking }] }],
+    { taskId, at: { point: "after_prepared" } },
+  );
   const [prepared] = await listWriteIntents(db, taskId);
   expect(prepared).toMatchObject({ operation: "hold_room", state: "PREPARED" });
 
-  await sweepUntilExpired(db, taskId);
   await database.pool.query("UPDATE confirmations SET status = 'INVALIDATED' WHERE task_id = $1", [
     taskId,
   ]);
   const changed = { ...booking, nights: 3 };
   const resumed = await runTurnWith(
+    db,
     businessPackage,
     [{ toolCalls: [requestConfirmation(changed, "Three nights instead?")] }],
     { owner: "executor-2" },
@@ -471,7 +453,7 @@ test("an intent still PREPARED is sent with newly confirmed parameters under its
     confirms: await requestedConfirmation(taskId),
   });
 
-  await runTurnWith(businessPackage, [
+  await runTurnWith(db, businessPackage, [
     { toolCalls: [{ name: "book_room", arguments: changed }] },
     { content: "Booked for three nights." },
   ]);
@@ -490,23 +472,14 @@ test("an intent still PREPARED is sent with newly confirmed parameters under its
 test("running the call again after its first operation took effect writes only the second", async () => {
   const { sent, businessPackage } = bookingService();
   const taskId = await confirmedTask(businessPackage, booking);
-  const crash = new Error("executor dropped between the two writes");
-  const crashing = createExecutor({
+  await crashTurnWith(
     db,
-    owner: "executor-1",
     businessPackage,
-    model: createScriptedModel([{ toolCalls: [{ name: "book_room", arguments: booking }] }]),
-    ...shortLease,
-    onFaultPoint(point) {
-      if (point.name === "after_write_confirmed" && point.operation === "hold_room") {
-        throw crash;
-      }
-    },
-  });
-  await expect(crashing.runOnce()).rejects.toThrow(crash);
-  await sweepUntilExpired(db, taskId);
+    [{ toolCalls: [{ name: "book_room", arguments: booking }] }],
+    { taskId, at: { point: "after_write_confirmed", target: "hold_room" } },
+  );
 
-  const { model } = await runTurnWith(businessPackage, [{ content: "Booked." }], {
+  const { model } = await runTurnWith(db, businessPackage, [{ content: "Booked." }], {
     owner: "executor-2",
   });
 
@@ -552,7 +525,7 @@ test("an instance stalled after PREPARED that wakes after the takeover never sen
   await reachedFaultPoint;
 
   await sweepUntilExpired(db, taskId);
-  await runTurnWith(businessPackage, [{ content: "Booked." }], { owner: "executor-2" });
+  await runTurnWith(db, businessPackage, [{ content: "Booked." }], { owner: "executor-2" });
   wake();
 
   expect(await stalledTurn).toEqual({ taskId, result: "lease_lost" });
@@ -600,7 +573,7 @@ test.each(["hold_room", "issue_voucher"])(
     )?.deadline;
 
     await sweepUntilExpired(db, taskId);
-    await runTurnWith(businessPackage, [{ content: "Booked." }], {
+    await runTurnWith(db, businessPackage, [{ content: "Booked." }], {
       owner: "executor-2",
       writeDeadlineMs: 50,
       verificationMarginMs: 10,
@@ -633,13 +606,13 @@ test("an operation that took effect is not passed off as done for other paramete
   const { sent, businessPackage } = bookingService();
   const taskId = await confirmedTask(businessPackage, booking);
   const changed = { ...booking, nights: 3 };
-  await runTurnWith(businessPackage, [
+  await runTurnWith(db, businessPackage, [
     { toolCalls: [{ name: "book_room", arguments: booking }] },
     { toolCalls: [requestConfirmation(changed, "Make it three nights?")] },
   ]);
   await postCustomerMessage(db, taskId, "yes", { confirms: await requestedConfirmation(taskId) });
 
-  const { model } = await runTurnWith(businessPackage, [
+  const { model } = await runTurnWith(db, businessPackage, [
     { toolCalls: [{ name: "book_room", arguments: changed }] },
     { content: "R7 is already booked for two nights." },
   ]);

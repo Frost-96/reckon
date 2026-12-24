@@ -1,19 +1,21 @@
 import type { AddressInfo } from "node:net";
 import { type BusinessMockUnderTest, startBusinessMock } from "@reckon/business-mock/test-support";
 import {
-  createExecutor,
-  createScriptedModel,
   createTask,
   type ExecutionDb,
-  type ExecutorOptions,
   listUserVisibleMessages,
   postCustomerMessage,
   type ScriptedModel,
   type ScriptedStep,
+  type TurnOutcome,
 } from "@reckon/kernel";
 import {
+  crashTurnWith,
   type RunSettingsInput,
+  runTurnWith,
   startExecutionTestDatabase,
+  type TurnCrash,
+  type TurnOptions,
   taskInRun,
 } from "@reckon/kernel/testing";
 
@@ -26,14 +28,18 @@ export interface AftersalesUnderTest {
   businessServiceUrl: string;
   db: ExecutionDb;
   newTask(customerId: string): Promise<string>;
-  runTurn(script: ScriptedStep[]): Promise<ScriptedModel>;
+  runTurn(
+    script: ScriptedStep[],
+    options?: TurnOptions,
+  ): Promise<{ model: ScriptedModel; outcome: TurnOutcome | undefined }>;
+  crashTurn(script: ScriptedStep[], crash: TurnCrash): Promise<void>;
   confirmedReturn(customerId: string, parameters: unknown): Promise<string>;
   close(): Promise<void>;
 }
 
 export interface AftersalesTestOptions {
   now?: () => Date;
-  executor?: Partial<Omit<ExecutorOptions, "db" | "businessPackage" | "model">>;
+  executor?: TurnOptions;
   run?: RunSettingsInput;
 }
 
@@ -52,17 +58,9 @@ export async function startAftersalesUnderTest(
       : taskInRun(db, options.run, customerId);
   }
 
-  async function runTurn(script: ScriptedStep[]): Promise<ScriptedModel> {
-    const model = createScriptedModel(script);
-    const executor = createExecutor({
-      db,
-      owner: "executor-1",
-      businessPackage: createAftersalesPackage({ businessServiceUrl }),
-      model,
-      ...options.executor,
-    });
-    await executor.runOnce();
-    return model;
+  function runTurn(script: ScriptedStep[], turnOptions: TurnOptions = {}) {
+    const businessPackage = createAftersalesPackage({ businessServiceUrl });
+    return runTurnWith(db, businessPackage, script, { ...options.executor, ...turnOptions });
   }
 
   return {
@@ -71,6 +69,10 @@ export async function startAftersalesUnderTest(
     db,
     newTask,
     runTurn,
+    async crashTurn(script, crash) {
+      const businessPackage = createAftersalesPackage({ businessServiceUrl });
+      await crashTurnWith(db, businessPackage, script, { ...options.executor, ...crash });
+    },
     async confirmedReturn(customerId, parameters) {
       const taskId = await newTask(customerId);
       await postCustomerMessage(db, taskId, "我要退货");

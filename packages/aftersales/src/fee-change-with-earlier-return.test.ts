@@ -1,10 +1,6 @@
 import {
   ConfirmationNotPendingError,
-  createExecutor,
-  createScriptedModel,
   createTask,
-  type ExecutorOptions,
-  type FaultPoint,
   listRechecks,
   listUserVisibleMessages,
   listWriteIntents,
@@ -12,9 +8,8 @@ import {
   type ScriptedResponse,
   type ScriptedStep,
 } from "@reckon/kernel";
-import { sweepUntilExpired } from "@reckon/kernel/testing";
+import type { CrashPoint } from "@reckon/kernel/testing";
 import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
-import { createAftersalesPackage } from "./index.ts";
 import {
   type AftersalesUnderTest,
   confirmLatestRequest,
@@ -24,7 +19,9 @@ import {
 let env: AftersalesUnderTest;
 
 beforeAll(async () => {
-  env = await startAftersalesUnderTest();
+  env = await startAftersalesUnderTest({
+    executor: { writeDeadlineMs: 200, verificationMarginMs: 100 },
+  });
 });
 
 afterAll(async () => {
@@ -57,40 +54,6 @@ const lookUp: ScriptedResponse = {
     arguments: { orderId: "O1" },
   })),
 };
-
-async function runTurn(script: ScriptedStep[], options: Partial<ExecutorOptions> = {}) {
-  const model = createScriptedModel(script);
-  const executor = createExecutor({
-    db: env.db,
-    owner: "executor-1",
-    businessPackage: createAftersalesPackage({ businessServiceUrl: env.businessServiceUrl }),
-    model,
-    writeDeadlineMs: 200,
-    verificationMarginMs: 100,
-    ...options,
-  });
-  return { model, outcome: await executor.runOnce() };
-}
-
-async function crashTurn(
-  taskId: string,
-  script: ScriptedStep[],
-  reached: (point: FaultPoint) => boolean,
-): Promise<void> {
-  const crash = new Error("executor dropped");
-  await expect(
-    runTurn(script, {
-      leaseSeconds: 0.5,
-      heartbeatIntervalMs: 100,
-      onFaultPoint(point) {
-        if (reached(point)) {
-          throw crash;
-        }
-      },
-    }),
-  ).rejects.toThrow(crash);
-  await sweepUntilExpired(env.db, taskId);
-}
 
 async function changeFee(): Promise<void> {
   const response = await env.mock.app.inject({
@@ -126,9 +89,9 @@ type Earlier = "finished" | "half";
 
 async function kettleReturned(taskId: string, earlier: Earlier): Promise<void> {
   await postCustomerMessage(env.db, taskId, "我要退一个电水壶");
-  await runTurn([lookUp, askToConfirm(kettle)]);
+  await env.runTurn([lookUp, askToConfirm(kettle)]);
   await confirmLatestRequest(env.db, taskId);
-  await runTurn([submit(kettle), { content: "电水壶已处理。" }], {
+  await env.runTurn([submit(kettle), { content: "电水壶已处理。" }], {
     async onFaultPoint(point) {
       if (
         earlier === "half" &&
@@ -148,27 +111,27 @@ async function kettleReturned(taskId: string, earlier: Earlier): Promise<void> {
 const crashes = {
   before_submit: {
     script: [call("query_aftersales", { orderId: "O1" })],
-    at: (point: FaultPoint) => point.name === "after_read_before_checkpoint",
+    at: { point: "after_read_before_checkpoint", target: "query_aftersales" },
     mugIntent: [],
   },
   after_prepared: {
     script: [submit(mug)],
-    at: (point: FaultPoint) => point.name === "after_prepared",
+    at: { point: "after_prepared", target: "create_aftersales" },
     mugIntent: ["PREPARED"],
   },
   after_sent: {
     script: [submit(mug)],
-    at: (point: FaultPoint) => point.name === "after_sent",
+    at: { point: "after_sent", target: "create_aftersales" },
     mugIntent: ["SENT"],
   },
-};
+} satisfies Record<string, { script: ScriptedStep[]; at: CrashPoint; mugIntent: string[] }>;
 type Crash = keyof typeof crashes;
 
 async function kettleThenMug(earlier: Earlier): Promise<string> {
   const { id: taskId } = await createTask(env.db, { customerId: "C1" });
   await kettleReturned(taskId, earlier);
   await postCustomerMessage(env.db, taskId, "马克杯也要退");
-  await runTurn([lookUp, askToConfirm(mug)]);
+  await env.runTurn([lookUp, askToConfirm(mug)]);
   return taskId;
 }
 
@@ -199,19 +162,19 @@ test.each(matrix)(
     const taskId = await kettleThenMug(earlier);
     await confirmLatestRequest(env.db, taskId);
     const { script, at, mugIntent } = crashes[crash];
-    await crashTurn(taskId, script, at);
+    await env.crashTurn(script, { taskId, at });
     expect((await listWriteIntents(env.db, taskId)).slice(2).map(({ state }) => state)).toEqual(
       mugIntent,
     );
     await changeFee();
 
-    await runTurn([askToConfirm(mugAtNewFee)]);
+    await env.runTurn([askToConfirm(mugAtNewFee)]);
 
     expect(await listRechecks(env.db, taskId)).toMatchObject([reconfirmedForFee]);
     expect(await mugAftersales()).toEqual([]);
 
     await confirmLatestRequest(env.db, taskId);
-    await runTurn([submit(mugAtNewFee), { content: "退货已提交。" }]);
+    await env.runTurn([submit(mugAtNewFee), { content: "退货已提交。" }]);
 
     expect(await mugAftersales()).toMatchObject([
       { returnFeeCents: 1200, returnShipment: { id: expect.any(String) } },
@@ -224,10 +187,11 @@ test("a fee changed while the mug's confirmation request is unanswered voids the
   const taskId = await kettleThenMug("finished");
   const request = (await listUserVisibleMessages(env.db, taskId)).at(-1);
   await postCustomerMessage(env.db, taskId, "运费能便宜点吗？");
-  await crashTurn(taskId, crashes.before_submit.script, crashes.before_submit.at);
+  const { script, at } = crashes.before_submit;
+  await env.crashTurn(script, { taskId, at });
   await changeFee();
 
-  const peer = await runTurn([{ content: "运费已变为 12 元。" }]);
+  const peer = await env.runTurn([{ content: "运费已变为 12 元。" }]);
 
   expect(await listRechecks(env.db, taskId)).toMatchObject([reconfirmedForFee]);
   const notice = peer.model.requests[0]?.messages.at(-1);
@@ -246,10 +210,11 @@ test("a fee changed while the customer only asks about the finished kettle says 
   const { id: taskId } = await createTask(env.db, { customerId: "C1" });
   await kettleReturned(taskId, "finished");
   await postCustomerMessage(env.db, taskId, "退到哪一步了？");
-  await crashTurn(taskId, crashes.before_submit.script, crashes.before_submit.at);
+  const { script, at } = crashes.before_submit;
+  await env.crashTurn(script, { taskId, at });
   await changeFee();
 
-  const peer = await runTurn([{ content: "退货已受理。" }]);
+  const peer = await env.runTurn([{ content: "退货已受理。" }]);
 
   expect(await listRechecks(env.db, taskId)).toMatchObject([
     {
@@ -263,11 +228,14 @@ test("a fee changed while the customer only asks about the finished kettle says 
 test("a fee changed between the two writes of the same line leaves the return going on at the confirmed fee", async () => {
   const { id: taskId } = await createTask(env.db, { customerId: "C1" });
   await postCustomerMessage(env.db, taskId, "我要退一个电水壶");
-  await runTurn([lookUp, askToConfirm(kettle)]);
+  await env.runTurn([lookUp, askToConfirm(kettle)]);
   await confirmLatestRequest(env.db, taskId);
-  await crashTurn(taskId, [submit(kettle)], (point) => point.name === "after_write_confirmed");
+  await env.crashTurn([submit(kettle)], {
+    taskId,
+    at: { point: "after_write_confirmed", target: "create_aftersales" },
+  });
   await changeFee();
-  await runTurn([{ content: "退货已提交。" }]);
+  await env.runTurn([{ content: "退货已提交。" }]);
   expect(await listRechecks(env.db, taskId)).toMatchObject([
     {
       disposition: "continue",
