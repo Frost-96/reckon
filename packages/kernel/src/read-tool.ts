@@ -2,6 +2,7 @@ import type { BusinessClock } from "./business-clock.ts";
 import type { ReadToolDeclaration, ServiceUnavailable, ToolOutcome } from "./business-package.ts";
 import type { Lease } from "./lease.ts";
 import { backOff, type RetryPolicy, ServiceUnavailableError } from "./retry.ts";
+import { withinTimeLimit } from "./time-limit.ts";
 
 export interface ReadContext {
   lease: Lease;
@@ -33,23 +34,15 @@ export async function runReadTool(
   }
 }
 
-async function attemptRead(
-  context: ReadContext,
+function attemptRead(
+  { lease, signal: leaseSignal, retryPolicy }: ReadContext,
   tool: ReadToolDeclaration,
   parameters: unknown,
 ): Promise<ToolOutcome | ServiceUnavailable | TimedOut> {
-  const { lease } = context;
-  const timeout = AbortSignal.timeout(context.retryPolicy.requestTimeoutMs);
-  try {
-    return await tool.run(parameters, {
-      taskId: lease.taskId,
-      customerId: lease.customerId,
-      signal: AbortSignal.any([context.signal, timeout]),
-    });
-  } catch (error) {
-    if (timeout.aborted && !context.signal.aborted) {
-      return { status: "timed_out", error };
-    }
-    throw error;
-  }
+  const { taskId, customerId } = lease;
+  return withinTimeLimit(
+    { limitMs: retryPolicy.requestTimeoutMs, leaseSignal },
+    (signal) => tool.run(parameters, { taskId, customerId, signal }),
+    (error) => ({ status: "timed_out", error }),
+  );
 }

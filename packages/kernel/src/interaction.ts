@@ -10,6 +10,7 @@ import {
 import { recordConfirmationRequest } from "./confirmations.ts";
 import type { ExecutionTx } from "./db/database.ts";
 import type { MessagePayload } from "./tasks.ts";
+import { withinTimeLimit } from "./time-limit.ts";
 
 export interface InteractionTool<Parameters extends z.ZodType = z.ZodType> {
   kind: "interaction";
@@ -94,24 +95,17 @@ export function requestConfirmation(writeTools: readonly WriteToolDeclaration[])
 async function confirmationFields(
   tool: WriteToolDeclaration,
   parameters: unknown,
-  context: InteractionContext,
+  { taskId, customerId, signal: leaseSignal, requestTimeoutMs }: InteractionContext,
 ): Promise<ConfirmationField[]> {
   if (tool.confirmationFields === undefined) {
     return parameterFields(parameters);
   }
-  const timeout = AbortSignal.timeout(context.requestTimeoutMs);
-  try {
-    return await tool.confirmationFields(parameters, {
-      taskId: context.taskId,
-      customerId: context.customerId,
-      signal: AbortSignal.any([context.signal, timeout]),
-    });
-  } catch (error) {
-    if (timeout.aborted && !context.signal.aborted) {
-      return parameterFields(parameters);
-    }
-    throw error;
-  }
+  const describe = tool.confirmationFields.bind(tool);
+  return withinTimeLimit(
+    { limitMs: requestTimeoutMs, leaseSignal },
+    (signal) => describe(parameters, { taskId, customerId, signal }),
+    () => parameterFields(parameters),
+  );
 }
 
 function parameterFields(parameters: unknown): ConfirmationField[] {

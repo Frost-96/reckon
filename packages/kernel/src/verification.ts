@@ -8,6 +8,7 @@ import type { ExecutionDb } from "./db/database.ts";
 import { checkpoint, type Lease } from "./lease.ts";
 import { type RetryPolicy, ServiceUnavailableError } from "./retry.ts";
 import { asStoredJson } from "./stored-json.ts";
+import { withinTimeLimit } from "./time-limit.ts";
 import {
   hasUnknownOutcome,
   transitionWriteIntent,
@@ -89,31 +90,16 @@ export async function verifyWriteIntent(
   );
 }
 
-async function attemptVerification(
-  { signal, retryPolicy }: VerificationContext,
+function attemptVerification(
+  { signal: leaseSignal, retryPolicy }: VerificationContext,
   operation: WriteOperationDeclaration,
   { parameters, operationId }: WriteIntent,
 ): Promise<VerificationOutcome | TimedOut> {
-  const timeout = AbortSignal.timeout(retryPolicy.requestTimeoutMs);
-  try {
-    const asked = AbortSignal.any([signal, timeout]);
-    return await Promise.race([
-      operation.verify({ parameters, operationId, signal: asked }),
-      rejectedOnAbort(asked),
-    ]);
-  } catch (error) {
-    if (timeout.aborted && !signal.aborted) {
-      return { status: "timed_out", error };
-    }
-    throw error;
-  }
-}
-
-function rejectedOnAbort(signal: AbortSignal): Promise<never> {
-  return new Promise((_resolve, reject) => {
-    signal.throwIfAborted();
-    signal.addEventListener("abort", () => reject(signal.reason), { once: true });
-  });
+  return withinTimeLimit(
+    { limitMs: retryPolicy.requestTimeoutMs, leaseSignal },
+    (signal) => operation.verify({ parameters, operationId, signal }),
+    (error) => ({ status: "timed_out", error }),
+  );
 }
 
 export const inconclusive: ToolError = {
