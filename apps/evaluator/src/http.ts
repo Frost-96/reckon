@@ -1,28 +1,4 @@
-import type { MessagePayload, TaskState, TimelineEventKind } from "@reckon/kernel";
-
-export interface TaskView {
-  id: string;
-  customerId: string;
-  runId: string | null;
-  state: TaskState;
-  turn: number;
-}
-
-export interface MessageView {
-  turn: number;
-  seq: number;
-  role: "customer" | "agent";
-  content: string;
-  payload: MessagePayload | null;
-  createdAt: string;
-}
-
-export interface TimelineView {
-  id: number;
-  at: string;
-  kind: TimelineEventKind;
-  [field: string]: unknown;
-}
+import type { Message, PostedMessage, Task, TimelineEvent } from "@reckon/api/task-wire";
 
 async function call(
   baseUrl: string,
@@ -45,29 +21,29 @@ async function call(
 }
 
 export interface TaskApi {
-  createTask(input: { customerId: string; runId: string }): Promise<TaskView>;
-  getTask(taskId: string): Promise<TaskView>;
-  postMessage(taskId: string, content: string, confirms?: number): Promise<{ turn: number }>;
-  listMessages(taskId: string): Promise<MessageView[]>;
-  listTimeline(taskId: string): Promise<TimelineView[]>;
-  closeTask(taskId: string): Promise<TaskView>;
+  createTask(input: { customerId: string; runId: string }): Promise<Task>;
+  getTask(taskId: string): Promise<Task>;
+  postMessage(taskId: string, content: string, confirms?: number): Promise<PostedMessage>;
+  listMessages(taskId: string): Promise<Message[]>;
+  listTimeline(taskId: string): Promise<TimelineEvent[]>;
+  closeTask(taskId: string): Promise<Task>;
 }
 
 export function taskApi(baseUrl: string): TaskApi {
   return {
-    createTask: async (input) => (await call(baseUrl, "POST", "/tasks", 201, input)) as TaskView,
-    getTask: async (taskId) => (await call(baseUrl, "GET", `/tasks/${taskId}`, 200)) as TaskView,
+    createTask: async (input) => (await call(baseUrl, "POST", "/tasks", 201, input)) as Task,
+    getTask: async (taskId) => (await call(baseUrl, "GET", `/tasks/${taskId}`, 200)) as Task,
     postMessage: async (taskId, content, confirms) =>
       (await call(baseUrl, "POST", `/tasks/${taskId}/messages`, 202, {
         content,
         ...(confirms === undefined ? {} : { confirms }),
-      })) as { turn: number },
+      })) as PostedMessage,
     listMessages: async (taskId) =>
-      (await call(baseUrl, "GET", `/tasks/${taskId}/messages`, 200)) as MessageView[],
+      (await call(baseUrl, "GET", `/tasks/${taskId}/messages`, 200)) as Message[],
     listTimeline: async (taskId) =>
-      (await call(baseUrl, "GET", `/tasks/${taskId}/timeline`, 200)) as TimelineView[],
+      (await call(baseUrl, "GET", `/tasks/${taskId}/timeline`, 200)) as TimelineEvent[],
     closeTask: async (taskId) =>
-      (await call(baseUrl, "POST", `/tasks/${taskId}/close`, 200)) as TaskView,
+      (await call(baseUrl, "POST", `/tasks/${taskId}/close`, 200)) as Task,
   };
 }
 

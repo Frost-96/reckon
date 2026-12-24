@@ -1,7 +1,8 @@
 import { setTimeout as sleep } from "node:timers/promises";
+import type { Message } from "@reckon/api/task-wire";
 import type { TaskState } from "@reckon/kernel";
 import { canonicalJson } from "@reckon/shared";
-import type { MessageView, TaskApi } from "./http.ts";
+import type { TaskApi } from "./http.ts";
 import type { SimulatedUser } from "./scenario.ts";
 
 export type ConversationEnd =
@@ -15,7 +16,7 @@ export interface Conversation {
   taskId: string;
   ended: ConversationEnd;
   taskState: TaskState;
-  messages: MessageView[];
+  messages: Message[];
 }
 
 export interface ConversationOptions {
@@ -58,7 +59,7 @@ export async function converse(
   return ended(api, task.id, reply.end);
 }
 
-function respond(user: SimulatedUser, message: MessageView, followUps: string[]): Reply {
+function respond(user: SimulatedUser, message: Message, followUps: string[]): Reply {
   const { payload } = message;
   if (payload?.kind === "question") {
     const answer = user.answers[payload.slot];

@@ -3,7 +3,9 @@
   "private": true,
   "type": "module",
   "exports": {
-    ".": "./src/app.ts"
+    ".": "./src/app.ts",
+    "./experiment-wire": "./src/experiment-wire.ts",
+    "./task-wire": "./src/task-wire.ts"
   },
   "dependencies": {
     "@reckon/experiment": "workspace:*",

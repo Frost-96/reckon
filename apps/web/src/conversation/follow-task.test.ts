@@ -89,7 +89,14 @@ const recheckEvent = pushed({
 const handoffEvent = pushed({
   kind: "handoff",
   turn: 1,
-  info: { reason: "unavailable", trigger: null, nextStep: "manual review" },
+  info: {
+    reason: "unavailable",
+    trigger: null,
+    customerRequest: { messages: [], confirmed: null },
+    writeIntents: [],
+    lastAgentMessage: null,
+    nextStep: "manual review",
+  },
   summary: "handed off",
 });
 

@@ -13,6 +13,7 @@ export {
   createExperiment,
   type ExperimentExport,
   exportExperiment,
+  type ListedExperiment,
   listExperiments,
   recordExperimentRun,
 } from "./store.ts";
