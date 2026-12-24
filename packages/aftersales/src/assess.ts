@@ -5,12 +5,9 @@ import type {
   Disposition,
   ReadChange,
   ToolError,
-  WriteIntentView,
 } from "@reckon/kernel";
 import { z } from "zod";
-
-const claiming: ReadonlySet<string> = new Set(["in_progress", "completed"]);
-const refusedForGood: ReadonlySet<string> = new Set(["REJECTED", "CANCELLED"]);
+import { isSettled, type Return, returnsOf } from "./returns.ts";
 
 const orderView = z.looseObject({
   id: z.string(),
@@ -29,10 +26,8 @@ const aftersalesResult = z.looseObject({
       id: z.string(),
       orderId: z.string(),
       lineId: z.string(),
-      quantity: z.int(),
       status: z.string(),
       clientRef: z.string().nullable(),
-      returnShipment: z.looseObject({ clientRef: z.string() }).nullable().optional(),
     }),
   ),
 });
@@ -50,9 +45,6 @@ const subjectSchema = z.looseObject({
   returnFeeCents: z.int().optional(),
 });
 type Subject = z.output<typeof subjectSchema>;
-
-const createdAftersales = z.looseObject({ id: z.string() });
-const shipmentParameters = z.looseObject({ aftersalesId: z.string() });
 
 type Finding = { level: "stop" | "reconfirm"; reason: ToolError };
 
@@ -89,15 +81,10 @@ function returnIn(request: ConfirmationSubject | undefined): Subject | undefined
     : undefined;
 }
 
-function isSameLine(parameters: unknown, subject: Subject | undefined): boolean {
-  const { data } = subjectSchema.safeParse(parameters);
-  return data !== undefined && data.orderId === subject?.orderId && data.lineId === subject.lineId;
-}
+type Line = Pick<Subject, "orderId" | "lineId">;
 
-interface OwnAftersales {
-  orderId: string;
-  lineId: string;
-  quantity: number;
+function isSameLine(a: Line | undefined, b: Line | undefined): boolean {
+  return a !== undefined && a.orderId === b?.orderId && a.lineId === b.lineId;
 }
 
 class TaskFacts {
@@ -107,99 +94,39 @@ class TaskFacts {
   readonly ownRefs: ReadonlySet<string>;
   readonly anyWriteInEffect: boolean;
   readonly returnsWrittenInFull: boolean;
-  private readonly ownAftersales = new Map<string, OwnAftersales>();
-  private readonly ownAftersalesIds = new Map<string, string>();
-  private readonly shippedAftersalesIds = new Set<string>();
+  private readonly returns: readonly Return[];
 
-  constructor({
-    customerId,
-    writeIntents,
-    confirmation,
-    unansweredConfirmation,
-    unexecutedConfirmation,
-    changes,
-  }: AssessInput) {
+  constructor(input: AssessInput) {
+    const { customerId, writeIntents, confirmation } = input;
     const confirmed = confirmation?.tool === "submit_return" ? confirmation.parameters : undefined;
-    const returns = writeIntents.filter((intent) => intent.operation === "create_aftersales");
-    this.subject = subjectSchema.safeParse(confirmed ?? returns[0]?.parameters).data;
-    const unexecutedReturn = returnIn(unexecutedConfirmation);
-    this.requestedReturn = unexecutedReturn ?? returnIn(unansweredConfirmation);
+    const returns = returnsOf(input);
+    this.returns = returns;
+    this.subject = subjectSchema.safeParse(confirmed ?? returns[0]?.request).data;
+    const unexecutedReturn = returnIn(input.unexecutedConfirmation);
+    this.requestedReturn = unexecutedReturn ?? returnIn(input.unansweredConfirmation);
     this.ownRefs = new Set(writeIntents.map((intent) => intent.operationId));
-    for (const change of changes) {
-      if (change.tool !== "query_aftersales") {
-        continue;
-      }
-      for (const record of aftersalesResult.safeParse(change.after).data?.aftersales ?? []) {
-        if (this.isOwn(record.clientRef) && claiming.has(record.status)) {
-          this.ownAftersales.set(record.clientRef, record);
-        }
-        if (this.isOwn(record.clientRef)) {
-          this.ownAftersalesIds.set(record.clientRef, record.id);
-        }
-        if (this.isOwn(record.returnShipment?.clientRef)) {
-          this.shippedAftersalesIds.add(record.id);
-        }
-      }
-    }
-    for (const intent of writeIntents) {
-      if (intent.tookEffect === true) {
-        this.recordAftersalesIds(intent);
-      }
-      const written = subjectSchema.safeParse(intent.parameters).data;
-      if (
-        intent.operation === "create_aftersales" &&
-        intent.tookEffect === true &&
-        written !== undefined &&
-        !this.ownAftersales.has(intent.operationId)
-      ) {
-        this.ownAftersales.set(intent.operationId, { ...written, quantity: written.quantity ?? 0 });
-      }
-    }
-    const isStillToWrite = (intent: WriteIntentView) =>
-      !this.ownAftersales.has(intent.operationId) && !refusedForGood.has(intent.state);
     const confirmedIsSettled = returns.some(
-      (intent) => !isStillToWrite(intent) && isSameLine(intent.parameters, this.subject),
+      ({ progress, request }) => progress !== "begun" && isSameLine(request, this.subject),
     );
     const confirmedIsNext =
       confirmed !== undefined && !(confirmedIsSettled && unexecutedReturn !== undefined);
     this.nextReturn = confirmedIsNext
       ? this.subject
       : (this.requestedReturn ??
-        subjectSchema.safeParse(returns.find(isStillToWrite)?.parameters).data ??
+        returns.find(({ progress }) => progress === "begun")?.request ??
         this.subject);
     this.anyWriteInEffect =
-      this.shippedAftersalesIds.size > 0 ||
-      this.ownAftersales.size > 0 ||
-      writeIntents.some((intent) => intent.tookEffect === true);
+      writeIntents.some((intent) => intent.tookEffect === true) ||
+      returns.some(({ claimedQuantity }) => claimedQuantity > 0);
     const confirmedReturnBegun =
       confirmed === undefined ||
-      returns.some((intent) =>
-        isDeepStrictEqual(intent.parameters, { customerId, ...Object(confirmed) }),
+      returns.some(({ aftersales }) =>
+        isDeepStrictEqual(aftersales.parameters, { customerId, ...Object(confirmed) }),
       );
     this.returnsWrittenInFull =
       confirmedReturnBegun &&
-      returns.some((intent) => this.isShipped(intent)) &&
-      returns.every((intent) => this.isShipped(intent) || refusedForGood.has(intent.state));
-  }
-
-  private recordAftersalesIds(intent: WriteIntentView): void {
-    const createdId = createdAftersales.safeParse(intent.result).data?.id;
-    if (intent.operation === "create_aftersales" && createdId !== undefined) {
-      this.ownAftersalesIds.set(intent.operationId, createdId);
-    }
-    const shippedId = shipmentParameters.safeParse(intent.parameters).data?.aftersalesId;
-    if (intent.operation === "create_return_shipment" && shippedId !== undefined) {
-      this.shippedAftersalesIds.add(shippedId);
-    }
-  }
-
-  private isShipped(aftersales: WriteIntentView): boolean {
-    const id = this.ownAftersalesIds.get(aftersales.operationId);
-    return id !== undefined && this.shippedAftersalesIds.has(id);
-  }
-
-  isOwn(clientRef: string | null | undefined): clientRef is string {
-    return typeof clientRef === "string" && this.ownRefs.has(clientRef);
+      returns.some(({ progress }) => progress === "written_in_full") &&
+      returns.every(isSettled);
   }
 
   concernsOrder(orderId: string, change: ReadChange): boolean {
@@ -215,16 +142,10 @@ class TaskFacts {
     );
   }
 
-  ownClaim(orderId: string, lineId: string): number {
-    return [...this.ownAftersales.values()]
-      .filter((own) => own.orderId === orderId && own.lineId === lineId)
-      .reduce((sum, own) => sum + own.quantity, 0);
-  }
-
-  aftersalesCreated({ orderId, lineId }: Subject): boolean {
-    return [...this.ownAftersales.values()].some(
-      (own) => own.orderId === orderId && own.lineId === lineId,
-    );
+  ownClaim(line: Line): number {
+    return this.returns
+      .filter(({ request }) => isSameLine(request, line))
+      .reduce((sum, { claimedQuantity }) => sum + claimedQuantity, 0);
   }
 }
 
@@ -265,7 +186,8 @@ function orderFindings(change: ReadChange, facts: TaskFacts): Finding[] {
       if (!facts.concernsLine(order.id, line.id, change)) {
         continue;
       }
-      const returnable = line.returnableQuantity + facts.ownClaim(order.id, line.id);
+      const returnable =
+        line.returnableQuantity + facts.ownClaim({ orderId: order.id, lineId: line.id });
       const returnableBefore = linesBefore.get(line.id)?.returnableQuantity ?? 0;
       const confirmed = facts.subject?.quantity;
       if (returnable === 0 && returnableBefore > 0) {
@@ -337,7 +259,7 @@ function feeFindings(change: ReadChange, facts: TaskFacts): Finding[] {
     after.orderId !== (nextReturn?.orderId ?? orderNamedBy(change)) ||
     after.returnFeeCents === before.returnFeeCents ||
     after.returnFeeCents === feeBefore ||
-    (nextReturn !== undefined && facts.aftersalesCreated(nextReturn))
+    (nextReturn !== undefined && facts.ownClaim(nextReturn) > 0)
   ) {
     return [];
   }
