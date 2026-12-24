@@ -14,6 +14,7 @@ import type { FaultPointHook } from "./fault-points.ts";
 import { checkpoint } from "./lease.ts";
 import { backOff, ServiceUnavailableError } from "./retry.ts";
 import { asStoredJson } from "./stored-json.ts";
+import { withinTimeLimit } from "./time-limit.ts";
 import type { VerificationContext } from "./verification.ts";
 import {
   listWriteIntents,
@@ -307,18 +308,14 @@ async function send(
   }
 }
 
-async function sendWithTimeout(
-  context: WriteContext,
+function sendWithTimeout(
+  { retryPolicy }: WriteContext,
   operation: WriteOperationDeclaration,
   request: Omit<WriteRequest, "signal">,
 ): Promise<WriteOutcome> {
-  const timeout = AbortSignal.timeout(context.retryPolicy.requestTimeoutMs);
-  try {
-    return await operation.send({ ...request, signal: timeout });
-  } catch (error) {
-    if (!timeout.aborted) {
-      throw error;
-    }
-    return { status: "unknown" };
-  }
+  return withinTimeLimit(
+    { limitMs: retryPolicy.requestTimeoutMs, leaseSignal: "ignored" },
+    (signal) => operation.send({ ...request, signal }),
+    () => ({ status: "unknown" }),
+  );
 }
