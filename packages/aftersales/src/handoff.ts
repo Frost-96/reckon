@@ -4,6 +4,8 @@ import { type Return, returnsOf } from "./returns.ts";
 
 const written = z.looseObject({ id: z.string() });
 
+const nothingSubmitted = "尚未向业务系统提交退货：核对顾客的订单与退货资格后，按顾客的诉求办理";
+
 const lookItUp = (intent: WriteIntentView) =>
   `先在业务系统按客户端参考号 ${intent.operationId} 查询，再决定是否补办，不要直接重新提交`;
 
@@ -16,13 +18,13 @@ export function suggestNextStep({ detail, writeIntents }: HandoffSituation): str
     return `业务条件已变化（${detail.message}）：先按变化后的条件核对${which}，再与顾客商定撤销还是继续办理，不要直接补办`;
   }
   const returns = returnsOf({ writeIntents });
-  if (returns.length === 0) {
-    return "尚未向业务系统提交退货：核对顾客的订单与退货资格后，按顾客的诉求办理";
-  }
-  return returns.map(nextStepForReturn).join("；");
+  return returns.length === 0 ? nothingSubmitted : returns.map(nextStepForReturn).join("；");
 }
 
 function nextStepForReturn({ request, aftersales, aftersalesId: id, shipment }: Return): string {
+  if (aftersales === undefined) {
+    return nothingSubmitted;
+  }
   if (request === undefined) {
     return `操作标识 ${aftersales.operationId} 的退货记录读不出订单与商品行：${lookItUp(aftersales)}`;
   }
