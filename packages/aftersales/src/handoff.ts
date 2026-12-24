@@ -1,14 +1,7 @@
 import type { HandoffSituation, WriteIntentView } from "@reckon/kernel";
 import { z } from "zod";
+import { type Return, returnsOf } from "./returns.ts";
 
-const returnParameters = z.looseObject({
-  orderId: z.string(),
-  lineId: z.string(),
-  quantity: z.int(),
-  reason: z.string(),
-  returnFeeCents: z.int(),
-});
-const shipmentParameters = z.looseObject({ aftersalesId: z.string() });
 const written = z.looseObject({ id: z.string() });
 
 const lookItUp = (intent: WriteIntentView) =>
@@ -22,23 +15,14 @@ export function suggestNextStep({ detail, writeIntents }: HandoffSituation): str
     const which = inEffect.length === 0 ? "本任务的写入" : `已生效的 ${inEffect.join("、")}`;
     return `业务条件已变化（${detail.message}）：先按变化后的条件核对${which}，再与顾客商定撤销还是继续办理，不要直接补办`;
   }
-  const of = (operation: string) =>
-    writeIntents.filter(
-      (intent) => intent.tool === "submit_return" && intent.operation === operation,
-    );
-  const returns = of("create_aftersales");
+  const returns = returnsOf({ writeIntents });
   if (returns.length === 0) {
     return "尚未向业务系统提交退货：核对顾客的订单与退货资格后，按顾客的诉求办理";
   }
-  const shipments = of("create_return_shipment");
-  return returns.map((aftersales) => nextStepForReturn(aftersales, shipments)).join("；");
+  return returns.map(nextStepForReturn).join("；");
 }
 
-function nextStepForReturn(
-  aftersales: WriteIntentView,
-  shipments: readonly WriteIntentView[],
-): string {
-  const request = returnParameters.safeParse(aftersales.parameters).data;
+function nextStepForReturn({ request, aftersales, aftersalesId: id, shipment }: Return): string {
   if (request === undefined) {
     return `操作标识 ${aftersales.operationId} 的退货记录读不出订单与商品行：${lookItUp(aftersales)}`;
   }
@@ -54,13 +38,9 @@ function nextStepForReturn(
     const confirmed = `数量 ${request.quantity}，原因“${request.reason}”，运费 ${request.returnFeeCents} 分`;
     return `${line} 的售后单没有创建：核对退货资格后，按顾客已确认的参数（${confirmed}）代为提交退货`;
   }
-  const id = written.safeParse(aftersales.result).data?.id;
   if (id === undefined) {
     return `${line} 的售后单已创建，但记下的结果里没有单号：${lookItUp(aftersales)}`;
   }
-  const shipment = shipments.find(
-    (intent) => shipmentParameters.safeParse(intent.parameters).data?.aftersalesId === id,
-  );
   if (shipment?.tookEffect === null) {
     return `${line} 的售后单 ${id} 已创建，寄回单是否已生成无法确认：${lookItUp(shipment)}`;
   }
