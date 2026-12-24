@@ -10,7 +10,6 @@ import {
   defineWriteTool,
   type ExecutionDb,
   type ExecutorOptions,
-  type FaultPoint,
   listTurnReruns,
   listUserVisibleMessages,
   listWriteIntents,
@@ -19,10 +18,10 @@ import {
   type ScriptedStep,
 } from "./index.ts";
 import {
+  crashTurnWith,
   type ExecutionTestDatabase,
   startExecutionTestDatabase,
   stockPackage,
-  sweepUntilExpired,
 } from "./testing.ts";
 
 let database: ExecutionTestDatabase;
@@ -117,21 +116,6 @@ function executor(
   return { model, executor: createExecutor({ db, businessPackage, model, ...options }) };
 }
 
-const crash = new Error("executor dropped");
-
-function droppedAt(name: FaultPoint["name"], n = 1): Partial<ExecutorOptions> {
-  let reached = 0;
-  return {
-    leaseSeconds: 0.5,
-    heartbeatIntervalMs: 100,
-    onFaultPoint(point) {
-      if (point.name === name && ++reached === n) {
-        throw crash;
-      }
-    },
-  };
-}
-
 const lookUp = (sku: string) => ({
   toolCalls: [{ name: "look_up_stock", arguments: { sku } }],
 });
@@ -139,13 +123,11 @@ const lookUp = (sku: string) => ({
 test("under turn rerun, a peer reruns the dropped turn from its start: the model is asked again from the turn's first call", async () => {
   const taskId = await taskInArm("turn_rerun", "how many A and B are left?");
   const { lookups, businessPackage } = stockPackage({ A: 3, B: 0 });
-  const dropped = executor(businessPackage, [lookUp("A"), lookUp("B")], {
-    owner: "executor-1",
-    ...droppedAt("after_read_before_checkpoint", 2),
+  const dropped = await crashTurnWith(db, businessPackage, [lookUp("A"), lookUp("B")], {
+    taskId,
+    at: { point: "after_read_before_checkpoint", target: "look_up_stock", nth: 2 },
   });
-  await expect(dropped.executor.runOnce()).rejects.toThrow(crash);
 
-  await sweepUntilExpired(db, taskId);
   const peer = executor(
     businessPackage,
     [lookUp("A"), lookUp("B"), { content: "3 of A, none of B." }],
@@ -197,12 +179,11 @@ test("a rerun dropped in its turn again is rerun once more, each rerun counting 
   const taskId = await taskInArm("turn_rerun", "how many A and B are left?");
   const { lookups, businessPackage } = stockPackage({ A: 3, B: 0 });
   for (const owner of ["executor-1", "executor-2"]) {
-    const dropped = executor(businessPackage, [lookUp("A"), lookUp("B")], {
+    await crashTurnWith(db, businessPackage, [lookUp("A"), lookUp("B")], {
+      taskId,
+      at: { point: "after_read_before_checkpoint", target: "look_up_stock", nth: 2 },
       owner,
-      ...droppedAt("after_read_before_checkpoint", 2),
     });
-    await expect(dropped.executor.runOnce()).rejects.toThrow(crash);
-    await sweepUntilExpired(db, taskId);
   }
   const peer = executor(businessPackage, [lookUp("A"), lookUp("B"), { content: "3 and 0." }], {
     owner: "executor-3",
@@ -266,13 +247,11 @@ test("a rerun of a later turn leaves earlier turns as they were: their reads are
   await postCustomerMessage(db, taskId, "still 3 of A?");
   await executor(businessPackage, [lookUp("A"), { content: "Still 3." }], owner).executor.runOnce();
   await postCustomerMessage(db, taskId, "and B?");
-  const dropped = executor(businessPackage, [lookUp("B")], {
-    owner: "executor-1",
-    ...droppedAt("after_read_before_checkpoint"),
+  const dropped = await crashTurnWith(db, businessPackage, [lookUp("B")], {
+    taskId,
+    at: { point: "after_read_before_checkpoint", target: "look_up_stock" },
   });
-  await expect(dropped.executor.runOnce()).rejects.toThrow(crash);
 
-  await sweepUntilExpired(db, taskId);
   const peer = executor(businessPackage, [lookUp("B"), { content: "None of B." }], {
     owner: "executor-2",
   });
@@ -306,13 +285,11 @@ test("a rerun of a later turn leaves earlier turns as they were: their reads are
 test("a rerun of the turn dropped between two writes replans the confirmed write, reuses the write that took effect and sends only the second", async () => {
   const { sent, businessPackage } = bookingPackage();
   const taskId = await confirmedBooking(businessPackage);
-  const dropped = executor(businessPackage, [bookRoom(booking)], {
-    owner: "executor-1",
-    ...droppedAt("after_write_confirmed"),
+  await crashTurnWith(db, businessPackage, [bookRoom(booking)], {
+    taskId,
+    at: { point: "after_write_confirmed", target: "hold_room" },
   });
-  await expect(dropped.executor.runOnce()).rejects.toThrow(crash);
 
-  await sweepUntilExpired(db, taskId);
   const peer = executor(businessPackage, [bookRoom(booking), { content: "Booked." }], {
     owner: "executor-2",
   });
@@ -335,13 +312,11 @@ test("a rerun of the turn dropped between two writes replans the confirmed write
 test("a rerun that replans the confirmed write with other parameters is refused by the confirmation check, and recorded as a deviation", async () => {
   const { sent, businessPackage } = bookingPackage();
   const taskId = await confirmedBooking(businessPackage);
-  const dropped = executor(businessPackage, [bookRoom(booking)], {
-    owner: "executor-1",
-    ...droppedAt("after_write_confirmed"),
+  await crashTurnWith(db, businessPackage, [bookRoom(booking)], {
+    taskId,
+    at: { point: "after_write_confirmed", target: "hold_room" },
   });
-  await expect(dropped.executor.runOnce()).rejects.toThrow(crash);
 
-  await sweepUntilExpired(db, taskId);
   const peer = executor(
     businessPackage,
     [bookRoom({ ...booking, nights: 3 }), { content: "Three nights need your confirmation." }],
@@ -363,12 +338,10 @@ test("a rerun that asks the customer to confirm other parameters is a deviation 
   const { businessPackage } = bookingPackage();
   async function rerunWith(rerun: ScriptedStep[]): Promise<string> {
     const taskId = await confirmedBooking(businessPackage);
-    const dropped = executor(businessPackage, [bookRoom(booking)], {
-      owner: "executor-1",
-      ...droppedAt("after_write_confirmed"),
+    await crashTurnWith(db, businessPackage, [bookRoom(booking)], {
+      taskId,
+      at: { point: "after_write_confirmed", target: "hold_room" },
     });
-    await expect(dropped.executor.runOnce()).rejects.toThrow(crash);
-    await sweepUntilExpired(db, taskId);
     await executor(businessPackage, rerun, { owner: "executor-2" }).executor.runOnce();
     return taskId;
   }

@@ -43,7 +43,7 @@ const kettleReturn = {
 test("one confirmed submit_return creates exactly one aftersales order and its return shipment", async () => {
   const taskId = await env.confirmedReturn("C1", kettleReturn);
 
-  const model = await env.runTurn([
+  const { model } = await env.runTurn([
     { toolCalls: [{ name: "submit_return", arguments: kettleReturn }] },
     { content: "退货已提交。" },
   ]);
@@ -149,7 +149,7 @@ test("a business rejection reaches the agent as a structured error and nothing i
   const tooMany = { ...kettleReturn, quantity: 3 };
   const taskId = await env.confirmedReturn("C1", tooMany);
 
-  const model = await env.runTurn([
+  const { model } = await env.runTurn([
     { toolCalls: [{ name: "submit_return", arguments: tooMany }] },
     { content: "这件商品最多只能退 2 个。" },
   ]);
@@ -174,7 +174,7 @@ test("after a fee change the return at the confirmed fee is refused and nothing 
   const taskId = await env.confirmedReturn("C1", kettleReturn);
   await raiseReturnFee(1000);
 
-  const model = await env.runTurn([
+  const { model } = await env.runTurn([
     { toolCalls: [{ name: "submit_return", arguments: kettleReturn }] },
     { content: "退货运费有变化，未能提交。" },
   ]);
@@ -193,7 +193,7 @@ test("after a fee change the original confirmation does not cover the new fee; t
   await raiseReturnFee(1000);
   const atNewFee = { ...kettleReturn, returnFeeCents: 1000 };
 
-  const rechecking = await env.runTurn([
+  const { model: rechecking } = await env.runTurn([
     { toolCalls: [{ name: "query_aftersales_rules", arguments: { orderId: "O1" } }] },
     { toolCalls: [{ name: "submit_return", arguments: atNewFee }] },
     {

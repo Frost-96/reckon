@@ -14,6 +14,7 @@ import {
   type ScriptedStep,
 } from "./index.ts";
 import {
+  crashTurnWith,
   type ExecutionTestDatabase,
   startExecutionTestDatabase,
   stockPackage,
@@ -81,28 +82,16 @@ test("the watchdog returns a task to READY once its lease has run out by the dat
 test("a peer takes over a dropped instance's task and goes on from its step log without calling the model again", async () => {
   const taskId = await taskWithMessage(db, "how many A and B are left?");
   const { lookups, businessPackage } = stockPackage({ A: 3, B: 0 });
-  const crash = new Error("executor dropped after reading B");
-  let reads = 0;
-  const first = executor(
+  await crashTurnWith(
+    db,
     businessPackage,
     [
       { toolCalls: [{ name: "look_up_stock", arguments: { sku: "A" } }] },
       { toolCalls: [{ name: "look_up_stock", arguments: { sku: "B" } }] },
     ],
-    {
-      owner: "executor-1",
-      leaseSeconds: 0.5,
-      heartbeatIntervalMs: 100,
-      onFaultPoint(point) {
-        if (point.name === "after_read_before_checkpoint" && ++reads === 2) {
-          throw crash;
-        }
-      },
-    },
+    { taskId, at: { point: "after_read_before_checkpoint", target: "look_up_stock", nth: 2 } },
   );
-  await expect(first.executor.runOnce()).rejects.toThrow(crash);
 
-  await sweepUntilExpired(db, taskId);
   const peer = executor(businessPackage, [{ content: "3 of A, none of B." }], {
     owner: "executor-2",
   });

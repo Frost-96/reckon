@@ -2,15 +2,11 @@ import { logicalTime, startLogicalClock } from "@reckon/shared";
 import { afterAll, beforeAll, expect, onTestFinished, test } from "vitest";
 import {
   type BusinessPackage,
-  createExecutor,
   createRun,
-  createScriptedModel,
   createTask,
   createWatchdog,
   defaultRetryPolicy,
   type ExecutionDb,
-  type ExecutorOptions,
-  type FaultPoint,
   getHandoff,
   getTask,
   listLeaseEvents,
@@ -18,15 +14,16 @@ import {
   listWriteIntents,
   postCustomerMessage,
   readStepLog,
-  type ScriptedStep,
   wakeDueTasks,
 } from "./index.ts";
 import {
   bookingService,
+  crashTurnWith,
   type Delivery,
   type ExecutionTestDatabase,
   lastToolResult,
   type RunSettingsInput,
+  runTurnWith,
   startExecutionTestDatabase,
   sweepUntilExpired,
   type VerificationFault,
@@ -51,17 +48,6 @@ const book = { toolCalls: [{ name: "book_room", arguments: booking }] };
 
 const shortLease = { leaseSeconds: 0.5, heartbeatIntervalMs: 100 };
 
-async function runTurnWith(
-  businessPackage: BusinessPackage,
-  script: ScriptedStep[],
-  options: Partial<ExecutorOptions> = {},
-) {
-  const model = createScriptedModel(script);
-  const executor = createExecutor({ db, owner: "executor-1", businessPackage, model, ...options });
-  const outcome = await executor.runOnce();
-  return { model, outcome };
-}
-
 async function confirmedTask(
   businessPackage: BusinessPackage,
   runConfig?: RunSettingsInput,
@@ -75,7 +61,7 @@ async function confirmedTask(
     ...(run === undefined ? {} : { runId: run.id }),
   });
   await postCustomerMessage(db, task.id, "book R7 for two nights");
-  await runTurnWith(businessPackage, [
+  await runTurnWith(db, businessPackage, [
     {
       toolCalls: [
         {
@@ -103,6 +89,7 @@ test("a write whose response was lost is verified only after its deadline and th
   onTestFinished(() => watchdog.stop());
 
   const { model, outcome } = await runTurnWith(
+    db,
     service.businessPackage,
     [book, { content: "Booked." }],
     { ...shortLease, writeDeadlineMs: 600, verificationMarginMs: 300 },
@@ -137,7 +124,7 @@ test("under a sped-up business clock a write still gets its deadline and margin 
   const taskId = await confirmedTask(service.businessPackage, { clock });
   const sentFrom = new Date();
 
-  await runTurnWith(service.businessPackage, [book, { content: "Booked." }], {
+  await runTurnWith(db, service.businessPackage, [book, { content: "Booked." }], {
     writeDeadlineMs: 200,
     verificationMarginMs: 100,
   });
@@ -164,10 +151,12 @@ test("a write that timed out and is verified absent goes out again under its ori
     retryPolicy: { ...defaultRetryPolicy, requestTimeoutMs: 50 },
   });
 
-  const { outcome } = await runTurnWith(service.businessPackage, [book, { content: "Booked." }], {
-    writeDeadlineMs: 100,
-    verificationMarginMs: 50,
-  });
+  const { outcome } = await runTurnWith(
+    db,
+    service.businessPackage,
+    [book, { content: "Booked." }],
+    { writeDeadlineMs: 100, verificationMarginMs: 50 },
+  );
 
   expect(outcome).toEqual({ taskId, result: "waiting_user" });
   const [first, again] = service.sent;
@@ -209,6 +198,7 @@ test("verification that cannot tell is asked again after a pause, and its later 
   const taskId = await confirmedTask(service.businessPackage);
 
   const { outcome } = await runTurnWith(
+    db,
     service.businessPackage,
     [book, { content: "Booked." }],
     quickVerification,
@@ -232,6 +222,7 @@ test("verification that still cannot tell after its retries hands the task off, 
   const taskId = await confirmedTask(service.businessPackage);
 
   const { model, outcome } = await runTurnWith(
+    db,
     service.businessPackage,
     [book, { content: "Booked." }],
     quickVerification,
@@ -258,7 +249,7 @@ test("a write refused because its operation ID was used with other parameters ha
   });
   const taskId = await confirmedTask(service.businessPackage);
 
-  const { model, outcome } = await runTurnWith(service.businessPackage, [
+  const { model, outcome } = await runTurnWith(db, service.businessPackage, [
     book,
     { content: "Booked." },
   ]);
@@ -282,18 +273,6 @@ test("a write refused because its operation ID was used with other parameters ha
   });
 });
 
-function droppingAt(name: FaultPoint["name"]) {
-  const crash = new Error(`executor dropped at ${name}`);
-  return {
-    crash,
-    onFaultPoint(point: FaultPoint) {
-      if (point.name === name) {
-        throw crash;
-      }
-    },
-  };
-}
-
 const quickDeadline = { writeDeadlineMs: 100, verificationMarginMs: 100 };
 
 test("a peer verifies the write its dropped predecessor got no answer for, between rebuilding and resuming, then goes on", async () => {
@@ -306,21 +285,19 @@ test("a peer verifies the write its dropped predecessor got no answer for, betwe
     },
   });
   taskId = await confirmedTask(service.businessPackage);
-  const dropped = droppingAt("after_unknown");
-  await expect(
-    runTurnWith(service.businessPackage, [book], {
-      ...shortLease,
-      ...quickDeadline,
-      onFaultPoint: dropped.onFaultPoint,
-    }),
-  ).rejects.toThrow(dropped.crash);
-  expect(await listWriteIntents(db, taskId)).toMatchObject([{ state: "UNKNOWN" }]);
-  await sweepUntilExpired(db, taskId);
-
-  const { model, outcome } = await runTurnWith(service.businessPackage, [{ content: "Booked." }], {
+  await crashTurnWith(db, service.businessPackage, [book], {
+    taskId,
+    at: { point: "after_unknown" },
     ...quickDeadline,
-    owner: "executor-2",
   });
+  expect(await listWriteIntents(db, taskId)).toMatchObject([{ state: "UNKNOWN" }]);
+
+  const { model, outcome } = await runTurnWith(
+    db,
+    service.businessPackage,
+    [{ content: "Booked." }],
+    { ...quickDeadline, owner: "executor-2" },
+  );
 
   expect(outcome).toEqual({ taskId, result: "waiting_user" });
   expect(kindsAtVerification).toHaveLength(1);
@@ -342,12 +319,12 @@ test("a write left SENT by a turn that failed mid-send is verified by the peer t
   });
   const taskId = await confirmedTask(service.businessPackage);
   await expect(
-    runTurnWith(service.businessPackage, [book], { ...shortLease, ...quickDeadline }),
+    runTurnWith(db, service.businessPackage, [book], { ...shortLease, ...quickDeadline }),
   ).rejects.toThrow("nobody classified");
   expect(await listWriteIntents(db, taskId)).toMatchObject([{ state: "SENT" }]);
   await sweepUntilExpired(db, taskId);
 
-  const { outcome } = await runTurnWith(service.businessPackage, [{ content: "Booked." }], {
+  const { outcome } = await runTurnWith(db, service.businessPackage, [{ content: "Booked." }], {
     ...quickDeadline,
     owner: "executor-2",
   });
@@ -364,20 +341,18 @@ test("a write left SENT by a turn that failed mid-send is verified by the peer t
 test("a peer whose verification cannot tell hands the task off instead of resuming it", async () => {
   const service = bookingService({ delivery: lostHold, cannotTell: () => true });
   const taskId = await confirmedTask(service.businessPackage);
-  const dropped = droppingAt("after_unknown");
-  await expect(
-    runTurnWith(service.businessPackage, [book], {
-      ...shortLease,
-      ...quickDeadline,
-      onFaultPoint: dropped.onFaultPoint,
-    }),
-  ).rejects.toThrow(dropped.crash);
-  await sweepUntilExpired(db, taskId);
-
-  const { model, outcome } = await runTurnWith(service.businessPackage, [{ content: "Booked." }], {
-    ...quickVerification,
-    owner: "executor-2",
+  await crashTurnWith(db, service.businessPackage, [book], {
+    taskId,
+    at: { point: "after_unknown" },
+    ...quickDeadline,
   });
+
+  const { model, outcome } = await runTurnWith(
+    db,
+    service.businessPackage,
+    [{ content: "Booked." }],
+    { ...quickVerification, owner: "executor-2" },
+  );
 
   expect(outcome).toEqual({ taskId, result: "handed_off" });
   expect(model.requests).toEqual([]);
@@ -404,17 +379,14 @@ test("under turn_rerun the peer verifies the unanswered write before the turn st
     },
   });
   taskId = await confirmedTask(service.businessPackage, { arm: "turn_rerun" });
-  const dropped = droppingAt("after_unknown");
-  await expect(
-    runTurnWith(service.businessPackage, [book], {
-      ...shortLease,
-      ...quickDeadline,
-      onFaultPoint: dropped.onFaultPoint,
-    }),
-  ).rejects.toThrow(dropped.crash);
-  await sweepUntilExpired(db, taskId);
+  await crashTurnWith(db, service.businessPackage, [book], {
+    taskId,
+    at: { point: "after_unknown" },
+    ...quickDeadline,
+  });
 
   const { model, outcome } = await runTurnWith(
+    db,
     service.businessPackage,
     [book, { content: "Booked." }],
     { ...quickDeadline, owner: "executor-2" },
@@ -439,6 +411,7 @@ test("the no_verify arm sends a write whose response was lost again at once, und
   const taskId = await confirmedTask(service.businessPackage, { arm: "no_verify" });
 
   const { outcome } = await runTurnWith(
+    db,
     service.businessPackage,
     [book, { content: "Booked." }],
     longDeadline,
@@ -466,17 +439,13 @@ test("the no_verify arm sends a write whose response was lost again at once, und
 test("in the no_verify arm, the peer that takes over sends the write again instead of verifying it", async () => {
   const service = bookingService({ delivery: lostHold });
   const taskId = await confirmedTask(service.businessPackage, { arm: "no_verify" });
-  const dropped = droppingAt("after_unknown");
-  await expect(
-    runTurnWith(service.businessPackage, [book], {
-      ...shortLease,
-      ...longDeadline,
-      onFaultPoint: dropped.onFaultPoint,
-    }),
-  ).rejects.toThrow(dropped.crash);
-  await sweepUntilExpired(db, taskId);
+  await crashTurnWith(db, service.businessPackage, [book], {
+    taskId,
+    at: { point: "after_unknown" },
+    ...longDeadline,
+  });
 
-  const { outcome } = await runTurnWith(service.businessPackage, [{ content: "Booked." }], {
+  const { outcome } = await runTurnWith(db, service.businessPackage, [{ content: "Booked." }], {
     ...longDeadline,
     owner: "executor-2",
   });
@@ -500,6 +469,7 @@ test("a run that names no arm runs call-level checkpoint recovery, which verifie
   const taskId = await confirmedTask(service.businessPackage, {});
 
   const { outcome } = await runTurnWith(
+    db,
     service.businessPackage,
     [book, { content: "Booked." }],
     quickVerification,
@@ -531,6 +501,7 @@ test.each(verificationFaults)(
     const taskId = await confirmedTask(service.businessPackage, quickTimeout);
 
     const { outcome } = await runTurnWith(
+      db,
       service.businessPackage,
       [book, { content: "Booked." }],
       quickVerification,
@@ -555,7 +526,7 @@ test.each(verificationFaults)(
     });
     const taskId = await confirmedTask(service.businessPackage, quickTimeout);
 
-    const waiting = await runTurnWith(service.businessPackage, [book], quickVerification);
+    const waiting = await runTurnWith(db, service.businessPackage, [book], quickVerification);
 
     expect(waiting.outcome).toEqual({ taskId, result: "waiting_external" });
     expect(service.verifications).toHaveLength(3);
@@ -565,7 +536,7 @@ test.each(verificationFaults)(
     ]);
 
     expect(await wakeAfter(pastFirstProbe)).toContain(taskId);
-    const stillDown = await runTurnWith(service.businessPackage, [], quickVerification);
+    const stillDown = await runTurnWith(db, service.businessPackage, [], quickVerification);
     expect(stillDown.outcome).toEqual({ taskId, result: "waiting_external" });
     const notices = (await listUserVisibleMessages(db, taskId)).filter(
       (message) => message.payload?.kind === "waiting_external",
@@ -575,6 +546,7 @@ test.each(verificationFaults)(
     down = false;
     expect(await wakeAfter(3 * pastFirstProbe)).toContain(taskId);
     const resumed = await runTurnWith(
+      db,
       service.businessPackage,
       [{ content: "Booked." }],
       quickVerification,
@@ -592,10 +564,10 @@ test.each(verificationFaults)(
 test("a verification still unanswered at the longest wait hands the task off with the write marked as unknown", async () => {
   const service = bookingService({ delivery: lostHold, verificationFault: () => "unavailable" });
   const taskId = await confirmedTask(service.businessPackage);
-  await runTurnWith(service.businessPackage, [book], quickVerification);
+  await runTurnWith(db, service.businessPackage, [book], quickVerification);
   await wakeAfter(pastLongestWait);
 
-  const { outcome } = await runTurnWith(service.businessPackage, [], {
+  const { outcome } = await runTurnWith(db, service.businessPackage, [], {
     ...quickVerification,
     now: () => new Date(Date.now() + pastLongestWait),
   });
@@ -611,17 +583,13 @@ test("a verification still unanswered at the longest wait hands the task off wit
 test("a peer that takes over while the business service leaves verification unanswered waits for it instead of handing off", async () => {
   const service = bookingService({ delivery: lostHold, verificationFault: () => "unavailable" });
   const taskId = await confirmedTask(service.businessPackage);
-  const dropped = droppingAt("after_unknown");
-  await expect(
-    runTurnWith(service.businessPackage, [book], {
-      ...shortLease,
-      ...quickDeadline,
-      onFaultPoint: dropped.onFaultPoint,
-    }),
-  ).rejects.toThrow(dropped.crash);
-  await sweepUntilExpired(db, taskId);
+  await crashTurnWith(db, service.businessPackage, [book], {
+    taskId,
+    at: { point: "after_unknown" },
+    ...quickDeadline,
+  });
 
-  const { outcome } = await runTurnWith(service.businessPackage, [], {
+  const { outcome } = await runTurnWith(db, service.businessPackage, [], {
     ...quickVerification,
     owner: "executor-2",
   });

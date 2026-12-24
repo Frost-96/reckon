@@ -43,7 +43,7 @@ beforeEach(async () => {
 async function askAboutRules(orderId: string): Promise<unknown> {
   const task = await createTask(env.db, { customerId: "C1" });
   await postCustomerMessage(env.db, task.id, `订单 ${orderId} 还能退吗？运费多少？`);
-  const model = await env.runTurn([
+  const { model } = await env.runTurn([
     { toolCalls: [{ name: "query_aftersales_rules", arguments: { orderId } }] },
     { content: "已为您查询售后规则。" },
   ]);

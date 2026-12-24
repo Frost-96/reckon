@@ -4,14 +4,11 @@ import {
   type AssessInput,
   type BusinessPackage,
   ConfirmationNotPendingError,
-  createExecutor,
-  createScriptedModel,
   createTask,
   type Disposition,
   defaultRetryPolicy,
   defineReadTool,
   type ExecutionDb,
-  type ExecutorOptions,
   type FaultPoint,
   getHandoff,
   getTask,
@@ -22,17 +19,17 @@ import {
   type ModelMessage,
   type ModelRequest,
   postCustomerMessage,
-  type ScriptedStep,
 } from "./index.ts";
 import {
   type BookingServiceOptions,
   bookingService,
+  crashTurnWith,
   type Delivery,
   type ExecutionTestDatabase,
   lastToolResult,
   type RunSettingsInput,
+  runTurnWith,
   startExecutionTestDatabase,
-  sweepUntilExpired,
   taskWithMessage,
 } from "./testing.ts";
 
@@ -105,19 +102,6 @@ const book = (parameters: unknown = booking) => ({
   toolCalls: [{ name: "book_room", arguments: parameters }],
 });
 
-const shortLease = { leaseSeconds: 0.5, heartbeatIntervalMs: 100, writeDeadlineMs: 0 };
-
-async function runTurnWith(
-  businessPackage: BusinessPackage,
-  script: ScriptedStep[],
-  options: Partial<ExecutorOptions> = {},
-) {
-  const model = createScriptedModel(script);
-  const executor = createExecutor({ db, owner: "executor-1", businessPackage, model, ...options });
-  const outcome = await executor.runOnce();
-  return { model, outcome };
-}
-
 async function confirmLatest(taskId: string): Promise<void> {
   const request = (await listUserVisibleMessages(db, taskId)).at(-1);
   if (request?.payload?.kind !== "confirmation_request") {
@@ -132,20 +116,13 @@ async function droppedWhileBooking(
   settings?: RunSettingsInput,
 ): Promise<string> {
   const taskId = await taskWithMessage(db, "book R7 for two nights", settings);
-  await runTurnWith(businessPackage, [lookUpRate, askToConfirm(booking)]);
+  await runTurnWith(db, businessPackage, [lookUpRate, askToConfirm(booking)]);
   await confirmLatest(taskId);
-  const crash = new Error(`executor dropped at ${dropAt}`);
-  await expect(
-    runTurnWith(businessPackage, [book()], {
-      ...shortLease,
-      onFaultPoint(point) {
-        if (point.name === dropAt) {
-          throw crash;
-        }
-      },
-    }),
-  ).rejects.toThrow(crash);
-  await sweepUntilExpired(db, taskId);
+  await crashTurnWith(db, businessPackage, [book()], {
+    taskId,
+    at: { point: dropAt },
+    writeDeadlineMs: 0,
+  });
   return taskId;
 }
 
@@ -157,7 +134,7 @@ test("a peer reruns the task's volatile reads after a takeover and, when nothing
   const rooms = roomPackage();
   const taskId = await droppedWhileBooking(rooms.businessPackage, "after_prepared");
 
-  const { model, outcome } = await runTurnWith(rooms.businessPackage, [{ content: "Booked." }]);
+  const { model, outcome } = await runTurnWith(db, rooms.businessPackage, [{ content: "Booked." }]);
 
   expect(outcome).toEqual({ taskId, result: "waiting_user" });
   expect(rooms.rateLookups).toEqual(["R7", "R7"]);
@@ -210,7 +187,7 @@ test("a change goes to assess with the task's write intents and confirmation; re
   rooms.rates.R7 = 120;
 
   const threeNights = { roomId: "R7", nights: 3 };
-  const peer = await runTurnWith(rooms.businessPackage, [askToConfirm(threeNights)]);
+  const peer = await runTurnWith(db, rooms.businessPackage, [askToConfirm(threeNights)]);
 
   expect(peer.outcome).toEqual({ taskId, result: "waiting_user" });
   expect(rooms.assessed).toEqual([
@@ -244,7 +221,7 @@ test("a change goes to assess with the task's write intents and confirmation; re
   ]);
 
   await confirmLatest(taskId);
-  const next = await runTurnWith(rooms.businessPackage, [
+  const next = await runTurnWith(db, rooms.businessPackage, [
     book(threeNights),
     { content: "Booked." },
   ]);
@@ -266,10 +243,10 @@ test("after reconfirm, the timeline shows the hold prepared with the first param
   const taskId = await droppedWhileBooking(rooms.businessPackage, "after_prepared");
   rooms.rates.R7 = 120;
   const threeNights = { roomId: "R7", nights: 3 };
-  await runTurnWith(rooms.businessPackage, [askToConfirm(threeNights)]);
+  await runTurnWith(db, rooms.businessPackage, [askToConfirm(threeNights)]);
   await confirmLatest(taskId);
 
-  await runTurnWith(rooms.businessPackage, [book(threeNights), { content: "Booked." }]);
+  await runTurnWith(db, rooms.businessPackage, [book(threeNights), { content: "Booked." }]);
 
   const holds = (await listTimeline(db, taskId)).filter(
     (event) => event.kind === "write_intent" && event.operation === "hold_room",
@@ -284,22 +261,16 @@ test("after reconfirm, the timeline shows the hold prepared with the first param
 test("a confirmation request the customer answered with something else goes to assess as unanswered, and reconfirm voids it", async () => {
   const rooms = roomPackage({ disposition: { kind: "reconfirm", reason: rateChanged } });
   const taskId = await taskWithMessage(db, "book R7 for two nights");
-  await runTurnWith(rooms.businessPackage, [lookUpRate, askToConfirm(booking)]);
+  await runTurnWith(db, rooms.businessPackage, [lookUpRate, askToConfirm(booking)]);
   const request = (await listUserVisibleMessages(db, taskId)).at(-1);
   await postCustomerMessage(db, taskId, "is breakfast included?");
-  const crash = new Error("executor dropped after a read");
-  await expect(
-    runTurnWith(rooms.businessPackage, [lookUpRate], {
-      ...shortLease,
-      onFaultPoint() {
-        throw crash;
-      },
-    }),
-  ).rejects.toThrow(crash);
-  await sweepUntilExpired(db, taskId);
+  await crashTurnWith(db, rooms.businessPackage, [lookUpRate], {
+    taskId,
+    at: { point: "after_read_before_checkpoint", target: "look_up_rate" },
+  });
   rooms.rates.R7 = 120;
 
-  await runTurnWith(rooms.businessPackage, [{ content: "The rate went up." }]);
+  await runTurnWith(db, rooms.businessPackage, [{ content: "The rate went up." }]);
 
   expect(rooms.assessed).toEqual([
     {
@@ -353,27 +324,15 @@ test.each([
       },
     });
     const taskId = await taskWithMessage(db, "book R7 for two nights");
-    const crash = new Error("executor dropped after a read");
-    let reads = 0;
-    await expect(
-      runTurnWith(
-        rooms.businessPackage,
-        [lookUpRate, { toolCalls: [...lookUpRate.toolCalls, ...calls] }],
-        {
-          ...shortLease,
-          onFaultPoint() {
-            reads += 1;
-            if (reads === 2) {
-              throw crash;
-            }
-          },
-        },
-      ),
-    ).rejects.toThrow(crash);
-    await sweepUntilExpired(db, taskId);
+    await crashTurnWith(
+      db,
+      rooms.businessPackage,
+      [lookUpRate, { toolCalls: [...lookUpRate.toolCalls, ...calls] }],
+      { taskId, at: { point: "after_read_before_checkpoint", target: "look_up_rate", nth: 2 } },
+    );
     rooms.rates.R7 = 120;
 
-    const peer = await runTurnWith(rooms.businessPackage, [{ content: "The rate went up." }]);
+    const peer = await runTurnWith(db, rooms.businessPackage, [{ content: "The rate went up." }]);
 
     expect(rooms.assessed).toHaveLength(1);
     expect(rooms.assessed[0]?.unexecutedConfirmation).toEqual(unexecuted);
@@ -396,16 +355,19 @@ test("stop cancels the writes not yet sent and invalidates the confirmation: the
   const taskId = await droppedWhileBooking(rooms.businessPackage, "after_prepared");
   rooms.rates.R7 = 120;
 
-  const peer = await runTurnWith(rooms.businessPackage, [{ content: "Sorry, R7 is gone." }]);
+  const peer = await runTurnWith(db, rooms.businessPackage, [{ content: "Sorry, R7 is gone." }]);
 
   expect(peer.outcome).toEqual({ taskId, result: "waiting_user" });
   expect(parsedNotice(peer.model.requests[0]?.messages.at(-1))).toEqual(notice("stop", stopped));
   expect((await listWriteIntents(db, taskId)).map((intent) => intent.state)).toEqual(["CANCELLED"]);
 
   await postCustomerMessage(db, taskId, "try again");
-  await runTurnWith(rooms.businessPackage, [askToConfirm(booking)]);
+  await runTurnWith(db, rooms.businessPackage, [askToConfirm(booking)]);
   await confirmLatest(taskId);
-  const retried = await runTurnWith(rooms.businessPackage, [book(), { content: "Not booked." }]);
+  const retried = await runTurnWith(db, rooms.businessPackage, [
+    book(),
+    { content: "Not booked." },
+  ]);
 
   expect(lastToolResult(retried.model.requests[1])).toEqual({
     error: { code: "WRITE_CANCELLED", message: expect.any(String), operation: "hold_room" },
@@ -419,7 +381,7 @@ test("handoff hands the task to a human at once: no more model calls or writes",
   const taskId = await droppedWhileBooking(rooms.businessPackage, "after_write_confirmed");
   rooms.rates.R7 = 120;
 
-  const peer = await runTurnWith(rooms.businessPackage, []);
+  const peer = await runTurnWith(db, rooms.businessPackage, []);
 
   expect(peer.outcome).toEqual({ taskId, result: "handed_off" });
   expect(peer.model.requests).toEqual([]);
@@ -448,7 +410,7 @@ test("a change assess takes as continue, or a change without an assess hook, add
     const taskId = await droppedWhileBooking(rooms.businessPackage, "after_prepared");
     rooms.rates.R7 = 120;
 
-    const peer = await runTurnWith(rooms.businessPackage, [{ content: "Booked." }]);
+    const peer = await runTurnWith(db, rooms.businessPackage, [{ content: "Booked." }]);
 
     expect(peer.outcome).toEqual({ taskId, result: "waiting_user" });
     expect(systemMessagesAfterTheFirst(peer.model.requests[0])).toEqual([]);
@@ -463,7 +425,7 @@ test("assess sees the writes as verification settled them: the recheck comes aft
   await droppedWhileBooking(rooms.businessPackage, "after_unknown");
   rooms.rates.R7 = 120;
 
-  await runTurnWith(rooms.businessPackage, [{ content: "Booked." }], {
+  await runTurnWith(db, rooms.businessPackage, [{ content: "Booked." }], {
     writeDeadlineMs: 0,
     verificationMarginMs: 0,
   });
@@ -478,7 +440,7 @@ test("the no_recheck arm goes on with the old read results: nothing is read agai
   });
   rooms.rates.R7 = 120;
 
-  const peer = await runTurnWith(rooms.businessPackage, [{ content: "Booked." }]);
+  const peer = await runTurnWith(db, rooms.businessPackage, [{ content: "Booked." }]);
 
   expect(peer.outcome).toEqual({ taskId, result: "waiting_user" });
   expect(rooms.rateLookups).toEqual(["R7"]);
@@ -494,10 +456,10 @@ test("a later turn without a takeover rechecks nothing", async () => {
   const rooms = roomPackage();
   const task = await createTask(db, { customerId: "C1" });
   await postCustomerMessage(db, task.id, "rate of R7?");
-  await runTurnWith(rooms.businessPackage, [lookUpRate, { content: "100." }]);
+  await runTurnWith(db, rooms.businessPackage, [lookUpRate, { content: "100." }]);
   await postCustomerMessage(db, task.id, "thanks");
 
-  await runTurnWith(rooms.businessPackage, [{ content: "You're welcome." }]);
+  await runTurnWith(db, rooms.businessPackage, [{ content: "You're welcome." }]);
 
   expect(rooms.rateLookups).toEqual(["R7"]);
   expect(await listRechecks(db, task.id)).toEqual([]);
@@ -514,7 +476,7 @@ test("a write verified absent takes the parameters the customer confirms again a
   rooms.rates.R7 = 120;
 
   const threeNights = { roomId: "R7", nights: 3 };
-  await runTurnWith(rooms.businessPackage, [askToConfirm(threeNights)], {
+  await runTurnWith(db, rooms.businessPackage, [askToConfirm(threeNights)], {
     verificationMarginMs: 0,
   });
 
@@ -525,7 +487,7 @@ test("a write verified absent takes the parameters the customer confirms again a
   ]);
 
   await confirmLatest(taskId);
-  await runTurnWith(rooms.businessPackage, [book(threeNights), { content: "Booked." }]);
+  await runTurnWith(db, rooms.businessPackage, [book(threeNights), { content: "Booked." }]);
 
   const [first, again] = rooms.service.sent;
   expect(first).toMatchObject({ operation: "hold_room", parameters: { nights: 2 } });
@@ -548,7 +510,7 @@ test("under no_verify, stop also cancels a write whose outcome is unknown, so it
   });
   rooms.rates.R7 = 120;
 
-  const peer = await runTurnWith(rooms.businessPackage, [{ content: "Sorry, R7 is gone." }]);
+  const peer = await runTurnWith(db, rooms.businessPackage, [{ content: "Sorry, R7 is gone." }]);
 
   expect(peer.outcome).toEqual({ taskId, result: "waiting_user" });
   expect(rooms.assessed[0]?.writeIntents.map((intent) => intent.state)).toEqual(["UNKNOWN"]);
