@@ -1,4 +1,5 @@
 import { setTimeout as sleep } from "node:timers/promises";
+import type { Message, TimelineEvent } from "@reckon/api/task-wire";
 import type { IdempotencyMode } from "@reckon/business-mock/settings";
 import type { OutcomeCategory } from "@reckon/experiment";
 import {
@@ -41,14 +42,7 @@ import {
   reportBusinessFaults,
 } from "./business-faults.ts";
 import { type DraftRecord, viewOf } from "./customer-view.ts";
-import {
-  configureBusinessMock,
-  type MessageView,
-  resetBusinessMock,
-  type TaskApi,
-  type TimelineView,
-  taskApi,
-} from "./http.ts";
+import { configureBusinessMock, resetBusinessMock, type TaskApi, taskApi } from "./http.ts";
 import { type ModelUsageReport, reportModelUsage } from "./model-usage.ts";
 import type { RecordingFile } from "./recording-file.ts";
 import { type FaultReport, reportTakeovers } from "./recovery-timings.ts";
@@ -330,11 +324,11 @@ async function reportHandoff(
 
 const streamSettleMs = 5000;
 
-function timelineOf(stream: TaskStream): TimelineView[] {
+function timelineOf(stream: TaskStream): TimelineEvent[] {
   return stream.events.flatMap((event) => (event.event === "timeline" ? [event.data] : []));
 }
 
-function inTimelineOrder(events: TimelineView[]): TimelineView[] {
+function inTimelineOrder(events: TimelineEvent[]): TimelineEvent[] {
   const byId = new Map(events.map((event) => [event.id, event]));
   return [...byId.values()].sort((a, b) => a.at.localeCompare(b.at) || a.id - b.id);
 }
@@ -344,7 +338,7 @@ async function judgeStream(
   conversation: Conversation,
   api: TaskApi,
 ): Promise<StreamReport> {
-  const written: MessageView[] = conversation.messages;
+  const written: Message[] = conversation.messages;
   const giveUpAt = Date.now() + streamSettleMs;
   let listed = await api.listTimeline(conversation.taskId);
   while (

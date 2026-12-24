@@ -13,10 +13,8 @@ export {
 } from "./business-faults.ts";
 export {
   type CustomerView,
-  type DraftEvent,
   type DraftFate,
   type DraftRecord,
-  type StreamEvent,
   viewOf,
 } from "./customer-view.ts";
 export {

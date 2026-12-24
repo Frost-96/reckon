@@ -1,7 +1,7 @@
-import type { StreamEvent } from "./customer-view.ts";
+import type { TaskEvent } from "@reckon/api/task-wire";
 
 export interface TaskStream {
-  readonly events: readonly StreamEvent[];
+  readonly events: readonly TaskEvent[];
   close(): Promise<void>;
 }
 
@@ -14,7 +14,7 @@ export async function followTask(taskApiUrl: string, taskId: string): Promise<Ta
   if (response.status !== 200 || response.body === null) {
     throw new Error(`GET /tasks/${taskId}/events answered ${response.status}`);
   }
-  const events: StreamEvent[] = [];
+  const events: TaskEvent[] = [];
   let failure: { error: unknown } | undefined;
   const reading = readEvents(response.body, (event) => events.push(event)).catch((error) => {
     if (!controller.signal.aborted) {
@@ -35,7 +35,7 @@ export async function followTask(taskApiUrl: string, taskId: string): Promise<Ta
 
 async function readEvents(
   body: ReadableStream<Uint8Array>,
-  onEvent: (event: StreamEvent) => void,
+  onEvent: (event: TaskEvent) => void,
 ): Promise<void> {
   const decoder = new TextDecoder();
   let buffer = "";
@@ -56,7 +56,7 @@ async function readEvents(
         (event === "draft" || event === "message" || event === "timeline") &&
         data !== undefined
       ) {
-        onEvent({ event, data: JSON.parse(data) } as StreamEvent);
+        onEvent({ event, data: JSON.parse(data) } as TaskEvent);
       }
     }
   }

@@ -6,8 +6,14 @@ import matrixExport from "./fixtures/matrix-export.json" with { type: "json" };
 import { leaseSweepBars } from "./lease-sweep-bars.ts";
 import { resultPage, type ShownRow, type ShownTable } from "./result-tables.ts";
 
-const exported = matrixExport as ExperimentExport;
-const sweep = leaseSweepExport as ExperimentExport;
+type ReadFromJsonFile<T> = T extends string
+  ? string
+  : T extends object
+    ? { [Field in keyof T]: ReadFromJsonFile<T[Field]> }
+    : T;
+
+const exported = matrixExport satisfies ReadFromJsonFile<ExperimentExport> as ExperimentExport;
+const sweep = leaseSweepExport satisfies ReadFromJsonFile<ExperimentExport> as ExperimentExport;
 
 function column(table: ShownTable, row: ShownRow, heading: string) {
   const index = table.headings.indexOf(heading);

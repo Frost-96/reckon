@@ -16,7 +16,7 @@ function confirmationRequest(seq: number, parameters: unknown): Message {
     seq,
     role: "agent",
     content: "请确认",
-    payload: { kind: "confirmation_request", tool: "submit_return", parameters },
+    payload: { kind: "confirmation_request", tool: "submit_return", parameters, fields: [] },
     createdAt: "2026-12-15T10:00:00.000Z",
   };
 }

@@ -1,36 +1,19 @@
-import type { MessageView, TimelineView } from "./http.ts";
-
-export interface DraftEvent {
-  turn: number;
-  stepSeq: number;
-  attempt: number;
-  index: number;
-  text: string;
-}
-
-export type StreamEvent =
-  | { event: "draft"; data: DraftEvent }
-  | { event: "message"; data: MessageView }
-  | { event: "timeline"; data: TimelineView };
+import type { DraftDelta, Message, TaskEvent } from "@reckon/api/task-wire";
 
 export type DraftFate = "replaced" | "discarded" | "superseded" | "ignored" | "left";
 
-export interface DraftRecord {
-  turn: number;
-  stepSeq: number;
-  attempt: number;
-  text: string;
+export interface DraftRecord extends Omit<DraftDelta, "index"> {
   fate: DraftFate;
 }
 
 export interface CustomerView {
-  messages: MessageView[];
+  messages: Message[];
   draft: DraftRecord | null;
   drafts: DraftRecord[];
 }
 
-export function viewOf(events: readonly StreamEvent[]): CustomerView {
-  const messages = new Map<string, MessageView>();
+export function viewOf(events: readonly TaskEvent[]): CustomerView {
+  const messages = new Map<string, Message>();
   const drafts: DraftRecord[] = [];
   let draft: DraftRecord | null = null;
   let latestAttempt = 0;
@@ -82,6 +65,6 @@ export function viewOf(events: readonly StreamEvent[]): CustomerView {
   return { messages: ordered, draft, drafts };
 }
 
-function pick({ turn, stepSeq, attempt, text }: DraftEvent) {
+function pick({ turn, stepSeq, attempt, text }: DraftDelta) {
   return { turn, stepSeq, attempt, text };
 }

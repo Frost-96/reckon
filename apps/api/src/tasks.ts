@@ -17,6 +17,7 @@ import {
 } from "@reckon/kernel";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
+import type * as wire from "./task-wire.ts";
 
 export class ApiError extends Error {
   readonly statusCode: number;
@@ -60,7 +61,7 @@ export function taskIdOf(params: unknown): string {
   return z.uuid().safeParse(taskId).success ? taskId : taskNotFound();
 }
 
-function taskView(task: Task) {
+export function taskView(task: Task) {
   return {
     id: task.id,
     customerId: task.customerId,
@@ -92,7 +93,7 @@ function refusal(error: unknown): never {
 }
 
 export function registerTaskRoutes(app: FastifyInstance, db: ExecutionDb): void {
-  app.post("/tasks", async (request, reply) => {
+  app.post<{ Reply: wire.Task }>("/tasks", async (request, reply) => {
     const { customerId, runId } = parseRequest(createTaskBody, request.body);
     try {
       const task = await createTask(db, { customerId, ...(runId === undefined ? {} : { runId }) });
@@ -105,12 +106,12 @@ export function registerTaskRoutes(app: FastifyInstance, db: ExecutionDb): void 
     }
   });
 
-  app.get("/tasks/:taskId", async (request) => {
+  app.get<{ Reply: wire.Task }>("/tasks/:taskId", async (request) => {
     const task = await getTask(db, taskIdOf(request.params));
     return task === undefined ? taskNotFound() : taskView(task);
   });
 
-  app.post("/tasks/:taskId/messages", async (request, reply) => {
+  app.post<{ Reply: wire.PostedMessage }>("/tasks/:taskId/messages", async (request, reply) => {
     const { content, confirms } = parseRequest(customerMessageBody, request.body);
     const taskId = taskIdOf(request.params);
     try {
@@ -121,7 +122,7 @@ export function registerTaskRoutes(app: FastifyInstance, db: ExecutionDb): void 
     }
   });
 
-  app.post("/tasks/:taskId/close", async (request) => {
+  app.post<{ Reply: wire.Task }>("/tasks/:taskId/close", async (request) => {
     const taskId = taskIdOf(request.params);
     try {
       return taskView(await closeTask(db, taskId));
@@ -143,7 +144,7 @@ export function registerTaskRoutes(app: FastifyInstance, db: ExecutionDb): void 
     return { info, summary, createdAt: createdAt.toISOString() };
   });
 
-  app.get("/tasks/:taskId/messages", async (request) => {
+  app.get<{ Reply: wire.Message[] }>("/tasks/:taskId/messages", async (request) => {
     const taskId = taskIdOf(request.params);
     if ((await getTask(db, taskId)) === undefined) {
       taskNotFound();
@@ -151,7 +152,7 @@ export function registerTaskRoutes(app: FastifyInstance, db: ExecutionDb): void 
     return (await listUserVisibleMessages(db, taskId)).map(messageView);
   });
 
-  app.get("/tasks/:taskId/timeline", async (request) => {
+  app.get<{ Reply: wire.TimelineEvent[] }>("/tasks/:taskId/timeline", async (request) => {
     const taskId = taskIdOf(request.params);
     if ((await getTask(db, taskId)) === undefined) {
       taskNotFound();

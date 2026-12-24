@@ -63,7 +63,14 @@ test("write intent, recheck and handoff events refresh the business records; ste
     at({
       kind: "handoff",
       turn: 1,
-      info: { reason: "x", trigger: null, nextStep: "y" },
+      info: {
+        reason: "x",
+        trigger: null,
+        customerRequest: { messages: [], confirmed: null },
+        writeIntents: [],
+        lastAgentMessage: null,
+        nextStep: "y",
+      },
       summary: "z",
     }),
     at({

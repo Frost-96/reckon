@@ -9,12 +9,8 @@ import {
 } from "@reckon/kernel";
 import type { FastifyInstance } from "fastify";
 import type pg from "pg";
+import type { TaskEvent } from "./task-wire.ts";
 import { ApiError, messageView, taskIdOf, taskNotFound, timelineView } from "./tasks.ts";
-
-export interface TaskEvent {
-  event: string;
-  data: unknown;
-}
 
 export interface TaskEventSubscriber {
   onEvent(event: TaskEvent): void;

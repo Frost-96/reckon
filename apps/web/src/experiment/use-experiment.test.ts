@@ -5,7 +5,12 @@ import { experimentQuery, experimentsQuery } from "./use-experiment.ts";
 
 const experimentId = "5f0e8d52-77f0-4a51-9d0c-6d8a3f2b1c11";
 const exported: ExperimentExport = {
-  experiment: { id: experimentId, name: "matrix", createdAt: "2026-12-19T00:00:00.000Z" },
+  experiment: {
+    id: experimentId,
+    name: "matrix",
+    settings: {},
+    createdAt: "2026-12-19T00:00:00.000Z",
+  },
   cells: [],
   comparisons: [],
   failures: [],
